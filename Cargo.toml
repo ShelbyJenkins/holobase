@@ -1,0 +1,20 @@
+[package]
+description="RedbDBer: Make Redb a DB."
+edition="2024"
+license="MIT OR Apache-2.0"
+name="redbdber"
+rust-version="1.92.0"
+version="0.1.0"
+
+[dependencies]
+postcard={version="1.1.3", features=["use-std"], optional=true}
+redb={version="4.1.0", features=["uuid"]}
+serde={version="1.0.228", features=["derive"]}
+serde_json={version="1.0.150", optional=true}
+thiserror="2.0.18"
+uuid={version="1.23.3", features=["v7"]}
+
+[features]
+default=["postcard"]
+json=["dep:serde_json"]
+postcard=["dep:postcard"]
