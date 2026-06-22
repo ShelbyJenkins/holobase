@@ -15,7 +15,15 @@ serde_json={version="1.0.150", optional=true}
 thiserror="2.0.18"
 uuid={version="1.23.3", features=["v7"]}
 
+[dev-dependencies]
+criterion="0.8"
+tempfile="3"
+
 [features]
 default=["postcard"]
 json=["dep:serde_json"]
 postcard=["dep:postcard"]
+
+[[bench]]
+name="key_codecs"
+harness=false
