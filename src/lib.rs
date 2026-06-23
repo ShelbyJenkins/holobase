@@ -1,2 +1,2 @@
-mod api;
-mod redb_backend;
+pub mod api;
+pub mod redb_backend;
