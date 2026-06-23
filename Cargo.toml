@@ -7,6 +7,7 @@ rust-version="1.92.0"
 version="0.1.0"
 
 [dependencies]
+paste="1.0.15"
 redb={version="4.1.0", features=["uuid"]}
 rkyv={version="0.8.16", features=["little_endian", "pointer_width_32", "unaligned"]}
 serde={version="1.0.228", features=["derive"]}
