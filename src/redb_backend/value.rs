@@ -89,7 +89,12 @@ where
     }
 }
 
-pub trait NativeValue: VersionedValue<Codec = Native> + std::fmt::Debug + Sized + 'static {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum NativeValueMarker {}
+
+pub trait NativeValue:
+    VersionedValue<Codec = NativeValueMarker> + std::fmt::Debug + Sized + 'static
+{
     type N;
 
     fn from_native(value: Self::N) -> Self;
@@ -97,11 +102,16 @@ pub trait NativeValue: VersionedValue<Codec = Native> + std::fmt::Debug + Sized 
     fn as_native(&self) -> &Self::N;
 }
 
-pub trait RkyvValue: VersionedValue<Codec = Rkyv> + std::fmt::Debug + Sized + 'static {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RkyvValueMarker {}
+
+pub trait RkyvValue:
+    VersionedValue<Codec = RkyvValueMarker> + std::fmt::Debug + Sized + 'static
+{
     const FIXED_WIDTH: Option<usize> = None;
 }
 
-impl<T, const VERSION: usize> ::redb::Value for Value<T, Native, VERSION>
+impl<T, const VERSION: usize> ::redb::Value for Value<T, NativeValueMarker, VERSION>
 where
     T: NativeValue,
     T::N: ::redb::Value,
@@ -144,7 +154,7 @@ where
     }
 }
 
-impl<T, const VERSION: usize> ::redb::Value for Value<T, Rkyv, VERSION>
+impl<T, const VERSION: usize> ::redb::Value for Value<T, RkyvValueMarker, VERSION>
 where
     T: RkyvValue
         + rkyv::Archive
