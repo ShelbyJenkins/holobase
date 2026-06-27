@@ -73,6 +73,12 @@ impl<T, C> Key<T, C> {
     pub const fn as_inner(&self) -> &T {
         &self.value
     }
+
+    fn validate_width(data: &[u8], fixed_width: Option<usize>, message: &str) {
+        if let Some(fixed_width) = fixed_width {
+            assert_eq!(data.len(), fixed_width, "{}", message);
+        }
+    }
 }
 
 impl<T, C> Key<T, C>
@@ -144,272 +150,279 @@ where
 
 pub trait GenerateKey: VersionedKey {}
 
-impl<T> Key<T, NativeKeyMarker>
-where
-    T: GenerateKey + NativeKey<N = uuid::Uuid>,
-{
-    pub fn new() -> Self {
-        Self::from(T::from_native(uuid::Uuid::now_v7()))
-    }
-}
+pub mod native_key {
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum NativeKeyMarker {}
+    use super::*;
 
-pub trait NativeKey:
-    VersionedKey<Codec = NativeKeyMarker> + std::fmt::Debug + Ord + Sized + 'static
-{
-    /// The redb-native type this key serializes through (e.g. `u64`).
-    type N;
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    pub enum NativeKeyMarker {}
 
-    /// Wrap a native value. The generic `redb::Value` impl needs a
-    /// trait-visible constructor, since it cannot reach a private field of `T`
-    /// from `T: NativeKey` alone.
-    ///
-    /// Both native macros generate this as `Self(value)`: `define_native_key!`
-    /// also defines the wrapper newtype, while `define_native_newtype_key!`
-    /// expects an existing single-field tuple newtype over [`N`](Self::N).
-    fn from_native(value: Self::N) -> Self;
-
-    /// Borrow the wrapped native value. Generated as `&self.0`; see
-    /// [`from_native`](Self::from_native) for why this lives on the trait.
-    fn as_native(&self) -> &Self::N;
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum RkyvKeyMarker {}
-
-pub trait RkyvKey:
-    VersionedKey<Codec = RkyvKeyMarker> + std::fmt::Debug + Ord + Sized + 'static
-{
-    const FIXED_WIDTH: Option<usize> = None;
-
-    /// Compare two archived keys.
-    ///
-    /// The default implementation fully deserializes both sides and compares
-    /// via [`Ord`]. Override this when the archived representation supports a
-    /// cheaper zero-copy / partial-deserialization comparison (e.g. comparing
-    /// archived fields directly without materializing the owned value); the
-    /// override is the only path that actually realizes that optimization.
-    fn compare_archived(
-        left: &rkyv::Archived<Self>,
-        right: &rkyv::Archived<Self>,
-    ) -> std::cmp::Ordering
-    where
-        Self: rkyv::Archive,
-        rkyv::Archived<Self>:
-            rkyv::Deserialize<Self, rkyv::api::high::HighDeserializer<rkyv::rancor::Error>>,
+    pub trait NativeKey:
+        VersionedKey<Codec = NativeKeyMarker> + std::fmt::Debug + Ord + Sized + 'static
     {
-        let left: Self = rkyv::deserialize::<Self, rkyv::rancor::Error>(left)
-            .expect("failed to deserialize archived left key");
+        /// The redb-native type this key serializes through (e.g. `u64`).
+        type N;
 
-        let right: Self = rkyv::deserialize::<Self, rkyv::rancor::Error>(right)
-            .expect("failed to deserialize archived right key");
+        /// Wrap a native value. The generic `redb::Value` impl needs a
+        /// trait-visible constructor, since it cannot reach a private field of `T`
+        /// from `T: NativeKey` alone.
+        ///
+        /// Both native macros generate this as `Self(value)`: `define_native_key!`
+        /// also defines the wrapper newtype, while `define_native_newtype_key!`
+        /// expects an existing single-field tuple newtype over [`N`](Self::N).
+        fn from_native(value: Self::N) -> Self;
 
-        left.cmp(&right)
-    }
-}
-
-impl<T> ::redb::Value for Key<T, NativeKeyMarker>
-where
-    T: NativeKey,
-    T::N: ::redb::Key,
-    for<'a> T::N: ::redb::Value<SelfType<'a> = T::N>,
-{
-    type SelfType<'a>
-        = Self
-    where
-        Self: 'a;
-
-    type AsBytes<'a>
-        = <T::N as ::redb::Value>::AsBytes<'a>
-    where
-        Self: 'a;
-
-    fn fixed_width() -> Option<usize> {
-        <T::N as ::redb::Value>::fixed_width()
+        /// Borrow the wrapped native value. Generated as `&self.0`; see
+        /// [`from_native`](Self::from_native) for why this lives on the trait.
+        fn as_native(&self) -> &Self::N;
     }
 
-    fn from_bytes<'a>(data: &'a [u8]) -> Self::SelfType<'a>
+    impl<T> ::redb::Value for Key<T, NativeKeyMarker>
     where
-        Self: 'a,
+        T: NativeKey,
+        T::N: ::redb::Key,
+        for<'a> T::N: ::redb::Value<SelfType<'a> = T::N>,
     {
-        Self::from(T::from_native(<T::N as ::redb::Value>::from_bytes(data)))
-    }
+        type SelfType<'a>
+            = Self
+        where
+            Self: 'a;
 
-    fn as_bytes<'a, 'b: 'a>(value: &'a Self::SelfType<'b>) -> Self::AsBytes<'a>
-    where
-        Self: 'b,
-    {
-        <T::N as ::redb::Value>::as_bytes(value.as_inner().as_native())
-    }
+        type AsBytes<'a>
+            = <T::N as ::redb::Value>::AsBytes<'a>
+        where
+            Self: 'a;
 
-    fn type_name() -> ::redb::TypeName {
-        ::redb::TypeName::new(&format!(
-            "{}@{}",
-            <Self as VersionedKey>::NAME,
-            <Self as VersionedKey>::VERSION,
-        ))
-    }
-}
+        fn fixed_width() -> Option<usize> {
+            <T::N as ::redb::Value>::fixed_width()
+        }
 
-impl<T> ::redb::Key for Key<T, NativeKeyMarker>
-where
-    T: NativeKey,
-    T::N: ::redb::Key,
-    for<'a> T::N: ::redb::Value<SelfType<'a> = T::N>,
-{
-    fn compare(left: &[u8], right: &[u8]) -> std::cmp::Ordering {
-        <T::N as ::redb::Key>::compare(left, right)
-    }
-}
-
-impl<T> ::redb::Value for Key<T, RkyvKeyMarker>
-where
-    T: RkyvKey
-        + rkyv::Archive
-        + for<'a> rkyv::Serialize<
-            rkyv::api::high::HighSerializer<
-                rkyv::util::AlignedVec,
-                rkyv::ser::allocator::ArenaHandle<'a>,
-                rkyv::rancor::Error,
-            >,
-        >,
-    rkyv::Archived<T>: for<'a> rkyv::bytecheck::CheckBytes<rkyv::api::high::HighValidator<'a, rkyv::rancor::Error>>
-        + rkyv::Deserialize<T, rkyv::api::high::HighDeserializer<rkyv::rancor::Error>>,
-{
-    type SelfType<'a>
-        = Self
-    where
-        Self: 'a;
-
-    type AsBytes<'a>
-        = rkyv::util::AlignedVec
-    where
-        Self: 'a;
-
-    fn fixed_width() -> Option<usize> {
-        T::FIXED_WIDTH
-    }
-
-    fn from_bytes<'a>(data: &'a [u8]) -> Self::SelfType<'a>
-    where
-        Self: 'a,
-    {
-        debug_assert!(T::FIXED_WIDTH.is_none() || data.len() == T::FIXED_WIDTH.unwrap());
-
-        Self::from(
-            rkyv::from_bytes::<T, rkyv::rancor::Error>(data).expect("invalid rkyv key bytes"),
-        )
-    }
-
-    fn as_bytes<'a, 'b: 'a>(value: &'a Self::SelfType<'b>) -> Self::AsBytes<'a>
-    where
-        Self: 'b,
-    {
-        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(value.as_inner())
-            .expect("failed to serialize rkyv key");
-
-        debug_assert!(T::FIXED_WIDTH.is_none() || bytes.len() == T::FIXED_WIDTH.unwrap());
-
-        bytes
-    }
-
-    fn type_name() -> ::redb::TypeName {
-        ::redb::TypeName::new(&format!(
-            "{}@{}",
-            <Self as VersionedKey>::NAME,
-            <Self as VersionedKey>::VERSION,
-        ))
-    }
-}
-
-impl<T> ::redb::Key for Key<T, RkyvKeyMarker>
-where
-    T: RkyvKey
-        + rkyv::Archive
-        + for<'a> rkyv::Serialize<
-            rkyv::api::high::HighSerializer<
-                rkyv::util::AlignedVec,
-                rkyv::ser::allocator::ArenaHandle<'a>,
-                rkyv::rancor::Error,
-            >,
-        >,
-    rkyv::Archived<T>: for<'a> rkyv::bytecheck::CheckBytes<rkyv::api::high::HighValidator<'a, rkyv::rancor::Error>>
-        + rkyv::Deserialize<T, rkyv::api::high::HighDeserializer<rkyv::rancor::Error>>,
-{
-    fn compare(left: &[u8], right: &[u8]) -> std::cmp::Ordering {
-        let left_archived = rkyv::access::<rkyv::Archived<T>, rkyv::rancor::Error>(left)
-            .expect("invalid archived left key");
-
-        let right_archived = rkyv::access::<rkyv::Archived<T>, rkyv::rancor::Error>(right)
-            .expect("invalid archived right key");
-
-        let ordering = T::compare_archived(left_archived, right_archived);
-
-        #[cfg(debug_assertions)]
+        fn from_bytes<'a>(data: &'a [u8]) -> Self::SelfType<'a>
+        where
+            Self: 'a,
         {
-            if let Some(fixed_width) = T::FIXED_WIDTH {
-                assert_eq!(
-                    left.len(),
-                    fixed_width,
+            Self::from(T::from_native(<T::N as ::redb::Value>::from_bytes(data)))
+        }
+
+        fn as_bytes<'a, 'b: 'a>(value: &'a Self::SelfType<'b>) -> Self::AsBytes<'a>
+        where
+            Self: 'b,
+        {
+            <T::N as ::redb::Value>::as_bytes(value.as_inner().as_native())
+        }
+
+        fn type_name() -> ::redb::TypeName {
+            ::redb::TypeName::new(&format!(
+                "{}@{}",
+                <Self as VersionedKey>::NAME,
+                <Self as VersionedKey>::VERSION,
+            ))
+        }
+    }
+
+    impl<T> ::redb::Key for Key<T, NativeKeyMarker>
+    where
+        T: NativeKey,
+        T::N: ::redb::Key,
+        for<'a> T::N: ::redb::Value<SelfType<'a> = T::N>,
+    {
+        fn compare(left: &[u8], right: &[u8]) -> std::cmp::Ordering {
+            <T::N as ::redb::Key>::compare(left, right)
+        }
+    }
+
+    impl<T> Key<T, NativeKeyMarker>
+    where
+        T: GenerateKey + NativeKey<N = uuid::Uuid>,
+    {
+        pub fn new() -> Self {
+            Self::from(T::from_native(uuid::Uuid::now_v7()))
+        }
+    }
+}
+
+pub mod rkyv_key {
+    use super::*;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    pub enum RkyvKeyMarker {}
+
+    pub trait RkyvKey:
+        VersionedKey<Codec = RkyvKeyMarker> + std::fmt::Debug + Ord + Sized + 'static
+    {
+        const FIXED_WIDTH: Option<usize> = None;
+
+        /// Compare two archived keys.
+        ///
+        /// The default implementation fully deserializes both sides and compares
+        /// via [`Ord`]. Override this when the archived representation supports a
+        /// cheaper zero-copy / partial-deserialization comparison (e.g. comparing
+        /// archived fields directly without materializing the owned value); the
+        /// override is the only path that actually realizes that optimization.
+        fn compare_archived(
+            left: &rkyv::Archived<Self>,
+            right: &rkyv::Archived<Self>,
+        ) -> std::cmp::Ordering
+        where
+            Self: rkyv::Archive,
+            rkyv::Archived<Self>:
+                rkyv::Deserialize<Self, rkyv::api::high::HighDeserializer<rkyv::rancor::Error>>,
+        {
+            let left: Self = rkyv::deserialize::<Self, rkyv::rancor::Error>(left)
+                .expect("failed to deserialize archived left key");
+
+            let right: Self = rkyv::deserialize::<Self, rkyv::rancor::Error>(right)
+                .expect("failed to deserialize archived right key");
+
+            left.cmp(&right)
+        }
+    }
+
+    impl<T> ::redb::Value for Key<T, RkyvKeyMarker>
+    where
+        T: RkyvKey
+            + rkyv::Archive
+            + for<'a> rkyv::Serialize<
+                rkyv::api::high::HighSerializer<
+                    rkyv::util::AlignedVec,
+                    rkyv::ser::allocator::ArenaHandle<'a>,
+                    rkyv::rancor::Error,
+                >,
+            >,
+        rkyv::Archived<T>: for<'a> rkyv::bytecheck::CheckBytes<
+                rkyv::api::high::HighValidator<'a, rkyv::rancor::Error>,
+            > + rkyv::Deserialize<T, rkyv::api::high::HighDeserializer<rkyv::rancor::Error>>,
+    {
+        type SelfType<'a>
+            = Self
+        where
+            Self: 'a;
+
+        type AsBytes<'a>
+            = rkyv::util::AlignedVec
+        where
+            Self: 'a;
+
+        fn fixed_width() -> Option<usize> {
+            T::FIXED_WIDTH
+        }
+
+        fn from_bytes<'a>(data: &'a [u8]) -> Self::SelfType<'a>
+        where
+            Self: 'a,
+        {
+            Self::validate_width(
+                data,
+                T::FIXED_WIDTH,
+                "fixed-width rkyv key received bytes with the wrong length",
+            );
+
+            Self::from(
+                rkyv::from_bytes::<T, rkyv::rancor::Error>(data).expect("invalid rkyv key bytes"),
+            )
+        }
+
+        fn as_bytes<'a, 'b: 'a>(value: &'a Self::SelfType<'b>) -> Self::AsBytes<'a>
+        where
+            Self: 'b,
+        {
+            let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(value.as_inner())
+                .expect("failed to serialize rkyv key");
+
+            Self::validate_width(
+                bytes.as_ref(),
+                T::FIXED_WIDTH,
+                "fixed-width rkyv key serialized to the wrong length",
+            );
+
+            bytes
+        }
+
+        fn type_name() -> ::redb::TypeName {
+            ::redb::TypeName::new(&format!(
+                "{}@{}",
+                <Self as VersionedKey>::NAME,
+                <Self as VersionedKey>::VERSION,
+            ))
+        }
+    }
+
+    impl<T> ::redb::Key for Key<T, RkyvKeyMarker>
+    where
+        T: RkyvKey
+            + rkyv::Archive
+            + for<'a> rkyv::Serialize<
+                rkyv::api::high::HighSerializer<
+                    rkyv::util::AlignedVec,
+                    rkyv::ser::allocator::ArenaHandle<'a>,
+                    rkyv::rancor::Error,
+                >,
+            >,
+        rkyv::Archived<T>: for<'a> rkyv::bytecheck::CheckBytes<
+                rkyv::api::high::HighValidator<'a, rkyv::rancor::Error>,
+            > + rkyv::Deserialize<T, rkyv::api::high::HighDeserializer<rkyv::rancor::Error>>,
+    {
+        fn compare(left: &[u8], right: &[u8]) -> std::cmp::Ordering {
+            let left_archived = rkyv::access::<rkyv::Archived<T>, rkyv::rancor::Error>(left)
+                .expect("invalid archived left key");
+
+            let right_archived = rkyv::access::<rkyv::Archived<T>, rkyv::rancor::Error>(right)
+                .expect("invalid archived right key");
+
+            let ordering = T::compare_archived(left_archived, right_archived);
+
+            #[cfg(debug_assertions)]
+            {
+                Self::validate_width(
+                    left,
+                    T::FIXED_WIDTH,
                     "fixed-width archived left key has the wrong length",
                 );
 
-                assert_eq!(
-                    right.len(),
-                    fixed_width,
+                Self::validate_width(
+                    right,
+                    T::FIXED_WIDTH,
                     "fixed-width archived right key has the wrong length",
+                );
+
+                let left: T = rkyv::deserialize::<T, rkyv::rancor::Error>(left_archived)
+                    .expect("failed to deserialize archived left key");
+
+                let right: T = rkyv::deserialize::<T, rkyv::rancor::Error>(right_archived)
+                    .expect("failed to deserialize archived right key");
+
+                assert_eq!(
+                    ordering,
+                    left.cmp(&right),
+                    "archived comparison disagrees with Ord",
                 );
             }
 
-            let left: T = rkyv::deserialize::<T, rkyv::rancor::Error>(left_archived)
-                .expect("failed to deserialize archived left key");
-
-            let right: T = rkyv::deserialize::<T, rkyv::rancor::Error>(right_archived)
-                .expect("failed to deserialize archived right key");
-
-            assert_eq!(
-                ordering,
-                left.cmp(&right),
-                "archived comparison disagrees with Ord",
-            );
+            ordering
         }
-
-        ordering
     }
 }
 
-const fn str_eq(a: &str, b: &str) -> bool {
-    let a = a.as_bytes();
-    let b = b.as_bytes();
-
-    if a.len() != b.len() {
-        return false;
-    }
-
-    let mut i = 0;
-    while i < a.len() {
-        if a[i] != b[i] {
-            return false;
-        }
-        i += 1;
-    }
-
-    true
-}
-
-pub const fn assert_version_chain<T>()
-where
-    T: VersionedKey,
-{
+pub const fn assert_version_chain<T: VersionedKey>() {
     if T::NAME.is_empty() {
         panic!("key NAME must not be empty");
     }
 
     if T::VERSION != 0 {
-        if !str_eq(T::NAME, <T::Previous as VersionedKey>::NAME) {
+        let current_name = T::NAME.as_bytes();
+        let previous_name = <T::Previous as VersionedKey>::NAME.as_bytes();
+
+        if current_name.len() != previous_name.len() {
             panic!("key NAME must be stable across the entire version chain");
+        }
+
+        let mut i = 0;
+        while i < current_name.len() {
+            if current_name[i] != previous_name[i] {
+                panic!("key NAME must be stable across the entire version chain");
+            }
+
+            i += 1;
         }
 
         let previous = <T::Previous as VersionedKey>::VERSION;
@@ -508,13 +521,13 @@ macro_rules! define_native_key {
         )]
         $alias_visibility struct $value(pub $native);
 
-        $crate::redb_backend::key::paste::paste! {
+        $crate::key::paste::paste! {
             $(#[$alias_attribute])*
             $alias_visibility type [<$value Key V $version>] =
-                $crate::redb_backend::key::Key<$value, $crate::redb_backend::key::NativeKeyMarker>;
+                $crate::key::Key<$value, $crate::key::native_key::NativeKeyMarker>;
 
-            impl $crate::redb_backend::key::VersionedKey for $value {
-                type Codec = $crate::redb_backend::key::NativeKeyMarker;
+            impl $crate::key::VersionedKey for $value {
+                type Codec = $crate::key::native_key::NativeKeyMarker;
                 type Previous = $previous;
 
                 const NAME: &'static str = ::core::stringify!($value);
@@ -526,7 +539,7 @@ macro_rules! define_native_key {
                 $migrate
             }
 
-            impl $crate::redb_backend::key::NativeKey for $value {
+            impl $crate::key::native_key::NativeKey for $value {
                 type N = $native;
 
                 fn from_native(value: Self::N) -> Self {
@@ -626,13 +639,13 @@ macro_rules! define_native_newtype_key {
             as_native($native_reference:ident) $as_native:block
         }
     ) => {
-        $crate::redb_backend::key::paste::paste! {
+        $crate::key::paste::paste! {
             $(#[$alias_attribute])*
             $alias_visibility type [<$value Key V $version>] =
-                $crate::redb_backend::key::Key<$value, $crate::redb_backend::key::Native>;
+                $crate::key::Key<$value, $crate::key::native_key::NativeKeyMarker>;
 
-            impl $crate::redb_backend::key::VersionedKey for $value {
-                type Codec = $crate::redb_backend::key::Native;
+            impl $crate::key::VersionedKey for $value {
+                type Codec = $crate::key::native_key::NativeKeyMarker;
                 type Previous = $previous;
 
                 const NAME: &'static str = $key_name;
@@ -644,7 +657,7 @@ macro_rules! define_native_newtype_key {
                 $migrate
             }
 
-            impl $crate::redb_backend::key::NativeKey for $value {
+            impl $crate::key::native_key::NativeKey for $value {
                 type N = $native;
 
                 fn from_native($native_value: Self::N) -> Self
@@ -675,13 +688,13 @@ macro_rules! define_native_newtype_key {
             native = $native:ty;
         }
     ) => {
-        $crate::redb_backend::key::paste::paste! {
+        $crate::key::paste::paste! {
             $(#[$alias_attribute])*
             $alias_visibility type [<$value Key V $version>] =
-                $crate::redb_backend::key::Key<$value, $crate::redb_backend::key::NativeKeyMarker>;
+                $crate::key::Key<$value, $crate::key::native_key::NativeKeyMarker>;
 
-            impl $crate::redb_backend::key::VersionedKey for $value {
-                type Codec = $crate::redb_backend::key::NativeKeyMarker;
+            impl $crate::key::VersionedKey for $value {
+                type Codec = $crate::key::native_key::NativeKeyMarker;
                 type Previous = $previous;
 
                 const NAME: &'static str = $key_name;
@@ -693,7 +706,7 @@ macro_rules! define_native_newtype_key {
                 $migrate
             }
 
-            impl $crate::redb_backend::key::NativeKey for $value {
+            impl $crate::key::native_key::NativeKey for $value {
                 type N = $native;
 
                 fn from_native(value: Self::N) -> Self {
@@ -775,13 +788,13 @@ macro_rules! define_rkyv_key {
             $(compare($left:ident, $right:ident) $compare:block)?
         }
     ) => {
-        $crate::redb_backend::key::paste::paste! {
+        $crate::key::paste::paste! {
             $(#[$alias_attribute])*
             $alias_visibility type [<$value Key V $version>] =
-                $crate::redb_backend::key::Key<$value, $crate::redb_backend::key::RkyvKeyMarker>;
+                $crate::key::Key<$value, $crate::key::rkyv_key::RkyvKeyMarker>;
 
-            impl $crate::redb_backend::key::VersionedKey for $value {
-                type Codec = $crate::redb_backend::key::RkyvKeyMarker;
+            impl $crate::key::VersionedKey for $value {
+                type Codec = $crate::key::rkyv_key::RkyvKeyMarker;
                 type Previous = $previous;
 
                 const NAME: &'static str = $key_name;
@@ -793,23 +806,23 @@ macro_rules! define_rkyv_key {
                 $migrate
             }
 
-            impl $crate::redb_backend::key::RkyvKey for $value {
+            impl $crate::key::rkyv_key::RkyvKey for $value {
                 $(
                     const FIXED_WIDTH: ::core::option::Option<usize> = $fixed_width;
                 )?
 
                 $(
                     fn compare_archived(
-                        $left: &$crate::redb_backend::key::rkyv::Archived<Self>,
-                        $right: &$crate::redb_backend::key::rkyv::Archived<Self>,
+                        $left: &$crate::key::rkyv::Archived<Self>,
+                        $right: &$crate::key::rkyv::Archived<Self>,
                     ) -> ::core::cmp::Ordering
                     where
-                        Self: $crate::redb_backend::key::rkyv::Archive,
-                        $crate::redb_backend::key::rkyv::Archived<Self>:
-                            $crate::redb_backend::key::rkyv::Deserialize<
+                        Self: $crate::key::rkyv::Archive,
+                        $crate::key::rkyv::Archived<Self>:
+                            $crate::key::rkyv::Deserialize<
                                 Self,
-                                $crate::redb_backend::key::rkyv::api::high::HighDeserializer<
-                                    $crate::redb_backend::key::rkyv::rancor::Error,
+                                $crate::key::rkyv::api::high::HighDeserializer<
+                                    $crate::key::rkyv::rancor::Error,
                                 >,
                             >,
                     $compare
