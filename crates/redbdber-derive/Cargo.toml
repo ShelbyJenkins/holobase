@@ -1,0 +1,12 @@
+[package]
+description = "Derive macros for redbdber."
+edition = "2024"
+license = "MIT OR Apache-2.0"
+name = "redbdber-derive"
+rust-version = "1.92.0"
+version = "0.1.0"
+
+[lib]
+proc-macro = true
+
+[dependencies]

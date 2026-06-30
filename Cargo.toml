@@ -1,17 +1,16 @@
-[package]
-description="RedbDBer: Make Redb a DB."
-edition="2024"
-license="MIT OR Apache-2.0"
-name="redbdber"
-rust-version="1.92.0"
-version="0.1.0"
+[workspace]
+members = [
+    "crates/redbdber",
+    "crates/redbdber-derive",
+]
+resolver = "3"
 
-[dependencies]
-chrono={version="0.4.41"}
-const_panic="*"
-paste="1.0.15"
-redb={version="4.1.0", features=["chrono_v0_4", "uuid"]}
-rkyv={version="0.8.16", features=["little_endian", "pointer_width_32", "unaligned"]}
-serde={version="1.0.228", features=["derive"]}
-thiserror="2.0.18"
-uuid={version="1.23.4", features=["v7"]}
+[workspace.dependencies]
+chrono = { version = "0.4.41" }
+const_panic = "*"
+paste = "1.0.15"
+redb = { version = "4.1.0", features = ["chrono_v0_4", "uuid"] }
+rkyv = { version = "0.8.16", features = ["little_endian", "pointer_width_32", "unaligned"] }
+serde = { version = "1.0.228", features = ["derive"] }
+thiserror = "2.0.18"
+uuid = { version = "1.23.4", features = ["v7"] }
