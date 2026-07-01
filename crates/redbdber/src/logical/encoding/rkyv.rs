@@ -141,10 +141,6 @@ where
     ::const_panic::concat_assert!(
         archived_align == 1,
         "\ntype is not admissible on the direct redb rkyv path",
-        "\ntype: ",
-        ::core::any::type_name::<T>(),
-        "\narchived type: ",
-        ::core::any::type_name::<::rkyv::Archived<T>>(),
         "\nrequired alignment: 1",
         "\narchived alignment: ",
         archived_align,

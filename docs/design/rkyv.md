@@ -521,8 +521,6 @@ type Bad = Encoded<Page<NotAnnotated>, RkyvCodec>;
 
 ## 17. Rollout order
 
-6. Implement the attribute macro for plain structs/enums only, emitting a flat field list.
-7. Reject wrappers/custom-archive inputs by default.
 8. Add compile-fail tests (including the wrapper and recursion cases).
 9. Add runtime corruption and round-trip tests.
 10. Widen the floor past redb's palette (`Box`, `Result`, `BTreeMap`, ...) only if needed, and only
