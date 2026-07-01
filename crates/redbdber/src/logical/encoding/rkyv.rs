@@ -4,12 +4,6 @@ use std::cmp::Ordering;
 /// Zero-copy codec backed by rkyv.
 pub enum RkyvCodec {}
 
-/// Opt-in: "this payload may be stored with rkyv." Deliberately minimal — the
-/// heavy operational bounds live on the codec impls (a trait-level
-/// `where Archived<Self>: …` would not propagate to use sites, since `Portable`
-/// is sealed), so this stays a one-line impl for conforming types.
-pub trait RkyvValue: ::rkyv::Archive + Sized + 'static {}
-
 /// Opt-in for rkyv *keys*. Supplies [`RkyvKey::compare_archived`], which
 /// defaults to deserialize-then-[`Ord`] but can be overridden to compare archived
 /// data directly.
@@ -61,13 +55,15 @@ where
         T: 'a;
 
     fn bytes(value: &T) -> Result<Self::Bytes<'_>, CodecError> {
+        const { assert_root_align_1::<T>() };
+
         ::rkyv::to_bytes::<::rkyv::rancor::Error>(value)
             .map_err(|e| CodecError::new(CodecPhase::Bytes, e.to_string()))
     }
 
     fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecError> {
-        // Force the self-check for T at monomorphization. Redundant with the eager check for
-        // concrete annotated types; the actual check for generic instantiations.
+        // Backstop for manually admitted or otherwise non-macro types. Concrete macro payloads are
+        // already checked by the eager witness emitted at their definition.
         const { assert_root_align_1::<T>() };
 
         ::rkyv::access::<::rkyv::Archived<T>, ::rkyv::rancor::Error>(bytes)
@@ -101,7 +97,7 @@ where
         > + ::rkyv::Deserialize<T, ::rkyv::api::high::HighDeserializer<::rkyv::rancor::Error>>,
 {
     fn compare(data1: &[u8], data2: &[u8]) -> Ordering {
-        const { assert_root_align_1::<T>() }; // does const here mean it's only called at compile time?
+        const { assert_root_align_1::<T>() };
 
         let a = ::rkyv::access::<::rkyv::Archived<T>, ::rkyv::rancor::Error>(data1)
             .expect("rkyv key access (lhs)");
@@ -184,8 +180,13 @@ const _: () = assert_root_align_1::<::core::marker::PhantomData<()>>();
 unsafe impl<T: RkyvAdmitted> RkyvAdmitted for Vec<T> {}
 const _: () = assert_root_align_1::<Vec<u8>>();
 
-// inline: no witness
+// Inline enum: the archived form adds a discriminant/tag beyond its inline payload. This witness
+// trips if rkyv's archived Option tag ever gains alignment > 1. It does not check the element T;
+// that rides the T: RkyvAdmitted bound and T's own root witness.
 unsafe impl<T: RkyvAdmitted> RkyvAdmitted for Option<T> {}
+const _: () = assert_root_align_1::<Option<u8>>();
+
+// inline: no witness
 unsafe impl<T: RkyvAdmitted, const N: usize> RkyvAdmitted for [T; N] {}
 
 macro_rules! admit_tuple {
@@ -205,39 +206,3 @@ admit_tuple!(A, B, C, D, E, F, G, H, I);
 admit_tuple!(A, B, C, D, E, F, G, H, I, J);
 admit_tuple!(A, B, C, D, E, F, G, H, I, J, K);
 admit_tuple!(A, B, C, D, E, F, G, H, I, J, K, L);
-
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __redbdber_rkyv_admit {
-    ( type($ty:ty); fields($($field:ty),* $(,)?); ) => {
-        // membership + the admission graph as a plain where-clause
-        unsafe impl $crate::logical::encoding::rkyv::RkyvAdmitted for $ty
-        where
-            $($field: $crate::logical::encoding::rkyv::RkyvAdmitted,)*
-        {}
-
-        // eager self-check for this concrete type
-        const _: () = $crate::logical::encoding::rkyv::assert_root_align_1::<$ty>();
-    };
-}
-
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __redbdber_rkyv_admit_key {
-    ( type($ty:ty); fields($($field:ty),* $(,)?); ) => {
-        $crate::__redbdber_rkyv_admit! { type($ty); fields($($field),*); }
-        impl $crate::logical::encoding::rkyv::RkyvKey for $ty {}
-    };
-}
-
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __redbdber_rkyv_admit_generic {
-    ( impl<$($g:tt)*> type($ty:ty); fields($($field:ty),* $(,)?); where($($w:tt)*); ) => {
-        unsafe impl<$($g)*> $crate::logical::encoding::rkyv::RkyvAdmitted for $ty
-        where
-            $($field: $crate::logical::encoding::rkyv::RkyvAdmitted,)*
-            $($w)*
-        {}
-    };
-}

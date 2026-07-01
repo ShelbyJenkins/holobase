@@ -16,11 +16,7 @@ Decide whether applications should optionally register every table declaration w
 opening `Db` so all table schemas, key strategies, and comparator identities can be
 checked eagerly.
 
-### Public multimap support
 
-Managed indexes may use private multimap tables. Decide whether multimap operations
-should ever become a public feature independently of indexes or remain permanently
-internal.
 
 ## Research questions
 

@@ -1,185 +1,295 @@
 # RedbDber Logical Value Design
 
-Status: design record — describes the final design of the logical value layer
-Date: 2026-06-26
-Baseline: `redb` 4.1.0, `rkyv` 0.8.16, Rust edition 2024
-
 ## Summary
 
-The logical value layer treats redb as a byte store. Every logical value type is stored through one doc-hidden redb wrapper, `LogicalValueBytes<V>`, whose redb representation is always `&[u8]`. The logical type `V` owns the encoding, decoding, borrowed view type, owned result type, and fixed-width metadata.
+The logical value layer treats the storage engine as a byte store. Every logical
+value is stored through a single, doc-hidden wrapper whose storage representation
+is always raw bytes. The logical type itself owns the encoding, the decoding, the
+borrowed view type, the owned result type, and any fixed-width metadata.
 
-The central design decision is that redb does not decide the logical representation. Redb receives and returns bytes; `LogicalValue` translates between those bytes and logical Rust views.
+The central decision is that the storage engine does not decide the logical
+representation. It receives and returns bytes; the logical layer translates
+between those bytes and logical Rust views. Because of this, every logical key
+and value reports the same opaque type name to the engine. The engine sees only
+bytes, and the table-definition layer is the source of truth for what those bytes
+mean.
 
-Every logical key and value reports the same redb type name, `logical-bytes`. Redb sees opaque bytes; the table-definition layer is the source of truth for what those bytes mean.
+Reads are zero-copy where a view can borrow directly from the stored bytes:
+string views, fixed byte-array views, and archived views. Scalar reads are
+allocation-free but not reference-based, because a scalar must be decoded from
+its stored form and returning the decoded value is the honest result. Writes are
+never zero-copy, because the engine copies user-provided bytes into its pages.
 
-Reads are zero-copy for borrowed byte-compatible views: `&str` (from `str` and `String`), `&[u8; N]` (from `[u8; N]`), and rkyv archived views (`&Archived<T>`). Rkyv archived views are admitted onto the direct path only for archived graphs that are proven byte-aligned at compile time, so redb's choice of byte placement can never make an otherwise-valid read fail. This compile-time admission gate is the core safety mechanism of the rkyv path and the principal subject of this document.
+Key ordering is a table-level decision and, with the rest of the key model, is the
+subject of `key.md`. The compile-time
+admission rules and placement guarantees specific to the archived (zero-copy)
+encoding are the subject of `rkyv.md`. This document covers the value contract,
+the byte boundary, and the read and write model that all logical values share.
 
-Scalar reads are allocation-free but not reference-based: their view type is the copied scalar value, such as `u64`. Writes are not zero-copy, because redb copies user-provided bytes into database pages, and rkyv-backed values serialize into a temporary byte carrier before insertion.
+## The byte-only storage boundary
 
-The implemented logical value types are native payloads such as scalars, strings, byte buffers, selected fixed byte arrays, native newtypes, and any rkyv type that opts in through `RkyvValue` and passes the alignment gate.
+The layer rests on a single decision: the storage engine is used purely as a byte
+store, and the meaning of the bytes lives entirely above it. The engine already
+provides the physical file format, the B-tree, transactions, crash recovery, and
+concurrency; what it does *not* do, in this design, is choose how a logical value
+is represented.
 
-Keys, ordering, and `redb::Key::compare` are out of scope for this document.
+Mapping logical types onto the engine's own native value implementations, and
+carving out a special case for archived types, was considered and rejected. It
+would have split the design along an awkward seam. Serialized types would have
+needed repeated per-type boilerplate to satisfy the engine's value contract.
+Native and serialized values would have followed different representation rules.
+The logical layer would have inherited the engine's own choices — for instance,
+the engine reads an owned string where a borrowed string reference would not
+allocate — and type identity would have come partly from the engine's internal
+names and partly from the logical layer. A byte-only boundary avoids all of this
+by giving the whole layer one representation contract for native values, byte
+buffers, fixed arrays, and archived values alike.
 
-## Goals
+## Three responsibilities, kept separate
 
-- Centralize the redb `Value` implementation in a single wrapper.
-- Avoid per-rkyv-type `redb::Value` boilerplate.
-- Make redb see only bytes at the storage boundary.
-- Keep read views guard-bound and allocation-free where possible.
-- Admit rkyv zero-copy reads only for archived graphs proven byte-aligned at compile time, so a read cannot fail because of where redb placed the bytes.
-- Return fallible errors from logical decoding and owned conversion, with panicking convenience variants for call sites that prefer to panic.
-- Keep redb type-name reporting opaque and carry logical schema identity in the table layer.
-- Allow a native owned/borrowed pair to share one table-compatible encoding; the implemented example is `String`/`str`, which both use UTF-8 bytes.
-- Preserve enough metadata, especially fixed-width information, for redb table layout decisions.
+The layer is built from three pieces, each owning exactly one responsibility. One
+piece is the semantic contract: it defines how a logical type encodes, decodes,
+views, and owns its bytes. A second piece is the engine boundary: the single
+implementation of the engine's value contract, whose storage representation is
+raw bytes. For a value used as a key, this piece is additionally parameterized by
+the order a table supplies, so ordering enters at the table layer without disturbing
+the byte-only boundary; the ordering model itself is the subject of `key.md`. A
+third piece is the guard-bound read wrapper, which turns an engine
+access guard back into logical views and owned values while keeping the borrowed
+data tied to the guard's lifetime.
 
-## Non-goals
+Splitting these keeps the storage boundary narrow. Only the boundary piece ever
+touches the engine's value trait, so the rest of the logical API stays centered
+on the logical type. Widening or changing what the engine expects at its boundary
+is contained to that one piece, and the semantic contract and the read wrapper do
+not need to know the engine exists.
 
-- Key support and logical key ordering.
-- `Option<T>` logical value support.
-- True write-side zero-copy.
-- `MutInPlaceValue` and reserve-style inserts.
-- In-place mutation of existing rkyv values.
-- Compatibility with redb's native internal type names.
-- Automatic logical-value support for arbitrary `rkyv::Archive` types. Rkyv types opt in explicitly through `RkyvValue` and must pass the alignment gate; there is no implicit support for every archivable type.
-- Direct zero-copy reads for archived graphs that require alignment greater than one. Such values must be copied into an aligned buffer instead.
-- Value size and paging policy. Redb has large hard limits; any smaller policy threshold for paged or streamable records lives in a separate layer.
+## The value contract's roles
 
-## Architecture
+The semantic contract separates three logical roles that are easy to conflate.
+The owned role is the fully owned, self-contained result of materializing a
+value. The view role is the allocation-free read result, which may be a borrow
+into stored bytes or a decoded value but never allocates. The write-carrier role
+is the byte-producing form used when writing, constrained so the engine can
+consume it as a slice. A fixed-width hook reports a constant byte length when one
+exists, so the engine can make table-layout decisions.
 
-The layer is built from three pieces, each owning one responsibility.
+Each fallible operation — producing bytes, building a view, and converting a view
+to an owned value — has a panicking companion that reports the failure with the
+caller's location. The fallible forms exist for call sites where a decode failure
+is a recoverable condition; the panicking forms exist for call sites where a
+decode failure is a programming error rather than something to handle. Offering
+both, rather than forcing one, lets each caller state which kind of situation it
+is in.
 
-`LogicalValue` is the semantic contract: it defines how a logical type encodes, decodes, views, and owns its bytes. `LogicalValueBytes<V>` is the redb contract: the single `redb::Value` implementation, whose storage representation is raw bytes. `LogicalAccess` is the guard-bound read wrapper that turns a redb access guard back into logical views and owned values. Splitting these keeps the storage boundary narrow — only `LogicalValueBytes<V>` touches redb's value trait — while the logical API stays centered on `V`.
+The reason this contract lives in the logical type rather than in the engine is
+ownership of the format. The type that defines the bytes is the type that defines
+how to read them back, instead of inheriting the engine's per-type choices.
 
-## The `LogicalValue` contract
+## Opaque engine type identity
 
-`LogicalValue` carries three associated types that separate the three logical roles. `Owned` is the fully owned, `'static` result of materializing a value. `View<'a>` is the allocation-free read result. `Bytes<'a>` is the carrier produced for writing, constrained so redb can consume it as a slice. A `fixed_width` hook reports a constant byte length when one exists, so redb can make table layout decisions.
+The engine boundary always reports one constant type name for every logical value
+and key. The name does not vary by payload type, codec, version, or parameter.
+This is deliberate: at the engine's value layer there is nothing but a byte
+boundary, so a per-type name there would be a false signal.
 
-Each fallible operation — producing bytes, building a view, and converting a view to owned — has a panicking companion that unwraps and reports the failure with the caller's location. The fallible forms return `CodecError`; the panicking forms are intended for code paths where a decode failure is a programming error rather than a recoverable condition.
-
-The reason the contract lives in `V` rather than in redb is ownership of the format: the type that defines the bytes also defines how to read them back, instead of inheriting redb's per-type choices.
-
-## Logical names and redb type identity
-
-`LogicalTypeName` is the validated logical-name primitive. It wraps a static string and enforces the project naming rules: non-empty, lowercase ASCII letters, digits, and hyphen only. It is useful for table names, schema names, codec family names, and the single redb wrapper name.
-
-Payload types are not required to implement a naming trait. Native primitives do not carry per-type logical names, and primitive codec impls should not accept or store name literals.
-
-`LogicalValueBytes<V>` always reports `logical-bytes` to redb, using `LogicalTypeName::new("logical-bytes")` for validation. The name is not a storage-format identity, and it does not vary by payload type, codec, version, or parameter. This is intentional: redb's value layer is only the byte boundary.
-
-Format identity, schema versioning, migrations, and namespace policy belong to the table layer. Opening a table with the wrong logical key or value spec is therefore a table-definition error, not something redb's `Value::type_name()` can detect.
-
-## Error model
-
-Logical serialization and deserialization use a single error type, `CodecError`. It records the logical `CodecPhase` that failed — `bytes`, `view`, or `to_owned` — together with a message, and its display form reports the phase and message. It does not carry a payload type name.
-
-The redb `Value` boundary stays infallible, because redb's byte conversions cannot return a `Result`. All fallible work therefore happens above redb. The panicking trait variants use direct matches so `#[track_caller]` reports the caller's location.
-
-## `LogicalValueBytes<V>`: the only `redb::Value` implementation
-
-`LogicalValueBytes<V>` implements `redb::Value` for every `V: LogicalValue + ?Sized`. It satisfies the useful part of redb's value contract because its byte conversions are identity operations over the same bytes: redb stores the bytes that `LogicalValue` provides and later returns those same bytes through the access guard. Fixed-width reporting delegates to `V`; type-name reporting is always `logical-bytes`.
-
-The wrapper is doc-hidden because users do not interact with it directly. It exists so the storage API can open redb tables with a type-specific redb value while keeping the logical API centered on `V`. It is a zero-sized marker and carries a manual `Debug` implementation, so `V` does not need to implement `Debug` merely because redb requires it.
-
-The wrapper deliberately uses `&[u8]` as its redb value type, even though redb's trait comment describes that type as the value with lifetimes substituted. `LogicalValueBytes<V>` is a marker, not a value-carrying type, so the operational contract is that redb's insert and access representation is raw bytes and that reading back the bytes that were written yields the same bytes. This invariant is protected with integration tests. If a future redb release depends on the stricter shape, the fallback is a lifetime-bearing byte wrapper, which adds complexity without changing the public logical API.
-
-## Why a byte-only redb boundary
-
-Mapping logical types onto redb-native value implementations where possible, with a special rkyv representation for archived types, would split the design and cause several problems. Rkyv types would need repeated `redb::Value` boilerplate. Native and archived values would have different representation rules. The logical layer would inherit redb's choices, such as redb's native `String` allocating on read while `&str` does not. Type identity would be partly inherited from redb native internal names and partly supplied by the logical layer.
-
-A byte-only boundary gives RedbDber one format contract for native values, byte buffers, fixed arrays, and rkyv-backed values.
-
-## Type names and compatibility
-
-Because `LogicalValueBytes<V>` always reports `logical-bytes`, redb does not distinguish `LogicalValueBytes<u64>` from `LogicalValueBytes<Encoded<T, RkyvCodec>>` by type name. This is intentional. RedbDber owns the format contract, and the table layer must enforce logical compatibility.
-
-Even if bytes match redb's native encoding, a table using `LogicalValueBytes<u64>` is not table-compatible with a table opened as redb's native `u64` value type, because the redb type name is different.
-
-## Implemented logical value types
-
-`u64` is stored as a little-endian scalar; its view is a copied `u64` rather than a reference, and it reports a fixed width of eight bytes. Scalar repetition is generated with private macros, without name literals. `str` and `String` both use UTF-8 bytes, view as `&str`, and own as `String`; this is the deliberate borrowed/owned pair that shares one stored format. Fixed byte arrays use const-generic impls, report their fixed width, and view as array references. Rkyv types view as `&Archived<T>`, own as `T`, and are admitted through the `RkyvValue` opt-in together with the alignment gate described below. All of these still report `logical-bytes` to redb.
-
-## Views
-
-A view is the allocation-free logical read result. It is not required to be a reference.
-
-Scalar views are copied values, because there is no sound borrowed scalar reference into arbitrary redb bytes — `u64` bytes must be decoded from little-endian form, so returning a `u64` directly is honest and avoids a read-state cache whose only purpose would be to lend a reference to a copied scalar. Borrowed string and byte views are true borrows into the guard-held redb value bytes. Rkyv views are also true borrows into those bytes, after validation.
-
-## `LogicalAccess`
-
-`LogicalAccess` wraps a redb access guard for `LogicalValueBytes<V>` and exposes logical reads: a fallible view and a fallible owned conversion, each with a panicking companion. The guard owns the lifetime of the underlying bytes, so any borrowed view it returns is tied to the wrapper and cannot outlive it. For scalar values the view is a copied scalar; for borrowed values it is a reference into the guard's bytes; for rkyv values it is a borrowed archived root.
+Format identity, schema versioning, migration, and namespace policy belong to the
+table layer, not to the engine's type name. Two consequences follow directly.
+First, opening a table with the wrong logical key or value specification is a
+table-definition error that the table layer must catch; the engine's type name
+cannot detect it, because every logical value looks the same at that boundary.
+Second, even when a logical value's bytes happen to coincide with the engine's
+own native encoding for some type, a RedbDber table is not interchangeable with a
+natively opened one, because the reported type name differs. RedbDber tables are
+meant to be opened through RedbDber, and the opaque name is what enforces that.
 
 ## Reads
 
-Reads are zero-copy for views that borrow directly from the stored bytes: `&str`, fixed byte-array references, and rkyv archived views. Scalar reads are allocation-free but not zero-copy in the strict reference sense, because they decode to copied scalar values.
+Reads are zero-copy for views that borrow directly from the stored bytes: string
+views, fixed byte-array references, and archived views. For these, the view is a
+genuine borrow into the bytes the guard holds, and it cannot outlive the guard.
 
-For rkyv values the read performs a fallible validation step and returns a borrowed archived root on success. Invalid archived bytes return a `CodecError` rather than panicking.
+Scalar reads are allocation-free but not zero-copy in the strict reference sense.
+A scalar is stored in a fixed byte form and must be decoded on the way out, so its
+view is the decoded value itself. This is the honest result. There is no sound
+borrowed reference to lend into arbitrary stored bytes for a value that had to be
+decoded, and manufacturing one would require a read-state cache whose only purpose
+would be to hold a copied scalar so a reference to it could be handed back.
+Returning the decoded value directly is simpler and truthful about what happened.
+
+For the archived encoding a read performs a validation step and returns a borrowed
+archived root on success, or a recoverable error on invalid bytes. The placement
+guarantee that lets this borrow be safe regardless of where the engine put the
+bytes is the whole subject of `rkyv.md`; from the value layer's perspective it is
+one more borrowed, allocation-free view.
 
 ## Writes
 
-The write path produces a byte carrier rather than a borrowed slice, because some values already own borrowable bytes and others must produce temporary bytes. For `str` and `String` the carrier borrows the existing UTF-8 bytes; for `u64` it is a small fixed array; for `[u8; N]` it borrows the array; for rkyv values it is a freshly serialized aligned buffer. The carrier must remain alive until the redb insert call has consumed the slice.
+The write path produces a byte carrier rather than a borrowed slice, because some
+values already own borrowable bytes while others must produce temporary bytes.
+For strings the carrier borrows the existing UTF-8 bytes; for a scalar it is a
+small fixed array; for a fixed byte array it borrows the array; for an archived
+value it is a freshly serialized aligned buffer. The carrier must stay alive until
+the engine's insert has consumed the slice.
 
-This is not write-side zero-copy. Even when the carrier borrows existing bytes, redb copies those bytes into database storage. For rkyv values, serialization also produces a separate archive buffer before redb copies that buffer into the page.
+This is not write-side zero-copy, and the design says so plainly rather than
+implying otherwise. Even when the carrier borrows existing bytes, the engine
+copies those bytes into its own storage. For archived values, serialization also
+produces a separate buffer before the engine copies that buffer into a page.
 
-## Why write-side zero-copy is not implemented
+Write-side zero-copy is not implemented because the engine, at the version this
+design targets, does not expose a raw uninitialized page reservation. A
+reserve-based path would still not remove the page copy, and it would require
+knowing the exact serialized length up front. For the archived encoding the exact
+length is data-dependent and normally known only after serialization, so a
+reserve-based path would need either a measuring pre-pass, which doubles traversal
+work, or an envelope format, which would make the stored bytes no longer be
+exactly the serialized buffer and would complicate reads. The write policy is
+therefore ordinary serialize-then-insert, and public-facing notes state the
+distinction directly: reads may be zero-copy; writes are not. This is revisited
+only if the engine later exposes true raw reservation, or if a specific
+large-value peak-memory problem justifies a more complex path.
 
-Redb 4.1.0 does not expose a raw uninitialized page reservation. A reserve-based path would allocate a placeholder buffer, initialize it, insert that placeholder through redb's normal mutation path, and then expose mutable bytes. That does not remove the page copy, and it requires knowing the exact serialized length up front.
+## The borrowed / owned shared-format pair
 
-For rkyv, the exact serialized length is data-dependent and normally known only after serialization. A reserve-based path would need a measuring pre-pass or an envelope format. The measuring pre-pass doubles traversal work. The envelope format would make the on-disk value no longer be exactly the rkyv buffer and would complicate reads, because rkyv roots are positioned relative to the end of the slice handed to the reader.
+One stored format can serve an owned type and its borrowed counterpart at once.
+The implemented example is the string pair: the owned string and the borrowed
+string slice both use UTF-8 bytes, both view as a borrowed slice, and both own as
+the owned string. This lets a table treat the two as the same physical encoding
+while callers use whichever type is natural. The shared type name for such a pair
+is intentional, and it is the reason the two are table-compatible rather than
+merely coincidentally similar.
 
-The write policy is therefore ordinary serialize-then-insert, with no advertised write-side zero-copy. This is revisited only if a future redb API exposes true raw reservation, or if a specific large-value peak-memory problem justifies a more complex path. Public-facing API notes state the distinction plainly: reads may be zero-copy; writes are not.
+## The value families
 
-## Rkyv support
+Two families of logical value share the one contract.
 
-Rkyv-backed values use the same `LogicalValue` contract as native values, through an opt-in marker plus a single blanket implementation. A type becomes storable by implementing `RkyvValue`. A blanket `ValueCodec` implementation then covers every such type that also satisfies rkyv's serialization, portability, validation, and deserialization bounds and passes the byte-aligned archived-graph proof described in the next section: its view is a borrowed `&Archived<T>`, its write carrier is an aligned buffer, and its three operations are rkyv serialization, safe rkyv access, and rkyv deserialization.
+The **native** family covers types that are their own byte format: the numeric
+scalars, the boolean, the character, the unit type, strings, byte buffers, and
+fixed byte arrays, together with single-field newtypes that delegate to the byte
+format of the type they wrap. Native values need no separate serializer; their
+stored bytes are their in-memory bytes in a defined layout, and a native newtype
+adds only a thin delegation to its inner representation. The native palette is
+scoped to roughly the engine's own scalar-and-buffer palette, so "what can be
+stored natively" is close to "what the engine stores directly."
 
-The blanket implementation is gated on `RkyvValue` and on the alignment proof, so it is opt-in and verified rather than automatic for every `rkyv::Archive` type. A macro could later generate the `RkyvValue` declaration for user types, but it would generate only logical-layer code and would force the alignment proof; it would not generate a per-type `redb::Value` implementation.
+The **encoded** family covers types that must be serialized, through a codec
+selected by a storage tag that appears only in a table's type. Callers still
+insert and read the bare payload; the tag chooses the serializer without changing
+the caller-facing type. The primary encoded format is the archived zero-copy
+encoding; a feature-gated JSON encoding is also available. The archived encoding
+views as a borrowed archived root and is admitted only for types that pass a
+compile-time placement proof, which `rkyv.md` describes in full. The JSON encoding
+is not zero-copy: its view is an owned value, so a JSON column allocates on every
+read, and its ordering behavior is discussed in `key.md`.
 
-Rkyv's version, selected features, and archived type layout are part of the persistent byte-format contract. The contract assumes rkyv's little-endian, 32-bit pointer width, and unaligned configuration. Changing any encoding-relevant rkyv setting, or changing archived layout incompatibly, requires a migration or a new type name.
+## Error model
 
-## Rkyv alignment: the compile-time admission gate
+Serialization and deserialization use a single error type that records which
+phase failed — producing bytes, building a view, or converting to owned — together
+with a message. It does not carry a payload type name. The engine boundary itself
+stays infallible, because the engine's byte conversions cannot return a result, so
+all fallible work happens above the engine. The panicking convenience forms report
+the caller's location so a decode failure treated as a bug points at the code that
+caused it.
 
-Direct zero-copy rkyv reads have one type-level placement requirement: the archived graph must be safe to view from byte-aligned storage. Redb returns the exact stored bytes, but it does not provide a per-value alignment contract for the address of the returned slice. This is harmless for byte views, for UTF-8 views after validation, and for copied scalar views. It matters for rkyv because reading an archived value returns real typed references into those bytes, such as `&Archived<T>`, and those references must be correctly aligned for the archived types they reference.
+## Compatibility with the engine's native values
 
-This is not a memory-safety hole. The read uses safe rkyv access, so validation inspects the actual redb byte slice at runtime and returns an error if the archive cannot be viewed from that address, rather than risking unsound access. The goal of the admission gate is stronger than memory safety: a value accepted onto RedbDber's direct redb-backed rkyv path must not fail intermittently merely because redb placed the same bytes at a different byte offset. A value that validates in one location and fails in another is unacceptable on the direct path, and ruling that out is the reason this gate exists.
+The engine's native value implementations make different choices from this layer.
+The engine reads an owned string where it reads a borrowed slice for the borrowed
+string type, for example. RedbDber avoids that distinction by using its own byte
+wrapper and making the owned and borrowed string types share one UTF-8 format.
 
-The resolution is to make alignment irrelevant for direct redb-backed rkyv values by requiring that every archived object reachable from the archived root has alignment one. An archived graph whose every node is byte-aligned can be viewed from any byte address, so redb's placement can never change whether a read succeeds.
+The consequence is that RedbDber tables should be opened through RedbDber's own
+storage API, not directly as native engine tables. RedbDber's type names are
+project-defined and distinct from the engine's internal names, and the opaque
+boundary name is what keeps the two from being confused.
 
-The unaligned rkyv configuration is necessary but not sufficient. It makes rkyv's primitive archived representations suitable for byte-aligned access, but it is not by itself a whole-graph proof. A root archived type can have alignment one while reachable out-of-line data requires stronger alignment — for example, an archived vector header may be byte-aligned while its element storage lives elsewhere in the archive and must satisfy the archived element type's alignment. A root-only alignment assertion is therefore useful but incomplete: it proves only that the archived root can start at any byte address, not that the same holds for archived fields, vector elements, boxed targets, map keys and values, shared-pointer targets, wrapper outputs, or manual archived representations.
+## Engine API incompatibilities
 
-General rkyv logical values are therefore admitted through a compile-time validator built on an unsafe marker trait, `RedbByteAlignedArchive`. The invariant of an unsafe implementation of this trait is that the type and every archived object reachable from it have alignment one. The proof is a constant carried by the trait, and the rkyv logical-value path forces that constant to evaluate when it generates the implementation, so a type that cannot satisfy the invariant fails to compile rather than failing at runtime.
+The byte wrapper is compatible with the storage engine at the byte boundary, but
+it is not a drop-in for every engine API, because the engine sees its value type
+as raw bytes.
 
-For ordinary structs and enums, the generated proof asserts that the archived root has alignment one and then recurses. It descends through every archived field and enum variant payload, and through out-of-line container contents such as vector elements, boxed targets, map keys and values, and shared-pointer targets where those containers are supported. It rejects any field whose archived representation does not itself implement `RedbByteAlignedArchive`. It rejects an alignment attribute greater than one on the archived representation. And it rejects unknown wrapper or archived-as representations unless an explicit, audited wrapper proof is supplied.
+The ordinary write and read paths must be wrapped. The engine's insert paths
+expect a borrowed value of the engine's value type, which here is raw bytes, and
+do not invoke the logical encoding, so they cannot accept a logical value
+directly. The engine's lookup, range, iteration, and removal paths return access
+guards whose values are raw bytes, and do not invoke the logical view or owned
+conversion.
 
-Library-provided marker implementations cover only audited archived primitives and containers. A container implementation is valid only when its archived header is alignment one and its archived element type also satisfies the marker — an archived vector, for instance, qualifies only if both its header and its elements are byte-aligned. Manual implementations of the marker are permitted only as an explicit unsafe audit boundary, reserved for manual archive implementations, rkyv wrappers, or third-party archived containers that the derive cannot inspect.
+Predicate-style APIs must not be exposed as logical predicates without an adapter,
+because the engine hands the raw bytes to the predicate and a logical decoding
+error would have nowhere to go unless the layer handled it before calling the
+user's predicate. Reserve-style inserts are unavailable, because the wrapper does
+not implement the engine's in-place value contract; a byte-level implementation
+could be added later but would still expose raw mutable bytes and inherit the
+exact-length and placeholder-insert constraints described above. Read-only and
+untyped table handles are raw engine access paths useful for diagnostics,
+migration, or recovery, but they bypass logical validation and are not part of the
+normal logical-value API.
 
-The policy follows directly. The direct path supports rkyv zero-copy reads only for types that pass this compile-time validator. A type whose archived graph requires stronger alignment than the byte store provides must use a different storage strategy, such as a copy into an aligned buffer before access. Safe rkyv access remains mandatory even after the proof succeeds: the proof removes redb placement as a source of read failures, but runtime validation still checks the actual stored bytes for corruption, schema drift, truncation, invalid pointers, and other byte-level invalidity.
+Finally, the byte wrapper is not usable as an engine key by itself, and it must
+not be composed through the engine's native composite value and key
+implementations for vectors, arrays, and tuples. Those composites would call an
+element's byte conversions, and sometimes its comparator, on raw bytes rather than
+on a logical value, so the composed type would perform no logical decoding,
+validation, or ordering. The wrapper becomes an engine key only when a table
+attaches an order to it, because ordering is a table-level decision rather than
+something the value carries; the reasons for this and the full ordering model are
+the subject of `key.md`.
 
-## Compatibility with redb native values
+## Scope and non-goals
 
-Redb's native value implementations make different choices from RedbDber's logical layer. For example, redb's native `String` value reads into an owned `String`, while redb's native `&str` reads as `&str`. RedbDber avoids that distinction by using its own byte wrapper and making `String` share the `str` UTF-8 format.
+This layer intentionally does not cover: key support and key ordering, which is a
+table-level decision described in `key.md`; the compile-time placement proof for the
+archived encoding, which lives in `rkyv.md`; optional-value logical support; true
+write-side zero-copy; in-place mutation of existing values, whether native or
+archived; reserve-style inserts; compatibility with the engine's internal type
+names; and value size and paging policy. The engine has large hard limits on value
+size; any smaller threshold for paged or streamable records belongs to a separate
+layer, not to the value contract.
 
-The consequence is that RedbDber tables should be opened through RedbDber's storage API, not directly as redb-native tables. RedbDber type names are user-defined and distinct from redb internal names.
+## Status and future work
 
-## Insert API implications
+The archived encoding depends on a serializer whose version, feature set, and
+configuration are part of the persistent byte-format contract. The relevant
+configuration and the rules for changing it are documented in `rkyv.md`; from the
+value layer's side, it is enough to know that the archived path is opt-in and
+gated, not automatic for every serializable type.
 
-The storage API inserts logical values by first obtaining a byte carrier and keeping it alive across the redb insert. Insert compatibility is not defined solely as identical bytes or identical type names. Semantic wrappers and newtypes may share a physical encoding while still needing explicit compatibility rules at the storage API layer. For borrowed/owned pairs that are intentionally compatible, such as `str`/`String`, the shared type name is deliberate.
+Two extensions are anticipated but not designed here. A reserve-based write path
+becomes worth revisiting only if the engine exposes true raw page reservation or a
+specific large-value peak-memory problem justifies the added complexity. A
+byte-level in-place value implementation could be added for callers who need it,
+with the caveats above.
 
-## redb API incompatibilities
+## Outstanding questions
 
-`LogicalValueBytes<V>` is compatible with redb's storage engine at the byte boundary. It is not a drop-in logical value type for every redb API, because redb sees its value type as raw bytes.
+### Design decisions to make
 
-The ordinary table write APIs must be wrapped. Redb's insert paths expect a borrowed value of redb's value type, which is raw bytes for `LogicalValueBytes<V>`. They do not invoke the logical encoding and cannot accept a logical `V` directly.
+- **Optional-value support.** Whether the layer should offer a first-class
+  optional logical value, and if so whether it is a native construct or an encoded
+  one, is undecided. Today an absent value is expressed by the table operation's
+  not-found outcome rather than by an optional value type.
 
-The ordinary table read APIs must also be wrapped. Redb's lookup, range, iteration, and removal paths return access guards, and reading a guard for `LogicalValueBytes<V>` yields raw bytes. They do not invoke the logical view or owned conversion.
+- **Insert compatibility beyond bytes and names.** Insert compatibility is not
+  simply identical bytes or identical type names. Semantic wrappers and newtypes
+  may share a physical encoding while still needing explicit compatibility rules
+  at the storage-API layer. The exact rule set — when a shared physical encoding
+  does and does not imply interchangeability — needs to be pinned down.
 
-Predicate APIs must not be exposed as logical predicates without a RedbDber adapter. Redb's retain and extract predicates pass the raw key and value bytes to the predicate, so a logical decoding error has nowhere to go unless RedbDber handles it before calling the user predicate.
+### Research questions to resolve
 
-Reserve-style inserts are not available, because `LogicalValueBytes<V>` does not implement redb's in-place value trait. A byte-level implementation could be added later, but it would still expose raw mutable bytes and would inherit the exact-length and placeholder-insert constraints described above.
+- **The stability of the byte-only boundary across engine versions.** The wrapper
+  relies on the operational contract that the engine's insert-and-access
+  representation is raw bytes and that reading back written bytes yields the same
+  bytes. Confirm this holds across the engine versions RedbDber intends to accept,
+  and characterize the fallback if a future engine release depends on a stricter
+  value shape.
 
-Read-only table handles and untyped table handles are raw redb access paths. They are useful for diagnostics, migration, or recovery code, but they bypass RedbDber's logical validation and are not part of the normal logical-value API.
-
-`LogicalValueBytes<V>` is not viable as a `redb::Key` by itself; it does not implement `redb::Key`, and a blanket implementation would be wrong. Redb uses key comparison for leaf lookup, branch traversal, range-bound checks, insertion replacement, removal, and multimap value collections. A raw byte comparator is correct only for encodings whose bytes are canonical and order-preserving for the logical key order. That rules out this value wrapper as a general key wrapper: little-endian scalar bytes are not numeric order-preserving, rkyv archived bytes are not generally logical order-preserving, and fallible rkyv validation cannot be reported from a comparator. Keys need a separate key contract with an explicit total comparator and a policy for corrupt bytes.
-
-Multimap tables carry this restriction twice, because they require both key and value to be redb keys: each key's values are stored in sorted inline leaves or subtrees. `LogicalValueBytes<V>` is therefore not a valid multimap value type unless that logical value has a real key comparator.
-
-Finally, `LogicalValueBytes<V>` must not be composed through redb's native composite value and key implementations, such as those for vectors, arrays, and tuples. Those implementations call the element's byte conversions and sometimes its comparator. With `LogicalValueBytes<V>` the element is raw bytes rather than a logical value, so the composed redb type would not perform RedbDber decoding, validation, or logical ordering.
+- **Engine value-size, key-size, and transaction-size limits.** Measure or
+  document the engine's current limits so the boundary between storing a value as
+  one record and paging it into a separate layer can be set on evidence rather
+  than assumption.

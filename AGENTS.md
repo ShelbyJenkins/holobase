@@ -9,6 +9,11 @@
 
 > Brevity is the soul of wit but details are poetry to devs.
 
+## Plain text only:
+
+No emojis or non-UTF-8 characters in documentation. 
+A developer will read it, so a dev should be able to write it.
+
 ## It's ok not to document
 
 Obvious implementation details don't need comments.
@@ -29,11 +34,6 @@ struct E {
 }
 ```
 
-## Plain text only:
-
-No emojis or non-UTF-8 characters in documentation. 
-A developer will read it, so a dev should be able to write it.
-
 ## Do not use numbered or alphabetic chars to signify ordering
 
 Lists and ordering are nice, but they make changes a pain.
@@ -41,10 +41,22 @@ Do not use numbered or alphabetically keyed lists/comments.
 
 ## README.MD
 - Avoid huge generic markdown files, endless sections, emoji-heavy polish, mermaid charts, and aspirational architecture that the code does not support.
-- Keep README length proportional to project maturity. A new project usually needs: problem, install, example, current limits, tests, and next steps.
-- Delete useless diagrams. If a diagram does not clarify more than a short bullet list, remove it.
+- No diagrams.
 - Do not describe the status of the project. Documentation should state what is, or what will be. 
     - Status, if required, will be requested and separate from documentation.
+
+## Design Docs
+- They exist to discuss the reasoning and rational behind implementation details. 
+  - It's not a "how-to" it's a "why we are doing it this way."
+  - Implementation details such as code or variable names should be avoided in the main design doc.
+  - This prevents us from getting locked in to implementation details which might not be valid.
+- Describe the ideal state of the project as if it is complete. The status of the project or feature is irrelevant after a design has been drafted.
+  - It's not a "todo" but a "this is the design."
+  - This way it does need to be updated everytime something is implemented.
+- May contain status updates or future planning *only* at the end of the document.
+  - Code snippets are acceptable here.
+- May contain outstanding questions or decisions to be made, but only at the end of the document.
+  - - Split Outstanding questions into two categories: one for design decisions I must make and a category for questions that must be resolved through research.
 
 ## Library/Module Level
 For Purpose, key concepts, usage patterns.
@@ -122,21 +134,21 @@ Avoid tiny helper functions whose main effect is to hide parsing, defaulting, in
 Prefer spelling out validation where the value enters the system, then pass the validated value downstream.
 
 ```rust
-let Some(raw_chunk_size) = std::env::var("LARDER_CHUNK_SIZE").ok() else {
+let Some(raw_chunk_size) = std::env::var("CHUNK_SIZE").ok() else {
     return Ok(default_chunk_size);
 };
 
 let chunk_size = raw_chunk_size
     .parse::<usize>()
     .map_err(|source| Error::InvalidEnv {
-        key: "LARDER_CHUNK_SIZE",
+        key: "CHUNK_SIZE",
         value: raw_chunk_size,
         source,
     })?;
 
 let Some(chunk_size) = NonZeroUsize::new(chunk_size) else {
     return Err(Error::InvalidEnvValue {
-        key: "LARDER_CHUNK_SIZE",
+        key: "CHUNK_SIZE",
         message: "must be greater than zero",
     });
 };
@@ -154,7 +166,7 @@ Free functions should be rare.
 
 Error variants should not include "error" in their name. We already know they're errors.
 
-Error types should be suffixed with "Err" to save space.
+Error types should be suffixed with "Err" to enhance readability by reducing the type's length.
 
 ```rust
 enum ThisErr {

@@ -1,629 +1,385 @@
-# Rkyv Direct-Path Admission: Implementation Guide
+# RedbDber Archived Zero-Copy Admission Design
 
-This guide describes how to admit rkyv-backed logical keys and values onto the direct redb-backed
-zero-copy path. It keeps the attribute macro thin and pushes everything else into `rkyv.rs`.
+## Summary
 
-The design is built on one idea: **self-registration**. A type earns its place on the rkyv path by
-going through the attribute macro, which makes the type check *itself* and declare *itself* a
-member. Nothing ever walks a type's internals from the outside. The whole-graph alignment guarantee
-falls out of many small local self-checks plus a membership requirement on fields — not from a
-central recursive descent, which stable Rust cannot express anyway (Appendix A explains why).
+RedbDber admits some serialized values onto a direct zero-copy path, where a read
+returns typed references that borrow straight from the bytes the storage engine
+returns, with no copy and no per-type boilerplate at the engine boundary. This
+document is about the one guarantee that makes that path safe to offer, and about
+the design that delivers the guarantee on stable Rust without walking a type's
+internals from the outside.
 
-Two roles:
+The guarantee is placement independence: a value accepted onto the direct path
+must never read differently, or fail differently, merely because the engine placed
+its bytes at one byte address rather than another. The design that delivers it is
+self-registration: a type earns a place on the path by declaring itself a member
+and checking itself, and the whole-graph guarantee is assembled from many small
+local checks plus a membership requirement on the types a value reaches, rather
+than from a central traversal that stable Rust cannot express.
 
-- `rkyv.rs` owns the membership marker, the alignment self-check, the audited floor of foreign
-  types, and the codec admission bounds.
-- The attribute macro owns only the one thing ordinary code cannot do: read a struct or enum and
-  list its field/variant payload types.
+The value contract this path plugs into is described in `value.md`; the ordering
+concerns for keys on this path are described in `key.md`. This document covers why
+the placement guarantee is necessary, why it takes the form it does, and why the
+design is distributed rather than central.
 
-The path is fail-closed. A type is admitted only if the library can prove, at compile time, that
-its archived root and every reachable archived object can be safely viewed from byte-aligned
-storage. Runtime rkyv validation is still mandatory for the actual stored bytes.
+## The placement guarantee, and why it is stronger than memory safety
 
----
+The storage engine returns the exact bytes that were stored, but it gives no
+per-value contract about the address of the slice it returns. The same stored
+bytes may be handed back at different byte offsets on different reads, in different
+builds, or in production versus testing. A serialized form whose reads depend on
+the alignment of that address would then be able to validate at one offset and
+fail at another — same bytes, different placement, different outcome.
 
-## 0. The model in one paragraph
+That is the failure this design rules out. It is not a memory-safety hole: reads
+already go through the serializer's safe, validating access, which inspects the
+actual byte slice at runtime and refuses an unsound read rather than performing
+one. Safe access protects memory safety on its own. What safe access does not
+prevent is *intermittent, placement-dependent* failure — a value that reads
+cleanly in every test because the test offset happened to suit it, and then fails
+in production because a different offset did not. A read that succeeds or fails
+based on where the engine put the bytes is unacceptable on a direct storage path,
+and closing that gap is the entire purpose of the admission design.
 
-Every type that goes through `#[rkyv_value]`/`#[rkyv_key]` gets two things emitted at its own
-definition: an `unsafe impl RkyvAdmitted for It {}` (a bare membership tag) and a `const` that
-asserts *its own* archived root has alignment 1. Its fields are required to be `RkyvAdmitted` too,
-via a plain `where`-clause. A field that is another annotated type already checked itself at *its*
-definition, so the parent never inspects it — it only requires membership. A field that is a
-container (`Vec`, `Option`, ...) reduces, through a small fixed set of container impls, to a
-membership requirement on the element type. The recursion the old design tried to perform centrally
-is thereby distributed: each node self-checks once, each edge requires the child to be a member, and
-the union of local checks covers the graph. The only things registered by hand are the types you do
-not own but want to nest — scoped to exactly what redb stores.
+## Why alignment-1-everywhere is the resolution
 
----
+The way to make placement irrelevant is to require that every serialized object
+reachable from a stored value can be read from any byte address. A serialized
+graph in which every node needs only byte alignment can be viewed at any offset,
+so the engine's placement can never change whether a read succeeds.
 
-## 1. Invariant
+The serializer's unaligned configuration is necessary for this but not sufficient
+on its own. It makes the serializer's primitive representations readable from any
+byte offset, but it does not by itself prove anything about a whole graph. A value
+can have a root that reads from any offset while data it points to, stored
+elsewhere in the buffer, still requires stronger alignment — a container's header
+may be byte-aligned while the elements it references are not. A guarantee about the
+root alone is therefore useful but incomplete. What is needed is a guarantee that
+covers the root, every inline sub-object, and every out-of-line object the value
+can reach.
 
-The direct redb-backed rkyv path requires:
+## How the proof is distributed
 
-```text
-For payload type T, Archived<T> and every archived object reachable from it
-must have alignment 1.
-```
+The whole-graph guarantee rests on one structural fact and one requirement, and
+falls out of their combination by induction.
 
-This is stronger than memory safety. Safe `rkyv::access` already protects memory safety at runtime.
-The compile-time gate prevents *placement-dependent* behavior: the same stored bytes must not
-validate at one redb slice address and fail at another only because of address alignment. redb
-returns the exact stored bytes but gives no per-value alignment contract for the address of that
-slice, so an archive whose reads depend on alignment could succeed in testing (aligned offset) and
-fail in production (unaligned offset). Requiring alignment-1 everywhere makes redb's placement
-irrelevant to whether a read succeeds.
+The fact is that inline data folds upward. A Rust type is at least as aligned as
+anything stored inline within it, and the serializer stores struct fields, enum
+payloads, and array and tuple elements inline in the serialized parent. So a
+single check that a type's serialized root needs only byte alignment already
+establishes the same for every *inline* serialized sub-object of that type. No
+descent into inline structure is required; the alignment-maximum rule performs
+that descent for free.
 
-The invariant covers the root archived value, struct fields, enum payloads, vector elements, boxed
-targets, map keys and values, set elements, and (only if explicitly audited) wrapper outputs and
-manual archived representations.
+The requirement is that out-of-line data is reached only through element types
+that are themselves admitted. Container contents that live elsewhere in the buffer
+— vector elements, boxed targets, string bytes, map and set contents — are reached
+by a relative pointer, and the alignment of the header that holds that pointer says
+nothing about the alignment of what it points to. So each such element type is
+required, by an ordinary bound, to be a member of the path, and every member has
+its own root checked: types that go through the attribute check themselves at their
+own definition, and the foreign floor types are checked by a witness beside their
+declaration.
 
----
+Put together, over the finite graph of admitted types: if every member's
+serialized root is checked to need only byte alignment, and admitting any container
+requires admitting the element types it reaches out-of-line, then every serialized
+object reachable from an admitted root needs only byte alignment. The base case is
+each leaf's self-check; the inductive step is that a type is safe when its own root
+is safe, which covers its inline data, and its out-of-line element types are
+admitted, which means they too were self-checked. The container declarations supply
+the single-step edge from a container to its element type; the types a user writes
+are terminals that already checked themselves.
 
-## 2. How the proof is distributed
+## Why the proof is distributed and not central
 
-The guarantee rests on one structural fact and one requirement.
+The natural question is why this is assembled from local checks and membership
+edges instead of one recursive check that walks a type's serialized graph and
+verifies alignment everywhere. The answer is that stable Rust cannot express that
+walk, and the distributed design is the best the language allows.
 
-**Fact (inline data folds upward).** A Rust type's alignment is at least the alignment of anything
-stored inline in it: `align_of::<S>() >= align_of::<F>()` for every inline field `F`. rkyv stores
-struct fields, enum payloads, array elements, and tuple elements inline in the archived parent. So
-one assertion — `align_of::<Archived<S>>() == 1` — proves that every *inline* archived sub-object of
-`S` has alignment 1. No descent into inline structure is needed; the max rule already did it.
+A single alignment check is inherently inline-only. It reports the alignment of a
+type's own serialized form, which for a container is the alignment of its header —
+a relative pointer and a length, byte-aligned under the unaligned configuration —
+not the alignment of the elements the header points at, which live elsewhere. To
+check those, one must go from the container type to its element type and recurse,
+and two facts make doing that generically impossible.
 
-**Requirement (out-of-line data is reached only through admitted elements).** Vector elements,
-boxed targets, string bytes, and map/set contents live elsewhere in the archive, reached by a
-relative pointer. Each such element type is required, by a `where`-clause, to be `RkyvAdmitted`. And
-every admitted type has its own archived root checked: annotated types check themselves at their
-definition (the macro emits the assertion); floor types are checked by a witness next to their impl.
+There is no reflection. Nothing in the language or the serializer yields "the set
+of out-of-line payload types a container points at" as a type-level list one can
+iterate. A vector projects to its element type, a map to its key and value types, a
+box to its target type — these are different projections, one per container, known
+only to that container's author. There is no general trait that surfaces a type's
+out-of-line payloads. So the "extract the element and recurse" step must be written
+once per container, and writing it *is* the container's membership declaration: its
+bound on the element type is the recursion edge.
 
-Put together, by induction over the finite admission graph:
+And the recursion must terminate. Once a container's declaration recurses into its
+element via a membership bound, the chain has to bottom out, which means leaf types
+must carry the membership marker themselves. One cannot cover every leaf with a
+single blanket declaration while special-casing containers, because that is
+specialization, which is not available on stable and would be unsound for this kind
+of alignment reasoning anyway; nor can a blanket declaration be conditioned on an
+alignment predicate, because bounds are trait bounds, not compile-time booleans.
+The alignment fact can only be asserted inside or beside a declaration that already
+exists for a type, so a fixed set of base-case declarations is unavoidable.
 
-> If every admitted type's archived root is asserted alignment 1, and admission of any container
-> requires admission of its out-of-line element types, then every archived object reachable from an
-> admitted root has alignment 1.
+A macro does not escape any of this. Expanding a type that has a field of some
+container of some foreign element, the macro holds the tokens for the field type
+but not the definition of the element type, which may live in another crate. It
+cannot open that type and recurse; its only move is to emit a deferred requirement
+and let something resolve it later. The mechanism that resolves deferred per-type
+facts transitively, across independent expansions and across crates, is the trait
+system. Rebuilding that as a hand-rolled naming convention would be strictly worse:
+no coherence, no orphan rules, silent success on a typo, and breakage across crates.
+A macro could instead carry the base cases as token-matched arms, but that trades
+"handle each primitive once by identity" for "anticipate every spelling of each
+primitive," and token matching sees spellings while trait resolution sees identity.
 
-The base case is each leaf's self-check; the inductive step is "a type is fine if its own root is
-fine (covering inline data) and its out-of-line element types are admitted (hence self-checked)."
-The container impls supply the one-level peel edges from a container to its element type; annotated
-user types are terminals that already checked themselves. There is no central traversal, because
-none can be written (Appendix A).
+Self-registration is the design that this structure permits. It makes the recursion
+unnecessary for the types a user owns — each self-checks and self-registers, so a
+parent only requires membership and never inspects a child — which removes the
+entire user-facing list. What remains is a fixed floor of foreign base-case types.
+That floor is load-bearing and irreducible, but it does not grow with the domain
+model. The only way to avoid it entirely is to not need the compile-time guarantee
+at all, which is the alternative discussed at the end of this document.
 
----
+## Division of responsibility
 
-## 3. Where each responsibility lives
+The runtime library owns the membership marker, the alignment self-check, the
+audited floor of foreign types, a reusable ordering boundary and a default ordering
+policy for archived keys, and the codec that gates on membership and forces the
+self-check at the read and compare boundaries.
+The attribute owns only the one thing ordinary code cannot do: reading a struct or
+enum and listing its field and variant payload types, so those types can be
+required to be members. The attribute never walks nested types, never inspects a
+container's internals, never writes an alignment check, and never emits a key
+comparator — how an archived key is ordered is a table decision rather than a
+property of the type (see `key.md`). The alignment-maximum rule, the container
+declarations, and the membership graph do the placement work; the attribute only
+supplies the local shape. The attribute's own design is the subject
+of `macros.md`.
 
-```text
-rkyv.rs:
-    defines RkyvAdmitted (a bare membership marker)
-    defines assert_root_align_1 (a free const fn: the self-check)
-    provides audited floor impls for foreign types, each with a witness
-    provides RkyvKey (adds compare_archived) for ordered keys
-    gates RkyvCodec value/key impls on RkyvAdmitted / RkyvKey
-    forces assert_root_align_1 inside view / compare
-    optionally exposes thin doc-hidden emission macros
+## The floor of foreign types
 
-attribute macro:
-    parses structs/enums
-    rejects rkyv customizations that would defeat the self-check
-    collects direct field/variant payload types
-    emits `unsafe impl RkyvAdmitted for It where <fields>: RkyvAdmitted {}`
-    emits an eager `const` self-check for concrete types
-    (for keys) emits `impl RkyvKey for It {}`
+The only hand-written admissions are for types a project does not own and cannot
+annotate: the primitive scalars, the owned string, a small set of containers, and
+the empty phantom marker. This set is fixed and small, and — importantly — it does
+not grow as the domain model grows. Every struct and enum a user writes registers
+itself through the attribute, so the floor is only ever the foreign base cases.
+Its scope is deliberately tied to the storage engine's own value palette, so that
+"what may be nested inside a stored type" is the same question as "what the engine
+stores directly." Widening it beyond that palette is a local change in the runtime
+library — one admission plus, for an out-of-line container, one witness — and the
+attribute never changes.
 
-tests:
-    compile-fail tests for over-alignment / non-membership / rejected inputs
-    runtime tests for corruption and key compare behavior
-```
+Each floor admission is an audit claim, and a witness beside it turns the claim
+into a machine-checked one. The witness matters because a foreign type can be
+reached *only* out-of-line: a primitive can appear solely as the element of a
+container and never inlined in any struct, and in that case its alignment would
+otherwise never be forced. The witness forces it regardless.
 
-The macro never walks nested types, inspects container internals, or writes `align_of` checks. The
-alignment max rule, the container impls, and the membership graph do that.
+Whether a witness is meaningful, and how many, depends on how a container's
+serialized contents are laid out. For out-of-line containers, whose header is a
+relative pointer and length whose alignment does not depend on the element type,
+one concrete witness validates the header for all element types, so a single
+witness suffices. For an inline-tagged container, whose payload rides on the
+element's own membership but whose serialized form adds a tag, a concrete witness
+validates the tag's shape. For inline payload-only containers such as fixed arrays
+and tuples, no witness is added at all: the container's serialized alignment is the
+maximum of its payload alignments, which bubbles into any containing root and rides
+on each payload's own self-check, and a concrete witness would prove only a single
+instantiation and give false confidence. The number of tuple sizes admitted mirrors
+the engine's own support for tuple values; it bounds only how large a tuple payload
+may be, not how many fields a struct may have, because a struct's fields are
+required through a where-clause rather than a fixed-size tuple, and where-clauses
+are unbounded.
 
----
+Types with sharing or interior mutability — reference-counted pointers, weak
+pointers, raw pointers, references, synchronization primitives — are never admitted
+to the floor without a specific, reasoned audit. They are exactly the shapes whose
+placement and aliasing behavior the simple alignment argument does not cover.
 
-## 4. The `RkyvAdmitted` marker and the self-check
+## Rejections and the assumption the proof depends on
 
-Add a bare, payload-side unsafe marker. It carries no proof and no associated items — it is purely
-"this type went through admission." Implement it on the payload type, never on the archived type
-(that keeps the macro from ever naming rkyv's archived type, so archived naming conventions and
-`#[rkyv(archived = ...)]` renames are irrelevant here).
+The proof assumes that a source field type corresponds to its ordinary serialized
+graph. Several inputs break that assumption and are rejected by default, not
+because they always fail elsewhere — some compile while proving the wrong thing —
+but because they invalidate the reasoning that admission relies on.
 
-The alignment check lives in a free `const fn`, not on the trait. Keeping it separate is the point:
-the trait answers "are you a member," the function answers "is your archived root aligned," and the
-two never entangle.
+The clearest case is a field-level serializer override that redirects how a field
+is serialized. The membership requirement emitted for that field describes the
+field type's *ordinary* serialized form, while the actual serialized field is
+whatever the override produces. The root self-check offers only partial protection
+here: an override whose output is stored inline in the parent and needs stronger
+alignment does raise the parent's root alignment and is caught, but an override
+whose header is byte-aligned while its out-of-line data needs stronger alignment is
+not caught, because the header rides on a membership requirement that describes the
+wrong thing. Because that residual gap exists, such overrides are rejected outright,
+to be supported later only through an explicit, audited override proof. Custom
+serialized representations, serialization controlled outside the attribute, and
+non-owned borrowed designs are rejected for the same reason: each severs the link
+between the source type and the serialized graph the proof reasons about.
 
-Note what the bare marker buys: because `RkyvAdmitted` does not require `::rkyv::Archive`, the floor
-and macro impls do not need to thread `X: ::rkyv::Archive` through every `where`-clause. Archive-ness
-is enforced exactly where it is used — the witnesses (`assert_root_align_1` requires it), the
-`#[derive(Archive)]` on annotated types, and the codec's serialization bounds.
+Visible alignment overrides are rejected as well. An alignment override on the
+source type cannot be relied upon to reach the serialized layout the proof checks,
+so permitting it would let the self-check describe a layout other than the one being
+stored. Forbidding it keeps the self-check anchored to the actual serialized form.
 
----
+## Concrete-shape and recursion policy
 
-## 5. The floor: types you do not own
+A stored type on this path must be a single concrete shape. Payload-owned type
+parameters and const parameters are rejected, because the serialized layout —
+including its alignment — is part of the on-disk format, and a parameter would make
+that layout depend on the instantiation. The eager root check emitted at a type's
+definition must check the actual layout being admitted, and that is only possible
+when the layout is fixed. This restriction applies to a payload's own parameters
+only. It does not reject a concrete type that contains a generic container, because
+that container's instantiation inside a concrete type is itself concrete, and its
+membership reduces through the floor to the admission and witnesses for its element
+and header.
 
-The only hand-written admissions are for types you cannot annotate — scalars, `String`, containers,
-`PhantomData`. This is a fixed, tiny set that does **not** grow with your domain model: every struct
-and enum you write registers itself through the macro (section 8). v1 scopes the floor to exactly
-redb's `Value` palette, so "what can I nest in a stored type" is the same question as "what does
-redb store."
+Recursive types fail closed, and the mechanism is worth understanding because it is
+a consequence of the design rather than a special case bolted on. A recursive type's
+root self-check *passes*: its serialized root inlines a container header, which needs
+only byte alignment. The failure is in membership. The type's admission requires the
+admission of the container it holds, which requires the admission of the type itself,
+and because the membership marker is an ordinary, non-coinductive trait, that is a
+resolution cycle. The declaration compiles in isolation, because its requirement is
+only checked when the declaration is used to satisfy a bound, and the cycle surfaces
+the moment the type is actually stored — used through the codec or nested in another
+admitted type — as a compile-time error. That is the fail-closed behavior wanted.
+A friendlier, targeted diagnostic could be produced by detecting direct
+self-reference during expansion, and supporting genuinely recursive serialized
+graphs later would require a different strategy — an audited recursive marker, a
+cycle-aware derivation, or the runtime aligned-copy path discussed below — because
+each sidesteps the membership graph that makes the simple case fail closed.
 
-Each impl is an audit claim; the witness next to it turns the claim into a machine-checked one,
-which matters because a floor type can be reached *only* out of line (e.g. a `u64` inside `Vec<u64>`
-with no struct inlining a `u64`), where its alignment would otherwise never be forced.
+## Ordering archived keys
 
-### Containers
+Ordering an archived key is a table decision, not a property of the type, and the
+full model lives in `key.md`. What the archived path contributes is the mechanism a
+table's order is built on: a reusable ordering boundary that owns the validated,
+alignment-checked access to the archived bytes and turns malformed key bytes into a
+panic, because the engine's comparison is infallible and has no channel for an error.
+Over that boundary a table selects an archived-comparison policy. The default policy
+reconstructs both sides and compares them; a table may instead compare directly on
+the archived representation, reading only the fields that matter, in which case that
+direct ordering must agree exactly with the type's intended logical order. Not every
+archived value has a sensible order — a type without a total order, or one whose
+archived layout would sort differently from its logical order — and such a value is
+used value-only unless a table supplies a custom total order for it. The archived
+path thus provides the boundary and a default; the table provides the policy.
 
-A container's `T: RkyvAdmitted` bound is the one-level peel edge that forces the element to be
-admitted (and hence self-checked). Whether a witness is meaningful depends on how rkyv stores the
-archived contents:
+## Runtime validation remains mandatory
 
-- **Out-of-line** (`Vec`, and later `Box`, maps, sets): the archived header is a relative pointer
-  plus length, whose alignment is element-type-independent and alignment 1 under the unaligned
-  config. One concrete witness validates the header for *all* element types. Add a witness.
-- **Inline** (`Option`, `[T; N]`, tuples): the archived root alignment equals the max of its payload
-  alignments, which bubbles into any containing root and rides on each payload's own self-check. A
-  concrete witness would prove only one instantiation and give false confidence, so add **none**.
+The admission gate proves placement independence, not byte validity. It removes the
+engine's placement as a source of read failure; it does not vouch for the bytes
+themselves. Every read still goes through the serializer's safe, validating access,
+which is what catches corruption, truncation, invalid relative pointers, invalid
+enum tags, invalid string data, and schema drift visible to byte checking, as well
+as correct-looking bytes read under the wrong table. The gate and runtime validation
+are complementary: the gate makes a read's success independent of placement, and
+runtime validation makes it dependent on the bytes actually being valid.
 
-Twelve tuple arities mirror redb, which implements `Value` for tuples up to `(T0, .., T11)`. The
-arity here bounds only how large a *tuple payload* may be, not how many fields a struct may have:
-struct field counts are unbounded because the macro emits a `where`-clause, not a tuple.
+## Persistent format policy
 
-### That is the whole v1 floor
+The serialized format contract pins the serializer's version, its feature set, its
+endianness, its pointer-width setting, and its unaligned setting, together with the
+serialized layout of every stored type and the logical type and table names. Key
+ordering is deliberately not part of this contract: how a key's bytes are ordered is
+table schema (see `key.md`), so changing an order is a table-schema change rather
+than a serialized-layout change. Changing an encoding-relevant setting, or changing a serialized layout
+incompatibly, requires either a migration or a new logical type or table name,
+because the engine sees stored values as opaque bytes and will not distinguish
+serialized schema versions on a project's behalf.
 
-`Box`, `Result`, maps, and sets are out of scope for v1 (redb has no `Value` impl for them) and are
-added the same way when the envelope is widened: an `unsafe impl` with a
-`where <params>: RkyvAdmitted` clause, plus a header witness for out-of-line containers. For
-example:
+The floor witnesses double as the tripwire for the pinned configuration. If a future
+serializer upgrade changed the alignment of some serialized representation, the
+corresponding witness would fail to compile, which forces a deliberate re-audit
+rather than allowing a silent change to the on-disk format. The witnesses are thus
+not only part of the proof; they are the guard that a format-relevant change cannot
+slip through unnoticed.
+
+## Status and future work
+
+The floor is scoped to the storage engine's value palette. Widening it — boxed
+values, result types, ordered maps and sets — is anticipated and follows the same
+recipe: an admission with a membership bound on each type parameter, plus a header
+witness for out-of-line containers. For example:
 
 ```rust
-unsafe impl<K: RkyvAdmitted, V: RkyvAdmitted> RkyvAdmitted for std::collections::BTreeMap<K, V> {}
+unsafe impl<K: RkyvAdmitted, V: RkyvAdmitted> RkyvAdmitted
+    for std::collections::BTreeMap<K, V> {}
 const _: () = assert_root_align_1::<std::collections::BTreeMap<u8, u8>>();
 ```
 
-Never admit `Rc`, `Arc`, `Weak`, shared-pointer graphs, raw pointers, references, or
-interior-mutability/synchronization types without a specific audit and a concrete reason.
-
----
-
-## 6. `RkyvKey` and comparison
-
-Keys need more than membership: an order. `RkyvKey` requires `RkyvAdmitted` and `Ord`, and supplies
-`compare_archived` (default: deserialize both sides and compare via `Ord`; override to order on
-archived fields directly).
-
- 
----
-
-## 7. Gate `RkyvCodec`
-
-The value codec requires membership and forces the self-check inside `view`. The `const { .. }`
-block guarantees compile-time evaluation for the concrete `T` at monomorphization — this is what
-carries *generic* instantiations, whose root is not forced anywhere else (see section 12). The extra
-`::rkyv::Archived<T>: Sized` bound is needed to call `assert_root_align_1` now that the marker no
-longer implies `Archive`/`Sized`; it holds for every admitted type.
-
- 
-
-The key impl requires `RkyvKey` and forces the same self-check:
-
- 
-Runtime access must continue to go through `rkyv::access`. The alignment self-check is not a
-replacement for byte validation.
-
----
-
-## 8. The attribute macro
-
-The macro's one fundamental job is syntax inspection: collect the direct field/variant payload types
-and hand them to a helper macro as a flat list. It never inspects those types.
-
-### Optional helper macros in `rkyv.rs`
-
-These keep the proc macro tiny and keep the generated shape defined in `rkyv.rs` rather than in
-`quote!`. Export them so downstream expansions can call them.
-
-The real macro may need several forms to preserve lifetimes, const generics, defaults, and user
-where-clauses. Keep that complexity in the helper macros and the proc-macro emission format, not in
-handwritten impl bodies.
-
-### Emission
-
-For a struct:
-
-```rust
-#[rkyv_value]
-struct ScheduledJob {
-    id: u64,
-    name: String,
-    deps: Vec<JobId>,
-}
-```
-
-emit:
-
-```rust
-#[derive(::rkyv::Archive, ::rkyv::Serialize, ::rkyv::Deserialize)]
-struct ScheduledJob {
-    id: u64,
-    name: String,
-    deps: Vec<JobId>,
-}
-
-::redbdber::__redbdber_rkyv_admit! {
-    type(ScheduledJob);
-    fields(u64, String, Vec<JobId>);
-}
-```
-
-`Vec<JobId>: RkyvAdmitted` reduces through the `Vec` impl to `JobId: RkyvAdmitted`, which `JobId`'s
-own `#[rkyv_value]` provided — and `JobId` self-checked its alignment at its own definition. The
-parent never looked inside `JobId`. Bounding every field type (including inline ones like `u64`) is
-uniform and always correct: redundant for inline fields, essential for out-of-line ones, and the
-macro never needs to classify containers.
-
-For an enum, flatten every variant payload type:
-
-```rust
-#[rkyv_value]
-enum JobEvent {
-    Started { id: u64, worker: String },
-    Finished(u64),
-    Cancelled,
-}
-```
-
-emit `__redbdber_rkyv_admit! { type(JobEvent); fields(u64, String, u64); }`. Duplicate field types
-are harmless; deduplicate for nicer output if you like, but correctness never depends on it.
-
-For a key:
-
-```rust
-#[rkyv_key]
-struct JobId(u64);
-```
-
-emit the derives plus `__redbdber_rkyv_admit_key! { type(JobId); fields(u64); }`.
-
----
-
-## 9. Macro input validation
-
-The macro should accept ordinary named/tuple/unit structs, ordinary enums (named/tuple/unit
-variants), and non-recursive generic structs/enums (with use-site self-check forcing).
-
-It should reject, by default: unions; rkyv field wrappers (`#[rkyv(with = ...)]`); rkyv
-archive-as/custom-archive attributes; manual archive mode controlled outside this macro;
-non-`'static` borrowed payload designs; and unknown repr/archive alignment overrides.
-
-The reason is not that these always fail elsewhere — some compile while proving the wrong graph. The
-self-check assumes:
-
-```text
-source field type F corresponds to the normal archived graph for F
-```
-
-A wrapper breaks that assumption:
-
-```rust
-#[rkyv_value]
-struct Foo {
-    #[rkyv(with = SomeWrapper)]
-    value: u64,
-}
-```
-
-The emitted bound `u64: RkyvAdmitted` describes `u64`'s normal archived form, but the actual archived
-field is controlled by `SomeWrapper`. The root self-check gives *partial* protection here: the
-wrapper's archived output is stored inline in `ArchivedFoo`, so an over-aligned wrapper output raises
-`Foo`'s root alignment and the self-check catches it. What it cannot catch is a wrapper whose header
-is alignment 1 but whose *out-of-line* data needs stronger alignment. Because that residual case
-exists, reject wrappers by default; support them later only through explicit audited wrapper proofs.
-
----
-
-## 10. Supported type envelope
-
-The rule is short, because self-registration handles the interesting types automatically:
-
-> **v1 rule.** A payload is admissible if and only if every field and element type, recursively, is
-> in v1's floor (section 5: redb's scalar palette, `String`, `Option`/`Vec`/`[T; N]`/tuples,
-> `PhantomData`), another `#[rkyv_value]`/`#[rkyv_key]`-annotated type, or reducible to those.
-> Everything else fails closed.
-
-The floor is a fixed, small set of types you do not own. Everything you *do* own — every struct and
-enum, arbitrarily nested — rides self-registration for free and never appears in any list. Widening
-the envelope past redb's palette is a local change in `rkyv.rs` (one `unsafe impl` plus, for
-out-of-line containers, one witness); the macro never changes.
-
-### Key-specific gaps
-
-A stored type can be a value but not a key. As in redb, keys are the ordered subset: on the rkyv
-path a key additionally requires `RkyvKey` (currently `Ord`, plus a deserialize back to `T` for the
-default comparator), and any `compare_archived` override must agree with logical `Ord`. Malformed
-key bytes panic during `compare`, because redb's compare is infallible. Within the palette:
-
-- `f32` and `f64` are values but not keys (no total order — redb does not make them keys either);
-- any domain type whose archived-field ordering would disagree with its logical `Ord` must supply an
-  audited `compare_archived` or stay value-only.
-
----
-
-## 11. Recursive type policy
-
-Recursive types fail closed in v1.
-
-```rust
-#[rkyv_value]
-struct Node {
-    children: Vec<Node>,
-}
-
-// mutually recursive, using only in-envelope containers
-#[rkyv_value]
-struct Ping {
-    pongs: Vec<Pong>,
-}
-
-#[rkyv_value]
-struct Pong {
-    pings: Vec<Ping>,
-}
-```
-
-`Node`'s eager self-check `assert_root_align_1::<Node>()` *passes* — the archived root inlines a
-`Vec` header (alignment 1). The failure is in membership: `Node: RkyvAdmitted` requires
-`Vec<Node>: RkyvAdmitted`, which requires `Node: RkyvAdmitted`. Because `RkyvAdmitted` is a normal
-(non-coinductive) trait, this is a trait-resolution cycle. The impl definition itself compiles (its
-`where`-clause is only checked when the impl is used to satisfy a bound); the cycle surfaces the
-moment `Node` is stored — used through `RkyvCodec` or nested in another admitted type — as a
-compile-time overflow/cycle error. That is the fail-closed behavior we want. If a friendlier
-diagnostic is desired, detect direct self-reference in the proc macro and emit a targeted error.
-
-Supporting recursive archived graphs later requires a different strategy: a dedicated audited
-recursive marker, a cycle-aware derive, or the runtime aligned-copy path (Appendix B), which sides
-step the membership graph entirely.
-
----
-
-## 12. Generic type policy
-
-For generic payloads:
-
-```rust
-#[rkyv_value]
-struct Page<T> {
-    items: Vec<T>,
-}
-```
-
-emit a generic impl with no eager self-check:
-
-```rust
-unsafe impl<T> RkyvAdmitted for Page<T>
-where
-    Vec<T>: RkyvAdmitted,
-{}
-```
-
-Do not expect a failure at the attribute invocation for every possible `T` — there is no concrete
-`T` yet. The check happens at a concrete use site: through `RkyvCodec`, `const { assert_root_align_1::<Page<Concrete>>() }`
-forces the instantiation's root (checking any inline `Concrete`-typed field via the max rule), and
-the bound `Vec<Concrete>: RkyvAdmitted` forces `Concrete` to be admitted (whose own root was checked
-at *its* definition if annotated, or by a floor witness). A bad instantiation fails to compile at
-the use site.
-
----
-
-## 13. Runtime validation remains mandatory
-
-Every read must use safe rkyv access:
-
-```rust
-::rkyv::access::<::rkyv::Archived<T>, ::rkyv::rancor::Error>(bytes)
-```
-
-The self-check proves alignment, not byte validity. Runtime validation catches corruption,
-truncation, invalid relative pointers, invalid enum tags, invalid string data, schema drift visible
-to bytecheck, and wrong-bytes-under-the-right-table. Key comparison is infallible from redb's
-perspective, so malformed key bytes panic during `compare` (`.expect(...)`).
-
----
-
-## 14. Persistent format policy
-
-The direct rkyv format contract must pin: rkyv version; rkyv feature set; little-endian setting;
-32-bit pointer-width setting; unaligned setting; the archived layout of every stored type; and
-logical type/table names. Changing an encoding-relevant rkyv setting or changing archived layout
-incompatibly requires either a migration or a new logical type/table name. redb sees logical values
-as opaque bytes and will not distinguish rkyv schema versions for you.
-
-The floor witnesses are also the tripwire for the pinned config: if a future rkyv upgrade changes an
-archived representation's alignment, the corresponding `assert_root_align_1` witness fails to
-compile, forcing a deliberate re-audit rather than a silent format change.
-
----
-
-## 15. Compile-fail test plan
-
-Use trybuild or equivalent.
-
-**Over-aligned root** — must fail via the eager self-check:
-
-```rust
-#[rkyv_value]
-#[repr(align(8))]
-struct BigAlignRoot {
-    value: u64,
-}
-```
-
-**Field type is not a member** — must fail via the `where`-clause:
-
-```rust
-struct NotAnnotated { value: u64 }
-
-#[rkyv_value]
-struct UsesNotAnnotated { field: NotAnnotated }
-```
-
-**Vector element is not a member** — must fail via `Vec<NotAnnotated>: RkyvAdmitted`:
-
-```rust
-struct NotAnnotated { value: u64 }
-
-#[rkyv_value]
-struct UsesVec { values: Vec<NotAnnotated> }
-```
-
-**Unsupported wrapper** — must be rejected by the macro before emission:
-
-```rust
-#[rkyv_value]
-struct Wrapped {
-    #[rkyv(with = SomeWrapper)]
-    value: u64,
-}
-```
-
-**Recursive graph** — must fail as a membership cycle when stored:
-
-```rust
-#[rkyv_value]
-struct Node { children: Vec<Node> }
-```
-
-**Generic bad instantiation** — must fail at the use site:
-
-```rust
-#[rkyv_value]
-struct Page<T> { items: Vec<T> }
-
-struct NotAnnotated;
-type Bad = Encoded<Page<NotAnnotated>, RkyvCodec>;
-```
-
-**Optional tripwire guard** — a fixture that asserts a deliberately-wrong alignment through
-`assert_root_align_1` and confirms it fails, documenting that a bad audit cannot compile silently.
-
----
-
-## 16. Runtime test plan
-
-- **Round trip:** insert an rkyv value; read through `LogicalAccess::view`; convert through
-  `to_owned`; assert equality.
-- **Corrupt bytes:** serialize a valid value; truncate or mutate; call `RkyvCodec::view`; expect
-  `CodecError` with `CodecPhase::View`.
-- **Key compare malformed bytes:** call the key `compare` with malformed bytes; expect a panic.
-- **Key order compatibility:** for every `#[rkyv_key]` type (especially with a `compare_archived`
-  override), for many `a`/`b`, compare encoded bytes through `KeyCodec` and logical values through
-  `Ord`, and assert the same ordering.
-
----
-
-## 17. Rollout order
-
-8. Add compile-fail tests (including the wrapper and recursion cases).
-9. Add runtime corruption and round-trip tests.
-10. Widen the floor past redb's palette (`Box`, `Result`, `BTreeMap`, ...) only if needed, and only
-    after auditing each archived layout and adding a witness for out-of-line ones.
-
----
-
-## Appendix A — Why the floor cannot be deleted
-
-The recurring question is: if alignment is just a const check, why keep a hand-written list of
-primitives at all? Because closing the *out-of-line* case at compile time needs an operation stable
-Rust does not provide, and the list is what stands in for it.
-
-A single `align_of::<Archived<T>>()` is inherently inline-only. `ArchivedVec<E>` reports the
-alignment of its *header* (a relative pointer plus length, always 1 under the unaligned config), not
-of the elements it points at, which live elsewhere in the buffer. To check element alignment you
-must go from the type `Vec<E>` to the type `E` and recurse. Two facts make that impossible to do
-generically:
-
-- **No reflection.** Nothing in Rust or rkyv, on stable or nightly, yields "the set of out-of-line
-  payload types a container points at" as a type-level list you can iterate. `Vec<E>` → `E`,
-  `BTreeMap<K,V>` → `K` and `V`, `Box<E>` → `E` are *different* projections, one per constructor,
-  known only to that constructor's author. There is no `trait Archive { type OutOfLinePayloads; }`.
-  So the "extract the element and recurse" step must be *written*, once per container, and writing
-  it is exactly the container impl: `unsafe impl<T: RkyvAdmitted> RkyvAdmitted for Vec<T> {}`, whose
-  bound is the recursion edge.
-- **Recursion must terminate.** Once the `Vec` impl recurses via `where T: RkyvAdmitted`, the chain
-  has to bottom out. `Vec<u64>` demands `u64: RkyvAdmitted`, so `u64` must carry the marker — a leaf
-  impl. You cannot cover all leaves with one blanket impl while special-casing containers: that is
-  specialization (nightly-only, and unsound for this kind of const/lifetime-dependent reasoning),
-  and you cannot bound a blanket impl on a const predicate anyway (there is no
-  `where align_of::<Archived<T>>() == 1` — where-clauses are trait bounds, not boolean consts). The
-  alignment fact can only be *asserted inside* an impl (or next to it as a witness), which requires
-  the impl to already exist for that type. The leaf list is that set of base-case impls.
-
-A macro does not escape this. Expanding `#[rkyv_value] struct Job { deps: Vec<Foo> }`, the macro
-holds the tokens `Vec < Foo >` but not `Foo`'s definition — that lives elsewhere, possibly in
-another crate. It cannot open `Foo` and recurse; its only move is to emit a deferred bound and let
-something check it later. The mechanism that resolves deferred per-type facts transitively across
-independent expansions and crates is a trait; rebuilding it as a hand-rolled naming convention is
-strictly worse (no coherence, no orphan rules, silent success on a typo, breaks across crates). A
-macro *can* carry the base case as token-matched arms instead of leaf impls, but that trades
-"write an impl per scalar" for "anticipate every spelling of each scalar" (`u64`, `std::primitive::u64`,
-a `type` alias, a re-export) — token matching sees spellings; trait resolution sees identity.
-
-The self-registration model in this guide is the best that structure allows on stable: it makes the
-recursion *unnecessary for the types you own* (each self-checks and self-registers, so parents only
-require membership), which removes the entire user-facing list. What remains is a fixed floor of
-foreign types as the base case — the ~15 scalars, `String`, `PhantomData`, and a few containers. That
-floor is load-bearing and irreducible; it does not grow with your domain model. The only way to have
-*zero* declarations is to not need the compile-time proof at all — Appendix B.
-
-## Appendix B — Alternative: runtime aligned-copy (not the chosen design)
-
-If the floor is a dealbreaker, there is a second stable-Rust fixed point that needs no marker, no
-floor, and no macro-emitted bounds, at the cost of the compile-time guarantee and unconditional
-zero-copy. Instead of *proving* out-of-line alignment, *guarantee* it by placement: copy redb's
-bytes into an aligned buffer before access. This supports any rkyv type, because you control the base
-alignment.
-
-Keep zero-copy for the common case with a hybrid `view`: attempt a direct borrow of redb's bytes; if
-bytecheck rejects it (misalignment *or* corruption), copy into an `AlignedVec` and try once more.
-Valid data always ends in success — directly when redb's offset satisfies the archive, via the copy
-otherwise; corrupt data fails both attempts and returns an error. The outcome is placement-independent;
-only cost varies. Under the unaligned feature the overwhelmingly common archived graph is alignment 1
-everywhere, so the direct borrow essentially always succeeds and the copy branch never fires.
-
-```rust
-fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecError> {
-    match ::rkyv::access::<::rkyv::Archived<T>, ::rkyv::rancor::Error>(bytes) {
-        Ok(archived) => Ok(borrowed(archived)),          // redb placed it aligned → borrow
-        Err(_) => { /* copy into AlignedVec, access from there, return an owned/Cow view */ }
-    }
-}
-```
-
-Two caveats keep this honest. The `View<'_>` type must change if a copy can happen — a borrow of
-redb's bytes and a borrow of a local `AlignedVec` have different lifetimes, so the copy path returns
-an owned or `Cow`-like handle rather than a bare `&Archived<T>`. And keys hit `access` on the hot
-compare path, so align-greater-than-1 keys would copy per comparison — though simple keys are almost
-always alignment 1 and never copy.
-
-This trades "misalignment is a compile error" for "misalignment is a transparent memcpy," and in
-exchange deletes `RkyvAdmitted`, the floor, and every macro-emitted bound. It is the right choice
-when zero hand-written declarations matter more than the compile-time placement guarantee; the
-chosen design is the right choice when that guarantee is worth a fixed, small floor.
-
----
-
-## Final rule
-
-```text
-A rkyv value/key is supported if every direct field or enum payload type is:
-    a v1 floor type (redb scalar, String, Option/Vec/array/tuple, PhantomData),
-    or another annotated user type,
-    or reducible to those through the container impls.
-
-Your own types register themselves by wearing the attribute.
-Everything else fails closed.
-```
-
-Sufficiency is section 2: the alignment max rule discharges all inline archived data through each
-type's single root self-check, and the membership graph plus per-type root forcing discharges all
-out-of-line archived data. That gives a thin macro, a library that is a bare marker plus a free
-assertion plus a fixed floor, and a conservative direct zero-copy path that does not depend on redb
-returning aligned byte slices.
+Each such widening requires auditing the archived layout of the new type and adding
+a witness for any out-of-line container before it is admitted.
+
+Recursive and generic serialized graphs are out of scope for the current
+compile-time design and would require one of the alternative strategies noted above.
+
+## Considered alternative: runtime aligned-copy
+
+If the fixed floor were judged too high a cost, there is a second stable-Rust design
+that needs no membership marker, no floor, and no emitted bounds, at the price of the
+compile-time guarantee and of unconditional zero-copy. Instead of *proving*
+out-of-line alignment, one can *guarantee* it by placement: copy the engine's bytes
+into an aligned buffer before access. This supports any serializable type, because
+the base alignment is under the reader's control rather than the engine's.
+
+Zero-copy can be retained for the common case with a hybrid read: attempt a direct
+borrow of the engine's bytes, and if validation rejects it — whether for
+misalignment or for corruption — copy into an aligned buffer and try once more. Valid
+data always ends in success, directly when the engine's offset suited the archive and
+via the copy otherwise; corrupt data fails both attempts and returns an error. The
+outcome is placement-independent, and only cost varies. Under the unaligned
+configuration the overwhelmingly common serialized graph needs only byte alignment
+everywhere, so the direct borrow essentially always succeeds and the copy branch
+almost never fires.
+
+Two honest caveats keep this from being free. The borrowed view type must change if a
+copy can happen, because a borrow of the engine's bytes and a borrow of a local
+aligned buffer have different lifetimes, so the copy path must return an owned or
+copy-on-write handle rather than a bare borrowed reference. And keys hit validating
+access on the hot comparison path, so a key needing stronger-than-byte alignment
+would copy on every comparison — though simple keys almost always need only byte
+alignment and never copy.
+
+This trades "misalignment is a compile error" for "misalignment is a transparent
+copy," and in exchange deletes the membership marker, the floor, and every emitted
+bound. The chosen design is preferable when the compile-time placement guarantee is
+worth a fixed, small floor; the aligned-copy design is preferable when zero
+hand-written declarations matter more than that guarantee. Recording the trade here
+is deliberate: the floor is a real cost, and the choice to pay it rather than adopt
+the copy is a design decision, not an oversight.
+
+## Outstanding questions
+
+### Design decisions to make
+
+- **Whether to offer the aligned-copy path as an opt-in.** The compile-time gate and
+  the runtime aligned-copy approach are not mutually exclusive. It is undecided
+  whether over-aligned types should be storable at all via an opt-in aligned-copy
+  path, so that a type the gate rejects has a supported home rather than none, at the
+  cost of a second read model and a different view lifetime.
+
+- **A friendlier recursion diagnostic.** Recursive types currently fail as a
+  membership cycle at the point of storage. Whether the attribute should detect direct
+  self-reference and emit a targeted error instead of leaving the cycle to surface on
+  its own is an open call, weighed against keeping the attribute thin.
+
+### Research questions to resolve
+
+- **Serializer compatibility corpus.** Define golden serialized values and keys that
+  gate serializer upgrades and format changes, and confirm which serializer patch and
+  minor releases are byte-compatible under the pinned format-control settings. The
+  floor witnesses catch alignment changes; a corpus is needed to catch
+  representation changes that preserve alignment but alter bytes.
+
+- **Confirming the pinned configuration holds across upgrades.** Verify, for each
+  serializer version RedbDber intends to accept, that the unaligned, fixed-endianness,
+  fixed-pointer-width configuration actually yields byte-aligned serialized roots for
+  every floor type, so that the witnesses continue to reflect the real on-disk layout
+  rather than passing by coincidence.

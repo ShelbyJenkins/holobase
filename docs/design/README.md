@@ -2,9 +2,7 @@
 
 ## Purpose
 
-RedbDber is a small typed persistence layer over redb. It gives an application a
-Serde-based record API, explicit transactions, and project-owned compatibility
-checks without exposing redb types through the public API.
+RedbDber is a typed persistence layer over redb. It gives an application a record API, explicit transactions, and project-owned compatibility checks without exposing redb types through the public API.
 
 The crate is not a relational database, object mapper, or query engine. redb remains
 the storage engine and provides the physical file format, B-tree storage, ACID
@@ -21,7 +19,7 @@ The implementation baseline for this design in June 2026 is Rust 1.96.0 with the
 - Every application table records an independent schema version.
 - By default and where possible the implementation is zero-copy.
 - Reads return referenced data that must be cloned or dropped before writes are possible.
-- Compile time safety for table, key, and value definitions and migrations.
+- Compile time safety for table, key, and value definitions.
 
 
 ## Authority model
@@ -41,15 +39,12 @@ modified.
 An keys and values implement their respective traits. The declaration provides:
 
 - The associated logical key type.
-- A non-empty table name.
+- A table name and identifier.
 - A schema version.
 
 The table name is persistent identity, not a Rust implementation detail. Table names
 are global within one database.
 
-Rust type names are not persisted as schema identity. Moving a type between modules
-or renaming the Rust type does not change the database format when its explicit table
-name, schema version, and serialized representation remain compatible.
 
 ## Database lifecycle
 
@@ -150,7 +145,5 @@ The following work is intentionally outside the initial implementation:
 - Public multimap support.
 - Managed indexes and transactional index maintenance.
 - Database-format, codec, and table-schema migrations.
-- Record metadata with defined semantics.
-- Read-only database handles, maintenance APIs, compaction, repair, and backups.
 
  
