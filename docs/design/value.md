@@ -20,11 +20,12 @@ allocation-free but not reference-based, because a scalar must be decoded from
 its stored form and returning the decoded value is the honest result. Writes are
 never zero-copy, because the engine copies user-provided bytes into its pages.
 
-Key ordering is a table-level decision and, with the rest of the key model, is the
-subject of `key.md`. The compile-time
-admission rules and placement guarantees specific to the archived (zero-copy)
-encoding are the subject of `rkyv.md`. This document covers the value contract,
-the byte boundary, and the read and write model that all logical values share.
+Key ordering is a table-level decision: the ordering contract is the subject of
+`key.md`, and the table schema that records a table's chosen order is the subject
+of `table.md`. The compile-time admission rules and placement guarantees specific
+to the archived (zero-copy) encoding are the subject of `rkyv.md`. This document
+covers the value contract, the byte boundary, and the read and write model that
+all logical values share.
 
 ## The byte-only storage boundary
 
@@ -54,10 +55,10 @@ views, and owns its bytes. A second piece is the engine boundary: the single
 implementation of the engine's value contract, whose storage representation is
 raw bytes. For a value used as a key, this piece is additionally parameterized by
 the order a table supplies, so ordering enters at the table layer without disturbing
-the byte-only boundary; the ordering model itself is the subject of `key.md`. A
-third piece is the guard-bound read wrapper, which turns an engine
-access guard back into logical views and owned values while keeping the borrowed
-data tied to the guard's lifetime.
+the byte-only boundary; the ordering contract is the subject of `key.md`, and the
+table's side of `table.md`. A third piece is the guard-bound read wrapper, which
+turns an engine access guard back into logical views and owned values while
+keeping the borrowed data tied to the guard's lifetime.
 
 Splitting these keeps the storage boundary narrow. Only the boundary piece ever
 touches the engine's value trait, so the rest of the logical API stays centered
@@ -94,15 +95,16 @@ and key. The name does not vary by payload type, codec, version, or parameter.
 This is deliberate: at the engine's value layer there is nothing but a byte
 boundary, so a per-type name there would be a false signal.
 
-Format identity, schema versioning, migration, and namespace policy belong to the
-table layer, not to the engine's type name. Two consequences follow directly.
-First, opening a table with the wrong logical key or value specification is a
-table-definition error that the table layer must catch; the engine's type name
-cannot detect it, because every logical value looks the same at that boundary.
-Second, even when a logical value's bytes happen to coincide with the engine's
-own native encoding for some type, a RedbDber table is not interchangeable with a
-natively opened one, because the reported type name differs. RedbDber tables are
-meant to be opened through RedbDber, and the opaque name is what enforces that.
+Format identity, schema versioning, migration, and namespace policy belong to
+the table layer (`table.md`), not to the engine's type name. Two consequences
+follow directly. First, opening a table with the wrong logical key or value
+specification is a table-definition error that the table layer must catch; the
+engine's type name cannot detect it, because every logical value looks the same
+at that boundary. Second, even when a logical value's bytes happen to coincide
+with the engine's own native encoding for some type, a RedbDber table is not
+interchangeable with a natively opened one, because the reported type name
+differs. RedbDber tables are meant to be opened through RedbDber, and the opaque
+name is what enforces that.
 
 ## Reads
 
@@ -237,19 +239,19 @@ element's byte conversions, and sometimes its comparator, on raw bytes rather th
 on a logical value, so the composed type would perform no logical decoding,
 validation, or ordering. The wrapper becomes an engine key only when a table
 attaches an order to it, because ordering is a table-level decision rather than
-something the value carries; the reasons for this and the full ordering model are
-the subject of `key.md`.
+something the value carries; the ordering contract is the subject of `key.md`,
+and how a table attaches and records an order the subject of `table.md`.
 
 ## Scope and non-goals
 
 This layer intentionally does not cover: key support and key ordering, which is a
-table-level decision described in `key.md`; the compile-time placement proof for the
-archived encoding, which lives in `rkyv.md`; optional-value logical support; true
-write-side zero-copy; in-place mutation of existing values, whether native or
-archived; reserve-style inserts; compatibility with the engine's internal type
-names; and value size and paging policy. The engine has large hard limits on value
-size; any smaller threshold for paged or streamable records belongs to a separate
-layer, not to the value contract.
+table-level decision described in `key.md` and `table.md`; the compile-time
+placement proof for the archived encoding, which lives in `rkyv.md`;
+optional-value logical support; true write-side zero-copy; in-place mutation of
+existing values, whether native or archived; reserve-style inserts; compatibility
+with the engine's internal type names; and value size and paging policy. The
+engine has large hard limits on value size; any smaller threshold for paged or
+streamable records belongs to a separate layer, not to the value contract.
 
 ## Status and future work
 

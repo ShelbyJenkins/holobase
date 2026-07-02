@@ -18,9 +18,10 @@ local checks plus a membership requirement on the types a value reaches, rather
 than from a central traversal that stable Rust cannot express.
 
 The value contract this path plugs into is described in `value.md`; the ordering
-concerns for keys on this path are described in `key.md`. This document covers why
-the placement guarantee is necessary, why it takes the form it does, and why the
-design is distributed rather than central.
+contract for keys on this path is described in `key.md`, and the table schema that
+records a chosen order in `table.md`. This document covers why the placement
+guarantee is necessary, why it takes the form it does, and why the design is
+distributed rather than central.
 
 ## The placement guarantee, and why it is stronger than memory safety
 
@@ -155,7 +156,7 @@ enum and listing its field and variant payload types, so those types can be
 required to be members. The attribute never walks nested types, never inspects a
 container's internals, never writes an alignment check, and never emits a key
 comparator — how an archived key is ordered is a table decision rather than a
-property of the type (see `key.md`). The alignment-maximum rule, the container
+property of the type (see `table.md`). The alignment-maximum rule, the container
 declarations, and the membership graph do the placement work; the attribute only
 supplies the local shape. The attribute's own design is the subject
 of `macros.md`.
@@ -257,8 +258,9 @@ each sidesteps the membership graph that makes the simple case fail closed.
 
 ## Ordering archived keys
 
-Ordering an archived key is a table decision, not a property of the type, and the
-full model lives in `key.md`. What the archived path contributes is the mechanism a
+Ordering an archived key is a table decision, not a property of the type; the
+ordering contract lives in `key.md` and the table's selection and recording of an
+order in `table.md`. What the archived path contributes is the mechanism a
 table's order is built on: a reusable ordering boundary that owns the validated,
 alignment-checked access to the archived bytes and turns malformed key bytes into a
 panic, because the engine's comparison is infallible and has no channel for an error.
@@ -288,7 +290,7 @@ The serialized format contract pins the serializer's version, its feature set, i
 endianness, its pointer-width setting, and its unaligned setting, together with the
 serialized layout of every stored type and the logical type and table names. Key
 ordering is deliberately not part of this contract: how a key's bytes are ordered is
-table schema (see `key.md`), so changing an order is a table-schema change rather
+table schema (see `table.md`), so changing an order is a table-schema change rather
 than a serialized-layout change. Changing an encoding-relevant setting, or changing a serialized layout
 incompatibly, requires either a migration or a new logical type or table name,
 because the engine sees stored values as opaque bytes and will not distinguish

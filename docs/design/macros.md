@@ -12,8 +12,10 @@ This document explains why the surface is one attribute rather than several, why
 the storage category is required rather than defaulted, how the roles a type
 plays are reconciled, and where the boundary between the attribute and the
 runtime library falls. It does not restate the placement guarantees of the
-archived path, which are the subject of `rkyv.md`, nor the value and key contracts
-themselves, which are the subject of `value.md` and `key.md`.
+archived path, which are the subject of `rkyv.md`, nor the value and key
+contracts themselves, which are the subject of `value.md` and `key.md`, nor the
+table contract that selects among a type's declared capabilities, which is the
+subject of `table.md`.
 
 ## Two forces pin the shape
 
@@ -53,13 +55,13 @@ to the parser but rejected with a targeted error unless their feature is enabled
 
 The declaration is normalized to at most one entry per storage kind. Because the one
 thing that used to differ between the value and key roles — key ordering — is now
-chosen by the table rather than emitted by the macro, the two roles produce the same
-storage admission for a given encoding, and normalizing them together collapses them
-to a single emission rather than a conflict. The role a type declares records its
-intended use, but it no longer changes what is emitted; it is the table, not the
-macro, that turns a value into a key by supplying an order. That the role now drives
-no differential emission is what makes the vocabulary itself a candidate for
-simplification, discussed in the outstanding questions.
+chosen by the table (see `table.md`) rather than emitted by the macro, the two roles
+produce the same storage admission for a given encoding, and normalizing them
+together collapses them to a single emission rather than a conflict. The role a type
+declares records its intended use, but it no longer changes what is emitted; it is
+the table, not the macro, that turns a value into a key by supplying an order. That
+the role now drives no differential emission is what makes the vocabulary itself a
+candidate for simplification, discussed in the outstanding questions.
 
 A bare attribute with no declaration at all is an error, and a deliberately
 informative one. It is the discovery mechanism: the error lists the categories,
@@ -78,7 +80,7 @@ floor of foreign types, the codec bounds, and the delegation used by native
 newtypes — lives in the runtime library and is described in `rkyv.md` and
 `value.md`. The attribute likewise never emits a key comparator: how a key's bytes
 are ordered is a table decision owned by the table definition rather than by the
-type (see `key.md`), so it sits deliberately outside the macro.
+type (see `table.md`), so it sits deliberately outside the macro.
 
 Keeping the attribute this thin is a deliberate boundary. Syntax inspection is the
 one capability that genuinely requires a macro; the rest is normal Rust that is
@@ -139,7 +141,8 @@ where the type is declared. The attribute declares *what encodings a type suppor
 the table declares *which one it uses* and, for a key, *how its bytes are ordered*.
 This separation is the point. A type can advertise several ways to be stored, and each table that uses
 it picks the one appropriate to that table, without the type having to commit to a
-single choice for all uses.
+single choice for all uses. The table contract itself — its persistent name,
+version, and schema — is the subject of `table.md`.
 
 Native newtypes are used directly in a table, because a native newtype's
 declaration chains through the native path to the value and key contracts without
@@ -161,7 +164,8 @@ that keys on a value for which no total order is available or supplied produces 
 error exactly when it is defined, rather than at the type's declaration where the
 intended use and desired order are not yet known. The one caveat is that the error
 surfaces at the table definition, not at the attribute, so the design's obligation is
-to make that error location predictable rather than surprising.
+to make that error location predictable rather than surprising. That obligation is
+recorded as an open decision in `table.md`.
 
 ## Status and future work
 

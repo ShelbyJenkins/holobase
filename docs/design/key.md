@@ -7,17 +7,16 @@ the storage formats it supports — how its bytes are produced and viewed — an
 table that uses it chooses how those key bytes are ordered. This fits the existing
 table model, in which keys and values are reusable across tables and may use
 different encodings in different tables: comparator choice belongs in that same
-table-local bucket. The payoff is flexibility. One key payload can back several
-indexes or access patterns without being forced onto a single global comparator —
-one table can order jobs by identifier while another orders the very same key
-payload by scheduled time and then identifier.
+table-local bucket, and one key payload can back several access patterns without
+being forced onto a single global comparator.
 
-This document explains the split between a key's data, its byte encoding, and a
-table's ordering; why ordering is table-local and part of the table's persistent
-schema; why the chosen comparator must be a compile-time type with an infallible,
-total order; how encodings still supply default orders so tables that do not care
-get sensible behavior; and the identity hazard that comes with custom ordering.
-Value semantics themselves — encoding, decoding, views, the byte boundary — are the
+This document covers the ordering contract itself: why a chosen comparator must be
+a compile-time type with an infallible, total order; how encodings supply default
+orders so tables that do not care get sensible behavior; how comparison avoids
+reconstructing the value where the order allows; and the identity hazard that
+comes with custom ordering. How a table names an order, and why order identity is
+part of the table's persistent schema, are the subject of `table.md`. Value
+semantics themselves — encoding, decoding, views, the byte boundary — are the
 subject of `value.md`. The archived encoding's ordering boundary is the subject of
 `rkyv.md`. This document covers only what it means to order a key.
 
@@ -36,34 +35,19 @@ another.
 
 ## Ordering is a table-level decision
 
-A table names three things: the value specification for its key, the value
-specification for its stored value, and the order to impose on its key bytes. The
-first two say what the bytes are; the third says how to sort them. Because the same
-key payload, and even the same encoding, can appear in more than one table, the
-order is exactly the kind of thing that must be chosen per table rather than fixed
-on the type.
+A table names the value specification for its key, the value specification for its
+stored value, and the order to impose on its key bytes. The first two say what the
+bytes are; the third says how to sort them. Because the same key payload, and even
+the same encoding, can appear in more than one table, the order is exactly the kind
+of thing that must be chosen per table rather than fixed on the type: a single key
+payload can participate in multiple tables with genuinely different orders — the
+natural way to express multiple indexes over the same data — without any global
+comparator standing in the way.
 
-This lines up with the rest of the table model. Keys and values were already
-intended to be reused across tables and to use different encodings in different
-tables, so key and value identity is already table-local. Comparator identity
-belongs in the same place. The concrete benefit is that a single key payload can
-participate in multiple tables with genuinely different orders — the natural way to
-express multiple indexes over the same data — without any global comparator standing
-in the way.
-
-## Comparator identity is part of the table's persistent schema
-
-The order a table imposes is part of that table's persistent schema, carried by a
-stable order identity and checkable against the catalog. This is not a cosmetic
-classification. The order determines how the storage engine's B-tree is laid out and
-interpreted: change the order, and the same stored records sort into different
-positions, so lookups that worked before would miss. An incompatible change to a
-table's key order is therefore a schema change on the same footing as an
-incompatible change to a key's encoding — it requires a version bump or a new table,
-not a silent swap. The storage engine sees only opaque key bytes and cannot detect
-that the order behind them changed, so the table layer is the only place this
-invariant can be enforced, and it enforces it by treating the order as named,
-versioned schema.
+Because the order determines how the storage engine's B-tree is laid out and
+interpreted, the order a table chooses is part of that table's persistent schema,
+carried by a stable order identity; how it is recorded, validated, and versioned is
+the subject of `table.md`.
 
 ## The comparison contract is infallible
 
@@ -145,7 +129,8 @@ More generally, a composite type whose byte layout sorts differently from its lo
 order needs an order that reproduces the intended logical order, or it is used
 value-only. Ordering eligibility is thus a real property checked at the table, not an
 assumption: a table that wants to key on a value must have a total order for it,
-whether the encoding's default or one the table supplies.
+whether the encoding's default or one the table supplies. Where that requirement is
+enforced and where it fails is `table.md`'s subject.
 
 ## The identity hazard: comparator equality is key identity
 
@@ -159,13 +144,14 @@ what is genuinely the same logical table key. An order that ignores a discrimina
 field — ordering scheduled jobs by their scheduled time alone, for instance — makes
 two distinct jobs scheduled at the same time compare equal, and the engine will treat
 them as one key. That is acceptable only for a deliberately non-unique abstraction
-that the table layer explicitly supports, such as a multimap or an index; otherwise
-the key must include a unique tiebreaker so that distinct logical keys never compare
-equal. A key of scheduled time and then identifier is safe because the final field
-breaks ties; scheduled time alone is not. Encoding must also stay deterministic, so
-that the same logical key always produces the same bytes and lands in the same place;
-identity is defined by the order's equality relation, and both the encoding's
-determinism and the order's discipline about equality are load-bearing for it.
+that the table layer explicitly supports as a distinct table kind (`table.md`), such
+as a multimap or an index; otherwise the key must include a unique tiebreaker so that
+distinct logical keys never compare equal. A key of scheduled time and then
+identifier is safe because the final field breaks ties; scheduled time alone is not.
+Encoding must also stay deterministic, so that the same logical key always produces
+the same bytes and lands in the same place; identity is defined by the order's
+equality relation, and both the encoding's determinism and the order's discipline
+about equality are load-bearing for it.
 
 ## Relationship to the storage engine's key contract
 
@@ -174,30 +160,19 @@ engine key on its own; it becomes one only when a table attaches an order to it.
 blanket rule that any bytes are a key ordered bytewise would be wrong, because most
 encodings are not order-preserving as raw bytes and a comparison over structured
 bytes cannot report failure from inside the engine. The order is what makes a value a
-key, and the order comes from the table. This restriction is carried twice by
-multimap tables, which require both the key and the stored value to be keys, so both
-must have a table-supplied order; a value with no order cannot be a multimap value.
-The engine-boundary reasons the wrapper cannot be a general key are described from
-the value side in `value.md`; this document is the source of truth for how an order
-is attached and what it must guarantee.
+key, and the order comes from the table. A multimap table carries this restriction
+twice, requiring a table-supplied order for both its key and its stored value; table
+kinds themselves are `table.md`'s subject. The engine-boundary reasons the wrapper
+cannot be a general key are described from the value side in `value.md`; this
+document is the source of truth for what an order must guarantee, and `table.md` for
+how a table attaches one.
 
 ## Status and future work
 
-The table contract carries the key's value specification, the stored value's
-specification, the key order, a persistent table name, a schema version, and a
-persistent key-order identity. Its shape is settling toward:
+The ordering boundary is settling toward a table-supplied order type over raw key
+bytes:
 
 ```rust
-trait Table {
-    type Key: LogicalValue;
-    type KeyOrder: KeyOrder<Self::Key>;
-    type Value: LogicalValue;
-
-    const NAME: LogicalTypeName;
-    const VERSION: usize;
-    const KEY_ORDER: LogicalTypeName;
-}
-
 trait KeyOrder<K: LogicalValue + ?Sized>: 'static {
     fn compare(data1: &[u8], data2: &[u8]) -> core::cmp::Ordering;
 }
@@ -209,36 +184,11 @@ current native, JSON, and default archived behavior for tables that opt into it.
 former payload-level archived key trait is replaced by a table-side archived-ordering
 helper plus a reusable adapter that owns the validated, alignment-checked access to
 the archived bytes; a table supplies only the archived-comparison policy, and the
-default policy reconstructs both sides and compares. Schema versioning and migration
-remain deferred; this change reinforces that a table owns its schema version and now
-also its key-order identity, which leans the still-open question of where versioning
-lives toward the table, though the earlier sketch of a per-key versioning facility
-has not yet been reconciled with that lean.
+default policy reconstructs both sides and compares. The table contract that names an
+order, and where schema versioning lives, are `table.md`'s subject; the earlier
+sketch of a per-key versioning facility is superseded by table-owned versioning.
 
 ## Outstanding questions
-
-### Design decisions to make
-
-- **Whether every key order must carry a persistent identity, and how it is
-  checked.** A named, catalog-checkable order identity is intended, but whether it is
-  mandatory for every table and how strictly the catalog validates it — including
-  across builds — is not settled.
-
-- **How the table layer enforces that a key specification has an order, and where the
-  error surfaces.** A value used as a key must have an order; the layer must reject a
-  table that supplies none, and the location and clarity of that error need to be
-  pinned down so it is predictable rather than surprising.
-
-- **Whether deliberately non-unique keys are a supported table kind.** The contract
-  could forbid an order that returns "equal" for distinct logical keys outright, or it
-  could permit it under an explicit non-unique table kind such as a multimap or index.
-  Which of these the table layer offers, and how it distinguishes the two cases, is an
-  open decision.
-
-- **Whether the encoding's default order remains permanent sugar.** Keeping a codec's
-  comparator as a reusable default is convenient, but whether it stays a first-class
-  part of the design or is eventually folded away in favor of always-explicit table
-  orders is undecided.
 
 ### Research questions to resolve
 
