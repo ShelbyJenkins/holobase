@@ -16,8 +16,6 @@ Decide whether applications should optionally register every table declaration w
 opening `Db` so all table schemas, key strategies, and comparator identities can be
 checked eagerly.
 
-
-
 ## Research questions
 
 ### Fallback total-order audit
