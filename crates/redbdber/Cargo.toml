@@ -8,11 +8,6 @@ version="0.1.0"
 
 [features]
 default=[]
-serde-json=[
-    "dep:serde",
-    "dep:serde_json",
-    "redbdber-derive/serde-json",
-]
 
 [dependencies]
 chrono.workspace = true
@@ -21,7 +16,5 @@ paste.workspace = true
 redb.workspace = true
 redbdber-derive={path="../redbdber-derive", version="0.1.0"}
 rkyv.workspace = true
-serde={workspace=true, optional=true}
-serde_json={workspace=true, optional=true}
 thiserror.workspace = true
 uuid.workspace = true

@@ -1,119 +1,168 @@
-# RedbDber logical value design
+# RedbDber storage and encoding design
 
-## Summary
+# redb storage behavior
 
-The logical value layer treats the storage engine as a byte store. Values enter and leave the engine through a private raw-byte wrapper, while the logical layer handles encoding, decoding, views, owned results, and fixed-width metadata.
+The redb `Value` trait is required for both keys and values. 
 
-Declared identifiers carry the schema meaning that the engine checks at open. Each logical value reports an identifier derived from its storage identity; a logical key also includes the table’s order identity.
+This trait handles:
+* conversion from type -> bytes via `as_bytes`.
+* conversion from bytes -> type via `from_bytes`.
+* setting the types name used to identify it within a table with `type_name`
+  * Todo: Establish whether the engine bounds type-name length and what long identifiers cost. With this we can set a limit for length.
+* setting the width of a fixed width type with `fixed_width`
 
-Reads are zero-copy when the view can borrow directly from stored bytes, such as string views, fixed byte-array views, and archived views. Scalar reads are allocation-free but not reference-based, because the scalar must be decoded from its stored form.
+Both `as_bytes` and `from_bytes` do not return an error, so deserialization errors must panic.
 
-Writes are never zero-copy because the engine copies inserted bytes into its own pages.
+# Performance with zero-copy and incremental reads 
 
-Key ordering is a table-level decision. This document covers the value contract, the byte boundary, and the read and write model shared by all logical values.
+A `Value` implementation is zero-copy only when `from_bytes` returns a borrowed view *that can be read the stored bytes*, such as `&[u8]` or `&str`. 
 
-## The byte-only storage boundary
+A custom type like `MyStruct` cannot be borrowed directly from bytes, so it must be reconstructed through expensive non-zero-copy deserialization.
 
-The byte-only boundary gives every logical value the same engine-facing representation: raw bytes. Native values, byte buffers, fixed arrays, and archived values all cross the storage boundary through the same wrapper.
+rkyv's archived views are zero-copy, *and* allow partial access without full deserialization.
 
-Using the engine’s native value implementations was rejected because it would split the design by value family. Serialized values would need per-type engine boilerplate, native and encoded values would follow different representation rules, and identity would come partly from engine names and partly from RedbDber identifiers.
+```rust
+struct MyStruct {
+  time: u64, // tiny
+  other: String, // huge
+}
 
-Keeping the engine boundary byte-only leaves format ownership with the logical layer. The engine stores, indexes, and returns bytes; RedbDber defines what those bytes mean.
-
-## The logical value contract
-
-The logical value contract belongs to the logical type. It defines how the type produces bytes, builds an allocation-free view, materializes an owned value, and reports a fixed width when one exists.
-
-The engine boundary is a single raw-byte implementation of the engine’s value contract. Only this boundary touches the engine’s value trait, so the rest of the logical API stays centered on the logical type.
-
-For keys, the same boundary is parameterized by the table’s order identity. Ordering is supplied by the table and does not change the value’s byte representation.
-
-The guard-bound read wrapper turns an engine access guard into logical views and owned values. Borrowed views remain tied to the guard’s lifetime.
-
-Each fallible operation has a panicking companion. The fallible forms support recoverable encode or decode failures; the panicking forms support call sites where such failures are programming errors and should report the caller’s location.
-
-Keeping these responsibilities separate leaves format ownership with the logical type and isolates engine-specific behavior at the byte boundary.
-
-## Shared borrowed and owned formats
-
-One stored format may serve both an owned type and its borrowed counterpart.
-
-The implemented example is the string pair: `String` and `str` both use UTF-8 bytes, both read as a borrowed string slice, and both materialize as `String`.
-
-The shared storage identity is intentional. It makes the pair table-compatible because they declare the same physical format, not because their bytes happen to match.
-
-## Reads
-
-Reads are zero-copy when the view can borrow directly from the stored bytes, such as string views, fixed byte-array references, and archived views. These borrowed views are tied to the engine guard and cannot outlive it.
-
-Scalar reads are allocation-free but not reference-based. A scalar must be decoded from its stored byte form, so its view is the decoded value itself.
-
-Archived reads validate the stored bytes before returning a borrowed archived root. Invalid bytes produce a recoverable error.
-
-## Writes
-
-Writes produce a byte carrier rather than a borrowed slice. The carrier may borrow existing bytes, such as string bytes or a fixed byte array, or own temporary bytes, such as a scalar’s fixed byte array or an archived value’s serialized buffer.
-
-The carrier must stay alive until the engine insert consumes its slice.
-
-Writes are not zero-copy. Even when the carrier borrows existing bytes, the engine copies those bytes into its own pages. Archived writes also serialize into a separate aligned buffer before that copy.
-
-Write-side zero-copy is not implemented because the engine does not expose true raw page reservation for this path. A reserve-based design would need the exact serialized length up front; for archived values, that length is data-dependent and normally known only after serialization.
-
-Measuring first would double traversal work. Using an envelope would change the stored bytes and complicate reads. The write policy is therefore serialize-then-insert, unless a future engine API or large-value memory issue justifies a more complex path.
-
-## Value families
-
-Two value families share the same logical value contract: native values and encoded values.
-
-The **native** family covers types that are their own persistent byte format: numeric scalars, booleans, characters, the unit type, strings, byte buffers, fixed byte arrays, and single-field newtypes over native values.
-
-Native values need no separate serializer. A native newtype delegates its byte format to the wrapped type while still reporting a newtype-marked storage identity making them incompatible with raw native values or other newtype wrappers with the same inner values.
-
-The **encoded** family covers payloads that must be serialized through a selected codec. Callers insert and read the bare payload; the storage declaration chooses the codec.
-
-Archived values can read as borrowed archived roots after validation. JSON values read by decoding into owned values rather than borrowed views.
-
-## Engine boundary compatibility
-
-The raw-byte wrapper is compatible with the engine at the storage boundary, but it is not a drop-in replacement for the engine’s native value types. The engine sees the wrapper as raw bytes, not as a logical value.
-
-RedbDber tables should be opened through RedbDber’s storage API rather than directly as native engine tables. RedbDber’s declared identifiers are project-defined identity strings, distinct from the engine’s internal type names.
-
-The engine’s native value implementations may make different choices from this layer. For example, the engine can distinguish an owned string from a borrowed string slice, while RedbDber gives both the same UTF-8 storage format when they are intended to be table-compatible.
-
-Ordinary reads and writes must be wrapped. Engine insert APIs accept raw bytes and do not perform logical encoding. Engine lookup, range, iteration, and removal APIs return guards over raw bytes and do not perform logical view or owned conversion.
-
-Predicate-style APIs need an adapter before they can be exposed as logical predicates. The engine gives predicates raw bytes, so the logical layer must decode and handle any error before calling user code.
-
-Reserve-style inserts are not part of the normal logical-value API. A byte-level reserve path could be added later, but it would expose raw mutable bytes and inherit the exact-length and placeholder-insert constraints of that style of API.
-
-Read-only and untyped table handles are raw access paths. They may be useful for diagnostics, migration, or recovery, but they bypass logical validation and are not part of normal logical-value access.
-
-The raw-byte wrapper is not an engine key by itself. It becomes usable as a key only when a table attaches an order, because ordering is a table-level decision.
-
-The wrapper are not composed through the engine’s native composite implementations for vectors, arrays, or tuples. Those implementations would operate on raw bytes instead of logical values, so they would skip logical decoding, validation, and ordering.
+fn read_time(
+    a: &Archived<MyStruct>,
+) -> u64 {
+    a.time
+}
 
 
-## Outstanding questions
+fn borrow_str(
+    a: &Archived<MyStruct>,
+) -> &str {
+    a.other
+}
+```
 
-### Design decisions to make
+This allows us to bypass expensive allocation and deserialization when not required.
 
-- **Optional-value support.** Whether the layer should offer a first-class
-  optional logical value, and if so whether it is a native construct or an encoded
-  one, is undecided. Today an absent value is expressed by the table operation's
-  not-found outcome rather than by an optional value type.
+ 
+# Library storage implementation
 
-### Research questions to resolve
+The `Storable` trait will satisfy redb's `Value` trait. Logical types will implement `Value` as raw bytes with `Storable` handling encoding and decoding.
 
-- **The stability of the byte-only boundary across engine versions.** The wrapper
-  relies on the operational contract that the engine's insert-and-access
-  representation is raw bytes and that reading back written bytes yields the same
-  bytes. Confirm this holds across the engine versions RedbDber intends to accept,
-  and characterize the fallback if a future engine release depends on a stricter
-  value shape.
+Writes cannot be zero-copy because redb copies inserted bytes into its own pages, and archived values must first serialize into a separate buffer; avoiding that copy would require a reserve-based write path with the exact serialized length known up front.
 
-- **Engine value-size and transaction-size limits.** Measure or
+Reads return a guard-bound read wrapper.
+* It implements a `view` function that returns a borrowed view,
+  * This is zero-copy *(except scalars)
+  * Borrowed views remain tied to the guard’s lifetime.
+* Or a `to_owned` function returns an owned version.
+
+
+The `as_bytes` and `from_bytes` implementations have both a panicking and falliable form. Because `Orderable` requires a panicking form, we may consider using this for reads as well.
+
+The storage identity describes the byte shape of the value that is returned by `type_name`. It is generated at compile time from the declared structure. It is not versioned, manually named, or derived from Rust type names; The type names in the code can be renamed and still produce the same identity. Just like `Storable` types are not exclusive to a single table, neither is storage identity. 
+
+
+## Storage for native types
+
+redb implements `Value` for a handful of rust types including both `String` and `&str` and `Vec<u8>` and `&[u8]`. If we were to rely on redb's implementation for these types, guarenting zero-copy reads would be impossible as `from_bytes` allocates and returns the owned version stored.
+
+Instead, eith may serve both an owned type and its borrowed counterpart: `String` and `str` both use UTF-8 bytes, both read as a borrowed string slice, and both materialize as `String`.
+
+`Storable` is implemented for a selection of types that roughly matches redb's `Value` implementations:
+* `u8`, `u16`, `u32`, `u64`, and `u128`
+* `bool`
+* `char`
+* `()`
+* `String` and `str`
+* `Vec<u8>` and `&[u8]`
+* fixed byte arrays
+* `f32` and `f64`
+
+These mirror redb's implementation and require no dependencies. 
+
+
+### Storage identity
+
+The type itself is the storage identity because its byte representation is fixed by definition.
+
+```text
+<type>
+```
+
+Example for `u8`:
+
+```text
+u8
+```
+
+## Storage for newtypes
+
+Newtypes over implemented types can implement `Storable` by delegating to the existing implementation with accessors to it's value or, if the inner value is public, by letting the default `self.0` be the accessor.
+
+
+### Storage identity
+
+The storage identity reports the inner native identity with a newtype marker. The marker distinguishes the wrapper from the bare inner type even when the bytes are identical.
+
+```text
+<type>-newtype
+```
+
+Example for `MyType(u8)`:
+
+```text
+u8-newtype
+```
+
+## Storage for encoded types
+
+Custom types implement rkyv's feature set to satisfy `Storable`. 
+
+### rkyv implementation
+
+todo: copy over the minimal required details from rkyv.md doc
+
+### Storage identity
+
+The storage identity includes a fingerprint that identifies the serialized schema with an encoding marker. For now it's `rkyv` instead of `encoded` just for clarity.
+
+```text
+<fingerprint>-rkyv
+```
+
+Example for a type whose fingerprint is `123a`:
+
+```text
+123a-rkyv
+```
+
+The fingerprint is a truncated hash of the payload’s serialized schema. It is derived from the payload’s declared persistent structure and recursively from every type reached through its fields.
+* A fingerprint describes schema, not Rust memory layout. It must not depend on field offsets, padding, enum layout, compiler version, target architecture, or any other toolchain-specific detail. This makes the identity deterministic across toolchains: the same declared schema under the same encoding must produce the same storage identity wherever the library is built.
+* The fingerprinting scheme is part of the persistent format: once fingerprints are stored, the hash input, traversal order, truncation rule, normalization rules, and hash function cannot change silently. This remains true whether the algorithm is owned by RedbDber or supplied by a pinned dependency. The stored fingerprint commits the project to the algorithm that produced it.
+* The fingerprint must change whenever an enum variant is added, removed, reordered, or structurally changed, including when that change occurs in any nested type reached through fields. Drift is detected, but not its cause.
+
+todo:  Choose how to derive a deterministic structural fingerprint from the declared persistent schema. `type_hash` is closest to this model, but it is dormant and would need to be vendored because its algorithm becomes part of RedbDber’s persistent format once fingerprints are stored. `facet` can provide a maintained recursive shape graph, but adds another derive and still leaves RedbDber owning the hash walk, normalization rules, and truncation policy. The in-house route uses the existing attribute, which already enumerates stored fields and payload types, to emit a constant fingerprint that folds each local shape with each field type’s fingerprint through the trait system. Whichever route wins needs golden-fingerprint tests, a fixed policy for foreign types, and an explicit cycle rule for recursive structures.
+
+
+## redb feature incompatibility
+
+Because the engine is used as a byte store certain features are not available:
+
+* Predicate-style APIs need an adapter before they can be exposed as logical predicates. The engine gives predicates raw bytes, so the logical layer must decode and handle any error before calling user code.
+*  Reserve-style inserts are not part of the normal logical-value API. A byte-level reserve path could be added later, but it would expose raw mutable bytes and inherit the exact-length and placeholder-insert constraints of that style of API.
+ 
+
+## Storable limits
+
+If redb has a limit to value size, we should make that a const functionality of the `Storable` trait for upstream transaction limits. 
+
+todo: Measure or
   document the engine's current limits so the boundary between storing a value as
   one record and paging it into a separate layer can be set on evidence rather
   than assumption.
+
+ 
+
+
+
+ 

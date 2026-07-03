@@ -1,8 +1,8 @@
 # RedbDber ordering design
 
-## redb ordering behavior
+# redb ordering behavior
 
-The redb `Key` trait and it's `compare` function is required for types added to a table. Comparator equality *is* identity. If two types compare equal, redb treats them as the same type. Therefore, *Duplicate keys are never allowed*.
+The redb `Key` trait and it's `compare` function is required for keys (and values in multimap tables). Comparator equality *is* identity. If two types compare equal, redb treats them as the same type. Therefore, *Duplicate keys are never allowed*.
 
 Values have a slightly different rule.
 
@@ -20,11 +20,11 @@ fn compare(data1: &[u8], data2: &[u8]) -> Ordering;
 
 This does not return an error, so deserialization errors must panic.
 
-## Improving ordering with zero-copy and *incremental deserialization*
+# Improving ordering with zero-copy and incremental deserialization
 
 Typical encoding methods like serde_json and the standard `Ord` implementation require full payload deserialization. This is costly, and ordering is hot-path work; Lookups, inserts, range scans, cursor movement, and tree rebalancing all compare keys. A single logical operation triggers many deserializations, and a lot of those bytes moved around might never even be used for actual ordering operation.
 
-rkyv's archived views are zero-copy, *and* allow partial access.
+rkyv's archived views are zero-copy, *and* allow partial access without full deserialization.
 
 ```rust
 struct ScheduledJob {
@@ -47,7 +47,7 @@ fn example_archived_compare(
 > A benchmark of this showed significant improvement - add benchmark link here.
  
 
-## Library ordering implementation
+# Library ordering implementation
 
 ## Ordering for native types
 
@@ -59,7 +59,7 @@ For natively supported types, ordering is defined in this library.
 
 Native newtypes inherit storage and ordering from their native representation.
 
-### Ordering for encoded types
+## Ordering for encoded types
 
 The `Orderable` trait will satisfy redb's `Key` trait and be used for it's `compare` function.
 
@@ -71,6 +71,7 @@ Open question: Should a type that implements `Ord` satisfy `Orderable` - the com
 * More complicated to code.
 * Potential solution: Use `Ord` implementations to generate `Orderable` implementations using macros.
   * Very complicated. May worth raising in the far future.
+* For current implementations we require `Orderable` to be implemented by hand.
 
 Open question: Should `Orderable` implementations will be tied to a type + table pair - rather than just a type?
 * It moves the responsibility for versioning to the table.

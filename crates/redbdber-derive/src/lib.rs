@@ -88,21 +88,6 @@ mod tests {
         assert!(message.contains("value(encoded)"));
     }
 
-    #[cfg(not(feature = "serde-json"))]
-    #[test]
-    fn serde_json_reports_feature_error_when_disabled() {
-        let error = match crate::model::Plan::parse(quote!(value(encoded(serde_json)))) {
-            Ok(_) => panic!("serde_json should require its feature"),
-            Err(error) => error,
-        };
-
-        assert!(
-            error
-                .to_string()
-                .contains("requires the `redbdber/serde-json` feature")
-        );
-    }
-
     #[test]
     fn encoded_format_rejects_extra_tokens() {
         let error = match crate::model::Plan::parse(quote!(value(encoded(rkyv extra)))) {
@@ -126,23 +111,5 @@ mod tests {
                 .to_string()
                 .contains("unexpected tokens after encoded format")
         );
-    }
-
-    #[cfg(feature = "serde-json")]
-    #[test]
-    fn serde_json_expansion_derives_serde() {
-        let tokens = expand(
-            quote!(value(encoded(serde_json))),
-            syn::parse_quote! {
-                struct Payload {
-                    value: String,
-                }
-            },
-        )
-        .unwrap();
-
-        assert!(tokens.contains("Serialize"), "{tokens}");
-        assert!(tokens.contains("Deserialize"), "{tokens}");
-        assert!(!tokens.contains("RkyvAdmitted"), "{tokens}");
     }
 }

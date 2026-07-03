@@ -1,27 +1,5 @@
 # RedbDber Archived Zero-Copy Admission Design
 
-## Summary
-
-RedbDber admits some serialized values onto a direct zero-copy path, where a read
-returns typed references that borrow straight from the bytes the storage engine
-returns, with no copy and no per-type boilerplate at the engine boundary. This
-document is about the one guarantee that makes that path safe to offer, and about
-the design that delivers the guarantee on stable Rust without walking a type's
-internals from the outside.
-
-The guarantee is placement independence: a value accepted onto the direct path
-must never read differently, or fail differently, merely because the engine placed
-its bytes at one byte address rather than another. The design that delivers it is
-self-registration: a type earns a place on the path by declaring itself a member
-and checking itself, and the whole-graph guarantee is assembled from many small
-local checks plus a membership requirement on the types a value reaches, rather
-than from a central traversal that stable Rust cannot express.
-
-The value contract this path plugs into is described in `value.md`; the ordering
-contract for keys on this path is described in `key.md`, and the table schema that
-records a chosen order in `table.md`. This document covers why the placement
-guarantee is necessary, why it takes the form it does, and why the design is
-distributed rather than central.
 
 ## The placement guarantee, and why it is stronger than memory safety
 

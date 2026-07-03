@@ -23,7 +23,6 @@ fn redbdber_macro_compile_cases() {
     // These cases share a target dir for speed. Keep them under one test so nested cargo checks
     // cannot contend for that target dir through the outer test runner.
     redbdber_macro_compile_failures();
-    redbdber_macro_compile_passes_with_enabled_features();
     redbdber_macro_compile_passes_without_features();
 }
 
@@ -211,41 +210,10 @@ struct Bare(u64);
             main: "",
             expected: &["needs at least one storage spec", "key(native)"],
         },
-        CompileFailCase {
-            name: "serde_json_disabled",
-            source: r#"
-#[redbdber::redbdber(value(encoded(serde_json)))]
-struct Payload {
-    value: String,
-}
-"#,
-            main: "",
-            expected: &["requires the `redbdber/serde-json` feature"],
-        },
     ];
 
     for case in cases {
         assert_compile_fails(case);
-    }
-}
-
-fn redbdber_macro_compile_passes_with_enabled_features() {
-    let cases = [CompilePassCase {
-        name: "serde_json_enabled",
-        source: r#"
-#[redbdber::redbdber(value(encoded(serde_json)))]
-struct Payload {
-    value: String,
-}
-"#,
-        main: r#"
-assert_logical_value::<redbdber::Json<Payload>>();
-"#,
-        features: &["serde-json"],
-    }];
-
-    for case in cases {
-        assert_compile_passes(case);
     }
 }
 

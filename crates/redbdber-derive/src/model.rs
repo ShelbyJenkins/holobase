@@ -20,7 +20,6 @@ pub(crate) enum Role {
 pub(crate) enum StorageKind {
     Native,
     Rkyv,
-    SerdeJson,
 }
 
 const DISCOVERY: &str = "\
@@ -28,8 +27,7 @@ const DISCOVERY: &str = "\
 required:
   #[redbdber(key(native))]
   #[redbdber(value(encoded))]
-  #[redbdber(value(encoded(rkyv)))]
-Feature-gated encoded formats, such as encoded(serde_json), require their redbdber feature.";
+  #[redbdber(value(encoded(rkyv)))]";
 
 struct Spec {
     role: Role,
@@ -79,23 +77,10 @@ impl Parse for Spec {
 
                     match format_ident.to_string().as_str() {
                         "rkyv" => StorageKind::Rkyv,
-                        "serde_json" => {
-                            if !cfg!(feature = "serde-json") {
-                                return Err(syn::Error::new(
-                                    format_ident.span(),
-                                    "`encoded(serde_json)` requires the `redbdber/serde-json` feature",
-                                ));
-                            }
-
-                            StorageKind::SerdeJson
-                        }
                         other => {
                             return Err(syn::Error::new(
                                 format_ident.span(),
-                                format!(
-                                    "unknown encoded format `{other}`; expected `rkyv` or an \
-                                     enabled encoded format"
-                                ),
+                                format!("unknown encoded format `{other}`; expected `rkyv`"),
                             ));
                         }
                     }

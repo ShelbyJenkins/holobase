@@ -197,3 +197,8 @@ this detection point, and the detection contract above does not change.
   can complete a copy and delete the old physical table atomically at realistic
   sizes, and establish where transaction-size limits force incremental batches —
   which coexistence under versioned names is designed to make safe.
+
+  - **Engine transaction-size limits.** Measure or
+  document the engine's current limits so the boundary between storing a value as
+  one record and paging it into a separate layer can be set on evidence rather
+  than assumption.

@@ -22,19 +22,12 @@ pub(crate) fn expand(input: &Input, plan: &Plan) -> syn::Result<TokenStream> {
             #[rkyv(crate = ::redbdber::rkyv)]
         });
     }
-    if plan.kinds.contains_key(&StorageKind::SerdeJson) {
-        prelude.extend(quote! {
-            #[derive(::redbdber::serde::Serialize, ::redbdber::serde::Deserialize)]
-            #[serde(crate = "::redbdber::serde")]
-        });
-    }
 
     let mut impls = TokenStream::new();
     for (kind, role) in &plan.kinds {
         match kind {
             StorageKind::Native => impls.extend(native_impl(input)?),
             StorageKind::Rkyv => impls.extend(rkyv_impls(input, *role)),
-            StorageKind::SerdeJson => {}
         }
     }
 
