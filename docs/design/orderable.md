@@ -6,11 +6,10 @@ The redb `Key` trait and it's `compare` function is required for keys (and value
 
 Values have a slightly different rule.
 
-* BTreeSet equivalent tables: Duplicate values are allowed.
-* BTreeMap equivalent 'multimap' tables: values must implement the `Key` trait.
+* `BTreeMap<K, V>` equivalent tables: Duplicate values are allowed for disparate keys.
+* `BTreeMap<K, BTreeSet<V>>` equivalent 'multimap' tables: values must implement the `Key` trait.
   * Duplicate values within a key are not allowed.
-  * Duplicate values are allowed so long as they are not mapped to the same key.
-
+  * Duplicate values are allowed for disparate keys.
 
 The `Key` trait requires implementation of this function. 
 
@@ -46,8 +45,22 @@ fn example_archived_compare(
 
 > A benchmark of this showed significant improvement - add benchmark link here.
  
-
 # Library ordering implementation
+
+The `Orderable` trait will satisfy redb's `Key` trait and be used for it's `compare` function.
+
+Ordering must guarantee totality, determinism, and equality only for **identical** objects.
+
+Changes in order cause changes in database behavior: Lookups, ranges, removes, inserts, and iteration ordering can become wrong.
+
+
+Therefore, the ordering identity of a type must be stable and any changes must be detected:
+* Stored as part of it's `type_name`.
+* Changes cannot be detected at compile time, so they will be detected and returned as errors on database open.
+
+This includes nested types - if type `Bar` changes its order, than `Foo(Bar)` also changes it's order.
+
+So all nested types must *also* implement `Orderable`.
 
 ## Ordering for native types
 
@@ -61,32 +74,18 @@ Native newtypes inherit storage and ordering from their native representation.
 
 ## Ordering for encoded types
 
-The `Orderable` trait will satisfy redb's `Key` trait and be used for it's `compare` function.
+`Orderable` has a default implementation that mirrors `Ord` and a manually defined implementation that the user can implement.
 
-`Orderable` will generate a string/hash that records it's implementation for versioning.
+This calls deserialize and `cmp` incrementally until ordering is discovered.
 
-Open question: Should a type that implements `Ord` satisfy `Orderable` - the compare function will fully deserialize and compare with `Ord`.
-* This is much easier for users.
-* It is not ideal for performance though.
-* More complicated to code.
-* Potential solution: Use `Ord` implementations to generate `Orderable` implementations using macros.
-  * Very complicated. May worth raising in the far future.
-* For current implementations we require `Orderable` to be implemented by hand.
+It would be nice if we could reuse an `Ord` trait implementation, but `Ord` is a black box: the deserialize operation cannot be injected within it nor can ordering be extracted.
 
-Open question: Should `Orderable` implementations will be tied to a type + table pair - rather than just a type?
-* It moves the responsibility for versioning to the table.
-* Nice to have: `Orderable` as reusable, so multiple identical implementations are not required.
+## Ordering Identity
+
+Ordering identities are prefixed with `ORDER_ID:`, and followed by a `,` seperated list of field names in the same ordered they are evaluated.
 
 
 
-
-
-
-
-
-
- 
- 
 
 
  

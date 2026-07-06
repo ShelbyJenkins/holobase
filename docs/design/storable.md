@@ -59,8 +59,13 @@ Reads return a guard-bound read wrapper.
 
 The `as_bytes` and `from_bytes` implementations have both a panicking and falliable form. Because `Orderable` requires a panicking form, we may consider using this for reads as well.
 
-The storage identity describes the byte shape of the value that is returned by `type_name`. It is generated at compile time from the declared structure. It is not versioned, manually named, or derived from Rust type names; The type names in the code can be renamed and still produce the same identity. Just like `Storable` types are not exclusive to a single table, neither is storage identity. 
+Therefore, the storage identity of a type must be stable and any changes must be detected:
+* Generated at compile time from the declared structure.
+* It is not versioned, manually named, or derived from Rust type names; The type names in the code can be renamed and still produce the same identity.
+* Stored as part of it's `type_name`.
+* Changes cannot be detected at compile time, so they will be detected and returned as errors on database open.
 
+Storage identities are prefixed with `STORAGE_ID:`.
 
 ## Storage for native types
 
@@ -86,13 +91,13 @@ These mirror redb's implementation and require no dependencies.
 The type itself is the storage identity because its byte representation is fixed by definition.
 
 ```text
-<type>
+STORAGE_ID:<type>
 ```
 
 Example for `u8`:
 
 ```text
-u8
+STORAGE_ID:u8
 ```
 
 ## Storage for newtypes
@@ -105,13 +110,13 @@ Newtypes over implemented types can implement `Storable` by delegating to the ex
 The storage identity reports the inner native identity with a newtype marker. The marker distinguishes the wrapper from the bare inner type even when the bytes are identical.
 
 ```text
-<type>-newtype
+STORAGE_ID:<type>-newtype
 ```
 
 Example for `MyType(u8)`:
 
 ```text
-u8-newtype
+STORAGE_ID:u8-newtype
 ```
 
 ## Storage for encoded types
@@ -127,13 +132,13 @@ todo: copy over the minimal required details from rkyv.md doc
 The storage identity includes a fingerprint that identifies the serialized schema with an encoding marker. For now it's `rkyv` instead of `encoded` just for clarity.
 
 ```text
-<fingerprint>-rkyv
+STORAGE_ID:<fingerprint>-rkyv
 ```
 
 Example for a type whose fingerprint is `123a`:
 
 ```text
-123a-rkyv
+STORAGE_ID:123a-rkyv
 ```
 
 The fingerprint is a truncated hash of the payload’s serialized schema. It is derived from the payload’s declared persistent structure and recursively from every type reached through its fields.

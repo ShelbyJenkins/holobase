@@ -10,11 +10,11 @@ version="0.1.0"
 default=[]
 
 [dependencies]
-chrono.workspace = true
-const_panic.workspace = true
-paste.workspace = true
-redb.workspace = true
+chrono.workspace=true
+const_panic.workspace=true
+paste.workspace=true
+redb.workspace=true
 redbdber-derive={path="../redbdber-derive", version="0.1.0"}
-rkyv.workspace = true
-thiserror.workspace = true
-uuid.workspace = true
+rkyv.workspace=true
+thiserror.workspace=true
+uuid.workspace=true

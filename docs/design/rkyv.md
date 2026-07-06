@@ -339,12 +339,6 @@ the copy is a design decision, not an oversight.
 
 ### Design decisions to make
 
-- **Whether to offer the aligned-copy path as an opt-in.** The compile-time gate and
-  the runtime aligned-copy approach are not mutually exclusive. It is undecided
-  whether over-aligned types should be storable at all via an opt-in aligned-copy
-  path, so that a type the gate rejects has a supported home rather than none, at the
-  cost of a second read model and a different view lifetime.
-
 - **A friendlier recursion diagnostic.** Recursive types currently fail as a
   membership cycle at the point of storage. Whether the attribute should detect direct
   self-reference and emit a targeted error instead of leaving the cycle to surface on
@@ -352,14 +346,3 @@ the copy is a design decision, not an oversight.
 
 ### Research questions to resolve
 
-- **Serializer compatibility corpus.** Define golden serialized values and keys that
-  gate serializer upgrades and format changes, and confirm which serializer patch and
-  minor releases are byte-compatible under the pinned format-control settings. The
-  floor witnesses catch alignment changes; a corpus is needed to catch
-  representation changes that preserve alignment but alter bytes.
-
-- **Confirming the pinned configuration holds across upgrades.** Verify, for each
-  serializer version RedbDber intends to accept, that the unaligned, fixed-endianness,
-  fixed-pointer-width configuration actually yields byte-aligned serialized roots for
-  every floor type, so that the witnesses continue to reflect the real on-disk layout
-  rather than passing by coincidence.

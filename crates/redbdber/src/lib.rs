@@ -1,23 +1,11 @@
-pub mod api;
-pub mod database;
-pub mod logical;
-
+// Let macro-emitted `::redbdber::...` paths resolve inside this crate too
+// (e.g. in tests), not only in downstream crates.
 extern crate self as redbdber;
 
-pub use redbdber_derive::redbdber;
-pub use rkyv;
+pub mod logical;
 
-pub type Rkyv<T> = logical::encoded::Encoded<T, logical::encoding::rkyv::RkyvCodec>;
-pub type Native<T> = T;
-
+/// Re-exports for macro-emitted code. Not public API.
 #[doc(hidden)]
 pub mod __private {
-    pub use crate::logical::{
-        CodecError, ValueCodec,
-        encoding::{
-            native::NativeCodec,
-            newtype::NativeNewtype,
-            rkyv::{RkyvAdmitted, RkyvKey, assert_root_align_1},
-        },
-    };
+    pub use ::rkyv;
 }
