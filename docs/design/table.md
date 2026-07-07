@@ -64,37 +64,16 @@ application knows what its old data means.
 Managed, in-library migration is deferred. When it arrives, it hooks at exactly
 this detection point, and the detection contract above does not change.
 
+## Table Identity
+
+Each table name records:
+* A user selected name. This is what allows us to detect drift when the underlying type identities of the name changes. 
+
+
 
 ## Outstanding questions
 
 ### Design decisions to make
-
-- **The identifier grammar.** The spelling of the versioned table name and of the
-  identity-bearing type names is persistent format in its own right. What its
-  components are, in what arrangement, and how a future schema component would be
-  added without re-spelling existing identifiers must be decided once and then
-  held stable.
-
-- **Eager startup validation.** The engine validates at every open, so a table is
-  never used unvalidated; drift in a rarely-opened table still surfaces late.
-  Whether to additionally open every known table once at startup, and how tables
-  would be registered for that pass given the language offers no global registry
-  of table definitions, remains open.
-
-- **Non-unique table kinds.** Whether multimap or index kinds are offered, and
-  whether the unique kind can do anything to reject an order that equates
-  distinct logical keys, given that an order's equality relation cannot in
-  general be proven from outside.
-
-- **Whether the encoding default order remains permanent sugar.** Keeping a
-  codec's comparator as a reusable default is convenient, but whether it stays a
-  first-class part of the design or is eventually folded away in favor of
-  always-explicit table orders is undecided.
-
-- **Where a table with an unorderable key fails.** A table that keys on a value
-  with no total order available or supplied must fail when the table is defined,
-  not when data is touched; making that failure's location predictable and its
-  message clear is a design obligation not yet pinned down.
 
 ### Research questions to resolve
 

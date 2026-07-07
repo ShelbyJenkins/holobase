@@ -18,6 +18,8 @@
 //!   members. It emits the membership impl (with one bound per field), the
 //!   eager root witness, and the size-sum cross-check.
 
+use super::*;
+
 /// Membership marker for the direct redb-backed rkyv path.
 ///
 /// # Safety
@@ -52,7 +54,82 @@
 /// - [`assert_admitted`] — the membership gate + root backstop; emitted by
 ///   `#[derive(Storable)]` (or written by hand) at the top of `Storable::bytes` and
 ///   `Storable::view`.
-pub unsafe trait RkyvAdmitted {}
+pub unsafe trait RkyvAdmitted {
+    /// Structural schema for identity rendering. NOTE: the `unsafe` on this
+    /// trait still covers *only* the alignment/reachability promise. A wrong
+    /// SCHEMA is a migration-detection bug, never UB.
+    const SCHEMA: &'static Schema;
+}
+
+pub enum Schema {
+    Leaf(&'static str),
+    List(&'static Schema),
+    Optional(&'static Schema),
+    Array(u64, &'static Schema),
+    Tuple(&'static [&'static Schema]),
+    Struct(&'static [Field]),
+    Enum(&'static [Variant]),
+}
+
+impl Schema {
+    pub fn render(&self) -> String {
+        match self {
+            Schema::Leaf(tok) => tok.to_string(),
+            Schema::List(inner) => format!("({})", inner.render()),
+            Schema::Optional(inner) => format!("?({})", inner.render()),
+            Schema::Array(n, inner) => format!("({};{})", inner.render(), n),
+            Schema::Tuple(elems) => {
+                let inner = elems
+                    .iter()
+                    .map(|e| e.render())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                if elems.len() == 1 {
+                    format!("({inner},)")
+                } else {
+                    format!("({inner})")
+                }
+            }
+            Schema::Struct(fields) => fields
+                .iter()
+                .map(|f| f.render())
+                .collect::<Vec<_>>()
+                .join(","),
+            Schema::Enum(variants) => format!(
+                "[{}]",
+                variants
+                    .iter()
+                    .map(|v| v.render())
+                    .collect::<Vec<_>>()
+                    .join("|")
+            ),
+        }
+    }
+}
+
+pub struct Field {
+    pub name: &'static str,
+    pub schema: &'static Schema,
+}
+
+impl Field {
+    pub fn render(&self) -> String {
+        format!("({}:{})", self.name, self.schema.render())
+    }
+}
+
+pub struct Variant {
+    pub name: &'static str,
+    /// Payload shape. The derive maps unit variants to `&Schema::Leaf("unit")`,
+    /// tuple variants to `Schema::Tuple`, and struct variants to `Schema::Struct`.
+    pub schema: &'static Schema,
+}
+
+impl Variant {
+    pub fn render(&self) -> String {
+        format!("{}:{}", self.name, self.schema.render())
+    }
+}
 
 /// Compile-time assertion that `Archived<T>`'s root has alignment 1.
 ///
@@ -135,58 +212,61 @@ where
 /// nothing else would ever force its alignment — the witness forces it
 /// regardless.
 macro_rules! admit_leaf {
-    ($($t:ty),* $(,)?) => {$(
-        unsafe impl RkyvAdmitted for $t {}
+    ($($t:ty => $token:literal),* $(,)?) => {$(
+        unsafe impl RkyvAdmitted for $t {
+            const SCHEMA: &'static Schema = &Schema::Leaf($token);
+        }
         const _: () = assert_root_align_1::<$t>();
     )*};
 }
 
 // exactly redb's scalar Value palette
 admit_leaf!(
-    u8,
-    u16,
-    u32,
-    u64,
-    u128,
-    i8,
-    i16,
-    i32,
-    i64,
-    i128,
-    f32,
-    f64,
-    bool,
-    char,
-    (),
+    u8 => "u8", u16 => "u16", u32 => "u32", u64 => "u64", u128 => "u128",
+    i8 => "i8", i16 => "i16", i32 => "i32", i64 => "i64", i128 => "i128",
+    f32 => "f32", f64 => "f64", bool => "bool", char => "char", () => "unit",
 );
 
-unsafe impl RkyvAdmitted for String {}
+unsafe impl RkyvAdmitted for String {
+    const SCHEMA: &'static Schema = &Schema::Leaf("str");
+}
 const _: () = assert_root_align_1::<String>();
 
-unsafe impl<T: ?Sized + 'static> RkyvAdmitted for ::core::marker::PhantomData<T> {}
-const _: () = assert_root_align_1::<::core::marker::PhantomData<()>>();
+// T is erased on purpose — a marker's identity must not leak into storage id.
+unsafe impl<T: ?Sized + 'static> RkyvAdmitted for PhantomData<T> {
+    const SCHEMA: &'static Schema = &Schema::Leaf("phantom");
+}
+const _: () = assert_root_align_1::<PhantomData<()>>();
 
 // Out-of-line container: the header (relative pointer + length) does not
 // depend on the element type, so one concrete witness validates it for all
 // elements. Element alignment rides on `T: RkyvAdmitted`.
-unsafe impl<T: RkyvAdmitted> RkyvAdmitted for Vec<T> {}
+unsafe impl<T: RkyvAdmitted> RkyvAdmitted for Vec<T> {
+    const SCHEMA: &'static Schema = &Schema::List(T::SCHEMA);
+}
 const _: () = assert_root_align_1::<Vec<u8>>();
 
 // Inline-tagged: the archived form adds a discriminant beyond its inline
 // payload. The witness checks the tag's shape; the payload rides on
 // `T: RkyvAdmitted` and that type's own root witness.
-unsafe impl<T: RkyvAdmitted> RkyvAdmitted for Option<T> {}
+unsafe impl<T: RkyvAdmitted> RkyvAdmitted for Option<T> {
+    const SCHEMA: &'static Schema = &Schema::Optional(T::SCHEMA);
+}
 const _: () = assert_root_align_1::<Option<u8>>();
 
 // Inline payload-only: no witness. The archived alignment is the maximum of
 // the payloads' alignments, which bubbles into any containing root and rides
 // on each payload's own self-check; a concrete witness would prove only a
 // single instantiation and give false confidence.
-unsafe impl<T: RkyvAdmitted, const N: usize> RkyvAdmitted for [T; N] {}
+unsafe impl<T: RkyvAdmitted, const N: usize> RkyvAdmitted for [T; N] {
+    const SCHEMA: &'static Schema = &Schema::Array(N as u64, T::SCHEMA);
+}
 
 macro_rules! admit_tuple {
     ($($n:ident),+ $(,)?) => {
-        unsafe impl<$($n: RkyvAdmitted),+> RkyvAdmitted for ($($n,)+) {}
+        unsafe impl<$($n: RkyvAdmitted),+> RkyvAdmitted for ($($n,)+) {
+            const SCHEMA: &'static Schema = &Schema::Tuple(&[$($n::SCHEMA),+]);
+        }
     };
 }
 admit_tuple!(A);

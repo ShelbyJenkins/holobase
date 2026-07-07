@@ -53,7 +53,6 @@ Ordering must guarantee totality, determinism, and equality only for **identical
 
 Changes in order cause changes in database behavior: Lookups, ranges, removes, inserts, and iteration ordering can become wrong.
 
-
 Therefore, the ordering identity of a type must be stable and any changes must be detected:
 * Stored as part of it's `type_name`.
 * Changes cannot be detected at compile time, so they will be detected and returned as errors on database open.
@@ -82,7 +81,11 @@ It would be nice if we could reuse an `Ord` trait implementation, but `Ord` is a
 
 ## Ordering Identity
 
-Ordering identities are prefixed with `ORDER_ID:`, and followed by a `,` seperated list of field names in the same ordered they are evaluated.
+Field names must be listed to record the ordering. 
+
+This means changing field names breaks ordering.
+
+Field names are a common separated list seperated by `,`. Containers that nest types are wrapped in `(<nested list>)`.
 
 
 

@@ -1,75 +1,4 @@
-use core::marker::PhantomData;
-
-/// Which leg of the round-trip a serialization error occurred on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CodecPhase {
-    Bytes,
-    View,
-    ToOwned,
-}
-
-impl core::fmt::Display for CodecPhase {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(match self {
-            CodecPhase::Bytes => "bytes",
-            CodecPhase::View => "view",
-            CodecPhase::ToOwned => "to_owned",
-        })
-    }
-}
-
-/// A (de)serialization failure for a stored value.
-#[derive(Debug, thiserror::Error)]
-#[error("storable codec failed during {phase}: {message}")]
-pub struct CodecError {
-    pub phase: CodecPhase,
-    pub message: String,
-}
-
-impl CodecError {
-    /// Public (was `pub(super)`): `Storable` impls are authored downstream
-    /// now, and they need to construct their own errors.
-    pub fn new(phase: CodecPhase, message: String) -> Self {
-        Self { phase, message }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StorageId(String);
-
-impl StorageId {
-    pub(crate) const KEY: &'static str = "STORAGE_ID:";
-
-    fn new(id: &'static str) -> Self {
-        debug_assert!(
-            !id.is_empty() && !id.contains('{') && !id.contains('}') && !id.contains(Self::KEY),
-            "This exists to prove that the id should never be empty or contain '{{', '}}', or the key."
-        );
-        Self(id.to_owned())
-    }
-
-    pub(crate) fn try_from_encoded(value: &str) -> Option<Self> {
-        debug_assert!(
-            !value.contains('{') && !value.contains('}'),
-            "This exists to prove that the value should never contain '{{', or '}}'."
-        );
-        let id = match value.strip_prefix(Self::KEY) {
-            Some(spec) => spec,
-            None => return None, // not an storage id
-        };
-
-        debug_assert!(
-            !id.is_empty(),
-            "This exists to prove that the id should never be empty."
-        );
-
-        Some(Self(id.to_owned()))
-    }
-
-    pub(crate) fn encoded(&self) -> String {
-        format!("{}{}", Self::KEY, &self.0)
-    }
-}
+use super::*;
 
 /// What a table column is parameterised over: how one payload type is stored
 /// as opaque bytes and read back — fallibly — as a borrowed view or an owned
@@ -100,6 +29,8 @@ pub trait Storable: 'static {
         None
     }
 
+    fn storage_segment() -> String;
+
     fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecError>;
 
     #[track_caller]
@@ -128,38 +59,6 @@ pub trait Storable: 'static {
             Ok(owned) => owned,
             Err(error) => panic!("{error}"),
         }
-    }
-}
-
-/// A validated logical type name: non-empty, `[a-z0-9-]` only.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct LogicalTypeName(&'static str);
-
-impl LogicalTypeName {
-    pub const fn new(name: &'static str) -> Self {
-        let bytes = name.as_bytes();
-
-        assert!(!bytes.is_empty(), "logical type name must be non-empty");
-
-        let mut i = 0;
-        while i < bytes.len() {
-            let b = bytes[i];
-            let ok = matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-');
-            assert!(ok, "logical type name must be lowercase [a-z0-9-]");
-            i += 1;
-        }
-
-        Self(name)
-    }
-
-    pub const fn as_str(&self) -> &'static str {
-        self.0
-    }
-}
-
-impl core::fmt::Display for LogicalTypeName {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(self.0)
     }
 }
 
@@ -209,39 +108,69 @@ impl<S: Storable + ?Sized> ::redb::Value for StorableBytes<S> {
     }
 
     fn type_name() -> ::redb::TypeName {
-        const NAME: LogicalTypeName = LogicalTypeName::new("logical-bytes");
-        ::redb::TypeName::new(NAME.as_str())
+        ::redb::TypeName::new(&StorageId::new(S::storage_segment()).encoded())
     }
 }
 
-// No `redb::Key` impl: ordering/keys are deferred, so `StorableBytes<S>` is
-// value-position only until that lands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StorageId(String);
 
-/// Typed, lazy read access over a stored value's bytes.
-pub struct StorableAccess<'a, S: Storable + ?Sized> {
-    guard: ::redb::AccessGuard<'a, StorableBytes<S>>,
-}
+impl StorageId {
+    pub const KEY: &'static str = "STORAGE_ID:";
 
-impl<'a, S: Storable + ?Sized> StorableAccess<'a, S> {
-    pub fn new(guard: ::redb::AccessGuard<'a, StorableBytes<S>>) -> Self {
-        Self { guard }
+    /// This exist just for the debug_asserts to prove correct encoding process.
+    pub fn new(id: String) -> Self {
+        debug_assert!(
+            !id.is_empty() && !id.contains('{') && !id.contains('}') && !id.contains(Self::KEY),
+            "This exists to prove that the id should never be empty or contain '{{', '}}', or the key."
+        );
+        Self(id)
     }
 
-    pub fn view(&self) -> Result<S::View<'_>, CodecError> {
-        S::view(self.guard.value())
+    pub fn encoded(&self) -> String {
+        format!("{{{}{}}}", Self::KEY, &self.0)
     }
 
-    #[track_caller]
-    pub fn view_or_panic(&self) -> S::View<'_> {
-        S::view_or_panic(self.guard.value())
-    }
+    /// Extracts a `StorageId` from a type name string, returning `None` if no storage id is present.
+    /// Errors if the type name is malformed or contains multiple storage ids.
+    pub fn try_from_encoded(type_name: &str) -> Option<Self> {
+        debug_assert!(
+            !type_name.is_empty() && type_name.contains('{') && type_name.contains('}'),
+            "This exists to prove that the type name should never be empty and that it must contain '{{', or '}}'."
+        );
 
-    pub fn to_owned(&self) -> Result<S::Owned, CodecError> {
-        S::to_owned(self.view()?)
-    }
+        let mut storage_id = None;
+        let mut rest = type_name;
 
-    #[track_caller]
-    pub fn to_owned_or_panic(&self) -> S::Owned {
-        S::to_owned_or_panic(self.view_or_panic())
+        while let Some(start) = rest.find('{') {
+            rest = &rest[start + 1..];
+
+            let Some(end) = rest.find('}') else {
+                panic!("type name contains an unclosed id segment");
+            };
+
+            let value = &rest[..end];
+            debug_assert!(
+                !value.contains('{') && !value.contains('}'),
+                "This exists to prove that the value should never contain '{{', or '}}'."
+            );
+            let id = match value.strip_prefix(Self::KEY) {
+                Some(spec) => spec,
+                None => continue, // not an storage id
+            };
+            debug_assert!(
+                !id.is_empty(),
+                "This exists to prove that the id should never be empty."
+            );
+            if storage_id.is_some() {
+                panic!("storable type name contains an extra storage id segment");
+            }
+
+            storage_id = Some(Self(id.to_owned()));
+
+            rest = &rest[end + 1..];
+        }
+
+        storage_id
     }
 }

@@ -1,4 +1,4 @@
-use super::{CodecError, CodecPhase, Storable};
+use super::*;
 
 // Native impls: the byte format *is* the type, no serializer involved. Only
 // `u64` for now; the rest of the palette (`u8`..`i128`, `f32`/`f64`, `bool`,
@@ -14,6 +14,10 @@ impl Storable for u64 {
 
     fn fixed_width() -> Option<usize> {
         Some(8)
+    }
+
+    fn storage_segment() -> String {
+        "u64".to_string()
     }
 
     fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecError> {
