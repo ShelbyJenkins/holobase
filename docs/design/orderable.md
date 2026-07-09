@@ -61,6 +61,12 @@ This includes nested types - if type `Bar` changes its order, than `Foo(Bar)` al
 
 So all nested types must *also* implement `Orderable`.
 
+Orderable: declares the persistent comparison identity for a type.
+
+RootOrderable: defines how redb compares that type when it is used as a root.
+
+ArchivedFieldOrd: defines how to compare that type when it appears inside an archived rkyv payload.
+
 ## Ordering for native types
 
 For natively supported types, ordering is defined in this library.

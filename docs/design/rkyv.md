@@ -123,21 +123,6 @@ That floor is load-bearing and irreducible, but it does not grow with the domain
 model. The only way to avoid it entirely is to not need the compile-time guarantee
 at all, which is the alternative discussed at the end of this document.
 
-## Division of responsibility
-
-The runtime library owns the membership marker, the alignment self-check, the
-audited floor of foreign types, a reusable ordering boundary and a default ordering
-policy for archived keys, and the codec that gates on membership and forces the
-self-check at the read and compare boundaries.
-The attribute owns only the one thing ordinary code cannot do: reading a struct or
-enum and listing its field and variant payload types, so those types can be
-required to be members. The attribute never walks nested types, never inspects a
-container's internals, never writes an alignment check, and never emits a key
-comparator — how an archived key is ordered is a table decision rather than a
-property of the type (see `table.md`). The alignment-maximum rule, the container
-declarations, and the membership graph do the placement work; the attribute only
-supplies the local shape. The attribute's own design is the subject
-of `macros.md`.
 
 ## The floor of foreign types
 
@@ -182,28 +167,30 @@ placement and aliasing behavior the simple alignment argument does not cover.
 ## Rejections and the assumption the proof depends on
 
 The proof assumes that a source field type corresponds to its ordinary serialized
-graph. Several inputs break that assumption and are rejected by default, not
-because they always fail elsewhere — some compile while proving the wrong thing —
-but because they invalidate the reasoning that admission relies on.
+graph. Rkyv provides tools for customing serialization, and it must be rejected by the derive. These should be implemented manually.
 
-The clearest case is a field-level serializer override that redirects how a field
-is serialized. The membership requirement emitted for that field describes the
-field type's *ordinary* serialized form, while the actual serialized field is
-whatever the override produces. The root self-check offers only partial protection
-here: an override whose output is stored inline in the parent and needs stronger
-alignment does raise the parent's root alignment and is caught, but an override
-whose header is byte-aligned while its out-of-line data needs stronger alignment is
-not caught, because the header rides on a membership requirement that describes the
-wrong thing. Because that residual gap exists, such overrides are rejected outright,
-to be supported later only through an explicit, audited override proof. Custom
-serialized representations, serialization controlled outside the attribute, and
+Field-level serializer overrides are reject; The macro emits proof for the *ordinary* serialized form, not the the override.
+
+```rust
+rkyv override syntax
+```
+
+Custom serialized representations, serialization controlled outside the attribute, and
 non-owned borrowed designs are rejected for the same reason: each severs the link
 between the source type and the serialized graph the proof reasons about.
+
+```rust
+rkyv override syntax
+```
 
 Visible alignment overrides are rejected as well. An alignment override on the
 source type cannot be relied upon to reach the serialized layout the proof checks,
 so permitting it would let the self-check describe a layout other than the one being
 stored. Forbidding it keeps the self-check anchored to the actual serialized form.
+
+```rust
+rkyv override syntax
+```
 
 ## Concrete-shape and recursion policy
 
@@ -234,22 +221,6 @@ graphs later would require a different strategy — an audited recursive marker,
 cycle-aware derivation, or the runtime aligned-copy path discussed below — because
 each sidesteps the membership graph that makes the simple case fail closed.
 
-## Ordering archived keys
-
-Ordering an archived key is a table decision, not a property of the type; the
-ordering contract lives in `key.md` and the table's selection and recording of an
-order in `table.md`. What the archived path contributes is the mechanism a
-table's order is built on: a reusable ordering boundary that owns the validated,
-alignment-checked access to the archived bytes and turns malformed key bytes into a
-panic, because the engine's comparison is infallible and has no channel for an error.
-Over that boundary a table selects an archived-comparison policy. The default policy
-reconstructs both sides and compares them; a table may instead compare directly on
-the archived representation, reading only the fields that matter, in which case that
-direct ordering must agree exactly with the type's intended logical order. Not every
-archived value has a sensible order — a type without a total order, or one whose
-archived layout would sort differently from its logical order — and such a value is
-used value-only unless a table supplies a custom total order for it. The archived
-path thus provides the boundary and a default; the table provides the policy.
 
 ## Runtime validation remains mandatory
 
@@ -258,28 +229,8 @@ engine's placement as a source of read failure; it does not vouch for the bytes
 themselves. Every read still goes through the serializer's safe, validating access,
 which is what catches corruption, truncation, invalid relative pointers, invalid
 enum tags, invalid string data, and schema drift visible to byte checking, as well
-as correct-looking bytes read under the wrong table. The gate and runtime validation
-are complementary: the gate makes a read's success independent of placement, and
-runtime validation makes it dependent on the bytes actually being valid.
+as correct-looking bytes read under the wrong table.
 
-## Persistent format policy
-
-The serialized format contract pins the serializer's version, its feature set, its
-endianness, its pointer-width setting, and its unaligned setting, together with the
-serialized layout of every stored type and the logical type and table names. Key
-ordering is deliberately not part of this contract: how a key's bytes are ordered is
-table schema (see `table.md`), so changing an order is a table-schema change rather
-than a serialized-layout change. Changing an encoding-relevant setting, or changing a serialized layout
-incompatibly, requires either a migration or a new logical type or table name,
-because the engine sees stored values as opaque bytes and will not distinguish
-serialized schema versions on a project's behalf.
-
-The floor witnesses double as the tripwire for the pinned configuration. If a future
-serializer upgrade changed the alignment of some serialized representation, the
-corresponding witness would fail to compile, which forces a deliberate re-audit
-rather than allowing a silent change to the on-disk format. The witnesses are thus
-not only part of the proof; they are the guard that a format-relevant change cannot
-slip through unnoticed.
 
 ## Status and future work
 

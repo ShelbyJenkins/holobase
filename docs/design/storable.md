@@ -59,6 +59,10 @@ Reads return a guard-bound read wrapper.
 
 The `as_bytes` and `from_bytes` implementations have both a panicking and falliable form. Because `Orderable` requires a panicking form, we may consider using this for reads as well.
 
+Storable: defines how a root table value is converted to bytes, viewed from bytes, owned from that view, and identified for storage compatibility. Only this type needs to be implemented for a root type; it's child types do not need to implement it to be admitted.
+
+RkyvAdmitted: declares that a type is safe to appear inside the direct rkyv archived graph and contributes its recursive storage schema. All types admitted require this trait.
+
 ## Storage for native types
 
 redb implements `Value` for a handful of rust types including both `String` and `&str` and `Vec<u8>` and `&[u8]`. If we were to rely on redb's implementation for these types, guarenting zero-copy reads would be impossible as `from_bytes` allocates and returns the owned version stored.
@@ -101,8 +105,6 @@ The storage identity of a type must be stable and any changes must be detected:
 * The derived identity must change whenever the schema is added to, removed from, reordered, or structurally changed, including when that change occurs in any nested type reached through fields.
 * Stored as part of it's `type_name`.
 * Changes cannot be detected at compile time, so they will be detected and returned as errors on database open.
-
-### DSL
 
 ### Leafs
 

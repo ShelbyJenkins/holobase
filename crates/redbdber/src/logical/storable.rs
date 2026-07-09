@@ -1,4 +1,58 @@
+//! Admission for the direct redb-backed rkyv path.
+//!
+//! [`Storable`](super::Storable) says how a *root* is stored. Admission
+//! answers a different question about *every* type reachable from that root
+//! through the archived graph: does its archived form need only byte
+//! alignment? Roots and reachable types are different sets, so this lives on
+//! its own marker rather than on `Storable` — a nested type like `String`
+//! already has a native `Storable` meaning that has nothing to do with its
+//! archived shape.a
+//!
+//! The division of responsibility:
+//!
+//! - **This module** owns the marker, the compile-time checks, and the
+//!   audited floor of foreign types.
+//! - **`#[derive(RkyvAdmitted)]`** (from `redbdber-derive`) owns the one
+//!   thing ordinary code cannot do: reading a struct or enum and listing its
+//!   field and variant payload types, so those types can be required to be
+//!   members. It emits the membership impl (with one bound per field), the
+//!   eager root witness, and the size-sum cross-check.
+
 use super::*;
+
+/// Which leg of the round-trip a serialization error occurred on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodecPhase {
+    Bytes,
+    View,
+    ToOwned,
+}
+
+impl core::fmt::Display for CodecPhase {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            CodecPhase::Bytes => "bytes",
+            CodecPhase::View => "view",
+            CodecPhase::ToOwned => "to_owned",
+        })
+    }
+}
+
+/// A (de)serialization failure for a stored value.
+#[derive(Debug, thiserror::Error)]
+#[error("storable codec failed during {phase}: {message}")]
+pub struct CodecError {
+    pub phase: CodecPhase,
+    pub message: String,
+}
+
+impl CodecError {
+    /// Public (was `pub(super)`): `Storable` impls are authored downstream
+    /// now, and they need to construct their own errors.
+    pub fn new(phase: CodecPhase, message: String) -> Self {
+        Self { phase, message }
+    }
+}
 
 /// What a table column is parameterised over: how one payload type is stored
 /// as opaque bytes and read back — fallibly — as a borrowed view or an owned
@@ -11,6 +65,8 @@ use super::*;
 ///
 /// Deliberately unsealed: downstream impls are the point.
 pub trait Storable: 'static {
+    const STORAGE_SCHEMA: &'static StorageSchema;
+
     /// Caller-facing payload: what `insert`/`get` traffic in. With no codec
     /// wrapper in the design this is always `Self` today; it stays an
     /// associated type so a future type-level tag (versioning, an
@@ -28,8 +84,6 @@ pub trait Storable: 'static {
     fn fixed_width() -> Option<usize> {
         None
     }
-
-    fn storage_segment() -> String;
 
     fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecError>;
 
@@ -60,6 +114,81 @@ pub trait Storable: 'static {
             Err(error) => panic!("{error}"),
         }
     }
+}
+
+/// Marks a type as safe for the direct redb-backed rkyv path.
+///
+/// # Safety
+///
+/// An impl promises that `Archived<Self>` and everything reachable from it can
+/// be read from byte-aligned storage under this crate's pinned rkyv config.
+///
+/// `assert_admitted::<T>()` is the compile-time gate. Call it in a `const`
+/// context anywhere `T` is accepted into this path. It checks the archived root
+/// alignment, then evaluates `T::STRUCTURE_CHECK`.
+///
+/// Derived structs and enums should use `#[derive(RkyvAdmitted)]`. Manual impls
+/// must audit the archived shape and admit every reachable field, element, or
+/// payload type through `STRUCTURE_CHECK`.
+pub unsafe trait RkyvAdmitted: ::rkyv::Archive<Archived: Sized> + Sized {
+    /// Persistent storage shape.
+    ///
+    /// A wrong schema is a compatibility bug, not UB.
+    const SCHEMA: &'static StorageSchema;
+
+    /// Admits the types reachable from this type's archived form.
+    ///
+    /// Derived types use this to check fields and variant payloads. Containers
+    /// use it to check element types. Leaf types usually use `()`.
+    ///
+    /// Do not check `Self` here; `assert_admitted::<Self>()` does that.
+    const STRUCTURE_CHECK: ();
+}
+
+trait RkyvAdmissionGate: RkyvAdmitted {
+    const CHECK: () = {
+        let archived_align = ::core::mem::align_of::<::rkyv::Archived<Self>>();
+
+        ::const_panic::concat_assert!(
+            archived_align == 1,
+            "\ntype is not admissible on the direct redb rkyv path",
+            "\nrequired alignment: 1",
+            "\narchived alignment: ",
+            archived_align,
+        );
+        let () = <Self as RkyvAdmitted>::STRUCTURE_CHECK;
+    };
+}
+
+impl<T: RkyvAdmitted> RkyvAdmissionGate for T {}
+
+/// Compile-time gate for the direct rkyv path.
+///
+/// Checks that `Archived<T>` needs only byte alignment, then checks the
+/// reachable structure declared by `T`.
+/// in rkyv-generated Storable impls `bytes` and `view` call:
+///     const {
+///        assert_admitted::<Self>();
+///    }
+pub const fn assert_admitted<T: RkyvAdmitted>() {
+    let () = <T as RkyvAdmissionGate>::CHECK;
+}
+
+/// Checks that a derived archived struct has the expected inline layout.
+///
+/// The derive passes the sum of the archived field sizes. A mismatch means the
+/// derived field list no longer matches the archived struct layout. This check
+/// is for structs, not enums.
+pub const fn assert_archived_size_sum<T: RkyvAdmitted>(field_size_sum: usize) {
+    let archived_size = ::core::mem::size_of::<::rkyv::Archived<T>>();
+    ::const_panic::concat_assert!(
+        archived_size == field_size_sum,
+        "\narchived struct layout does not match its declared fields",
+        "\narchived size: ",
+        archived_size,
+        "\nsum of archived field sizes: ",
+        field_size_sum,
+    );
 }
 
 /// redb sees every storable column as opaque bytes; the [`Storable`] impl
@@ -108,7 +237,77 @@ impl<S: Storable + ?Sized> ::redb::Value for StorableBytes<S> {
     }
 
     fn type_name() -> ::redb::TypeName {
-        ::redb::TypeName::new(&StorageId::new(S::storage_segment()).encoded())
+        ::redb::TypeName::new(&StorageId::new(S::STORAGE_SCHEMA.render()).encoded())
+    }
+}
+
+pub enum StorageSchema {
+    Leaf(&'static str),
+    List(&'static StorageSchema),
+    Optional(&'static StorageSchema),
+    Array(u64, &'static StorageSchema),
+    Tuple(&'static [&'static StorageSchema]),
+    Fields(&'static [StorageField]),
+    Variants(&'static [StorageVariant]),
+}
+
+impl StorageSchema {
+    pub fn render(&self) -> String {
+        match self {
+            StorageSchema::Leaf(tok) => tok.to_string(),
+            StorageSchema::List(inner) => format!("({})", inner.render()),
+            StorageSchema::Optional(inner) => format!("?({})", inner.render()),
+            StorageSchema::Array(n, inner) => format!("({};{})", inner.render(), n),
+            StorageSchema::Tuple(elems) => {
+                let inner = elems
+                    .iter()
+                    .map(|e| e.render())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                if elems.len() == 1 {
+                    format!("({inner},)")
+                } else {
+                    format!("({inner})")
+                }
+            }
+            StorageSchema::Fields(fields) => fields
+                .iter()
+                .map(|f| f.render())
+                .collect::<Vec<_>>()
+                .join(","),
+            StorageSchema::Variants(variants) => format!(
+                "[{}]",
+                variants
+                    .iter()
+                    .map(|v| v.render())
+                    .collect::<Vec<_>>()
+                    .join("|")
+            ),
+        }
+    }
+}
+
+pub struct StorageField {
+    pub name: &'static str,
+    pub schema: &'static StorageSchema,
+}
+
+impl StorageField {
+    pub fn render(&self) -> String {
+        format!("({}:{})", self.name, self.schema.render())
+    }
+}
+
+pub struct StorageVariant {
+    pub name: &'static str,
+    /// Payload shape. The derive maps unit variants to `&Schema::Leaf("unit")`,
+    /// tuple variants to `Schema::Tuple`, and struct variants to `Schema::Struct`.
+    pub schema: &'static StorageSchema,
+}
+
+impl StorageVariant {
+    pub fn render(&self) -> String {
+        format!("{}:{}", self.name, self.schema.render())
     }
 }
 
