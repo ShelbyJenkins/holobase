@@ -1,100 +1,157 @@
-# RedbDber ordering design
+RedbDber ordering design
 
 # redb ordering behavior
 
-The redb `Key` trait and it's `compare` function is required for keys (and values in multimap tables). Comparator equality *is* identity. If two types compare equal, redb treats them as the same type. Therefore, *Duplicate keys are never allowed*.
-
-Values have a slightly different rule.
-
-* `BTreeMap<K, V>` equivalent tables: Duplicate values are allowed for disparate keys.
-* `BTreeMap<K, BTreeSet<V>>` equivalent 'multimap' tables: values must implement the `Key` trait.
-  * Duplicate values within a key are not allowed.
-  * Duplicate values are allowed for disparate keys.
-
-The `Key` trait requires implementation of this function. 
+The redb `Key` trait is required for table keys and for values in multimap tables.
 
 ```rust
 fn compare(data1: &[u8], data2: &[u8]) -> Ordering;
 ```
 
-This does not return an error, so deserialization errors must panic.
+Comparator *equality is key identity*. A table can contain at most one entry for keys that compare equal, regardless of whether their stored bytes differ. Consequently, a comparator must return `Equal` only for the same logical key. Therefore, *Duplicate keys are never allowed*. If two types compare equal, redb treats them as the same type. 
 
-# Improving ordering with zero-copy and incremental deserialization
+Ordinary tables and multimap tables apply this rule differently:
 
-Typical encoding methods like serde_json and the standard `Ord` implementation require full payload deserialization. This is costly, and ordering is hot-path work; Lookups, inserts, range scans, cursor movement, and tree rebalancing all compare keys. A single logical operation triggers many deserializations, and a lot of those bytes moved around might never even be used for actual ordering operation.
+* `BTreeMap<K, V>` equivalent tables: Duplicate values are allowed for disparate keys.
+* `BTreeMap<K, BTreeSet<V>>` equivalent 'multimap' tables: values must implement the `Key` trait and values cannot appear more than once under the same key.
 
-rkyv's archived views are zero-copy, *and* allow partial access without full deserialization.
+`Key::compare` has no error channel. Invalid key bytes therefore cannot be reported as an ordinary codec error during comparison. Validation or decoding failure is treated as an invariant violation and causes comparison to panic.
+
+# Zero-copy archived comparison and short-circuiting
+
+A conventional encoded key must usually be fully deserialized before its Rust `Ord` implementation can run. This is costly because ordering is hot-path work: lookups, inserts, removals, range scans, cursor movement, and tree maintenance may compare a key many times during one logical operation.A lot of those bytes moved around might never even be used for actual ordering operations.
+
+An rkyv archive can instead be validated and compared through its archived view. The comparator walks fields in ordering sequence and stops as soon as the result is known. It does not deserialize either key into its owned Rust type.
 
 ```rust
 struct ScheduledJob {
-  time: u64, // tiny
-  other: String, // huge
+    time: u64,
+    other: String,
 }
 
-// Example - actual API will differ
 fn example_archived_compare(
     a: &Archived<ScheduledJob>,
     b: &Archived<ScheduledJob>,
 ) -> Ordering {
-    match a.time.cmp(&b.time) { 
-        Ordering::Equal => a.other.cmp(&b.other), // Only deserialize if required
+    match a.time.cmp(&b.time) {
+        Ordering::Equal => a.other.as_bytes().cmp(b.other.as_bytes()),
         ordering => ordering,
     }
 }
 ```
 
-> A benchmark of this showed significant improvement - add benchmark link here.
- 
-# Library ordering implementation
+In this example, `other` is compared only when `time` is equal. If `time` determines the result, the string is not compared, allocated, or materialized as an owned `String`.
 
-The `Orderable` trait will satisfy redb's `Key` trait and be used for it's `compare` function.
+> A benchmark of archived short-circuit comparison against full deserialization showed a significant improvement.
 
-Ordering must guarantee totality, determinism, and equality only for **identical** objects.
+# Ordering contract
 
-Changes in order cause changes in database behavior: Lookups, ranges, removes, inserts, and iteration ordering can become wrong.
+Ordering must guarantee totality, determinism, and equality for **identical** objects.
 
-Therefore, the ordering identity of a type must be stable and any changes must be detected:
-* Stored as part of it's `type_name`.
-* Changes cannot be detected at compile time, so they will be detected and returned as errors on database open.
+Changes in order cause changes in database behavior: lookups may miss existing keys, range boundaries may select the wrong records, removals may target the wrong key, and iteration may no longer follow the tree's physical order. Therefore, ordering compatibility is independent from storage compatibility. 
 
-This includes nested types - if type `Bar` changes its order, than `Foo(Bar)` also changes it's order.
+A key's redb type identity contains both its storage identity and its ordering identity as part of it's `type_name`. 
 
-So all nested types must *also* implement `Orderable`.
+Changes cannot be detected at compile time, so they will be detected and returned as errors on database open, before any record is accessed.
 
-Orderable: declares the persistent comparison identity for a type.
+This rule is recursive. If type `Bar` changes its ordering, than `Foo(Bar)` also changes it's ordering.
 
-RootOrderable: defines how redb compares that type when it is used as a root.
+# Ordering roles
 
-ArchivedFieldOrd: defines how to compare that type when it appears inside an archived rkyv payload.
+Ordering is split into three roles .
 
-## Ordering for native types
+`Orderable` declares the persistent comparison identity of a type. It does not require the type to be a standalone stored root. Containers and other types that appear only inside an archived key can therefore contribute ordering identity without implementing the key storage contract.
 
-For natively supported types, ordering is defined in this library.
+`KeyOrd` defines how a standalone stored key/multi-mapped value is compared through its `Storable` view. Native roots compare decoded or borrowed native views. Archived roots compare validated archived views.
 
-* str, String, [u8], and Vec<u8> compare the stored byte slices directly, so key comparison is zero-copy and allocation-free.
+`ArchivedOrd` defines how a type is compared when it appears inside an rkyv archive. Composite archived keys use it recursively and stop at the first unequal component.
 
-* integers, bools and chars are decoded and numeric values compared. This comparison is allocation-free, but it is not zero-copy.
+`KeyBytes` is an adapter that combines these traits and implements redb's `Key` trait over opaque bytes. 
 
-Native newtypes inherit storage and ordering from their native representation.
+The root and archived-field distinction is required even for simple types. A `u64` stored as a native root is decoded from RedbDber's little-endian root encoding before comparison. The same `u64` inside an archived struct is compared through rkyv's archived scalar representation.
 
-## Ordering for encoded types
+# Ordering for native roots
 
-`Orderable` has a default implementation that mirrors `Ord` and a manually defined implementation that the user can implement.
+Ordering for supported native roots is defined by RedbDber:
 
-This calls deserialize and `cmp` incrementally until ordering is discovered.
+- signed and unsigned integers compare by numeric value: allocation-free
+- `bool` compares `false` before `true`: allocation-free
+- `char` compares by Unicode scalar value: allocation-free
+- `String` and `str` compare their borrowed UTF-8 views lexicographically: zero-copy and allocation-free
+- `[u8; N]` compares its borrowed bytes lexicographically: zero-copy and allocation-free
 
-It would be nice if we could reuse an `Ord` trait implementation, but `Ord` is a black box: the deserialize operation cannot be injected within it nor can ordering be extracted.
+# Ordering for archived and composite types
 
-## Ordering Identity
+Composite archived keys compare recursively without reconstructing their owned values.
 
-Field names must be listed to record the ordering. 
+The 'default' mirrors `Ord` over archived fields:
 
-This means changing field names breaks ordering.
+- sequences compare lexicographically by element, with the shorter sequence ordered first after an equal prefix
+- fixed arrays compare lexicographically by element
+- `Option<T>` orders `None` before `Some`, then compares the contained value
+- tuples compare positionally
+- structs compare fields in the declared ordering sequence
+- enums compare variant declaration order first, then compare the selected variant's payload
 
-Field names are a common separated list seperated by `,`. Containers that nest types are wrapped in `(<nested list>)`.
+Every nested component used by the structural comparator provides its own ordering.
+
+# `Ord` is a black box
+
+It would be nice if we could reuse an `Ord` trait implementation. However, `Ord` does not expose the field sequence or decision points used by the implementation, and it cannot be injected with archived-field access. It is a black box, and cannot be reused for here for incremental comparisons.
+
+While we *could* use it by first deserializing and materalizing the entire object before calling `Ord`, it would defeat the purpose of this project.
+
+# Ordering identity
+
+The ordering identity describes comparison semantics.
+
+It must change whenever a persistent ordering rule changes, including when:
+
+- a comparison component is added or removed;
+- comparison components are reordered;
+- a field or variant name recorded by the schema changes;
+- a nested type's ordering identity changes;
+- enum variant declaration order changes;
+- sequence, optional, tuple, field, or variant comparison semantics change;
+- a native leaf's comparison policy changes.
+
+Struct and enum type names are not part of ordering identity. Renaming a Rust type without changing its comparison structure does not affect compatibility.
+
+Field and variant names are part of the identity because they preserve the meaning of a component when multiple have the same type. Their sequence is the actual comparison sequence.
+
+The ordering schema names algorithms, not only shapes. For example, a sequence schema commits to lexicographic element comparison and shorter-prefix-first ordering. Changing that algorithm while retaining the same rendered schema is an incompatible format change.
+
+# Ordering schema grammar
+
+# Ordering schema grammar
+
+The ordering schema is rendered into a stable grammar:
+
+- a leaf is a project-owned comparison token, such as `u64`, `str`, or `unit`;
+- a sequence is `(element)`;
+- an optional value is `?(inner)`;
+- a tuple is `(first,second)`, with `(only,)` for a one-element tuple;
+- named comparison fields are `(name:schema)` entries in comparison order,
+  separated by commas;
+- enum variants are enclosed in `[]`, separated by `|`, and contain the variant
+  name followed by the payload schema.
+
+Leaf tokens identify comparison semantics rather than Rust type names. Types that use the same comparison may therefore share an ordering token even when their storage identities differ. For example, both `String` and `str` use "str".
 
 
+A type combining nested sequences, optionals, tuples, structs, and enums might be:
 
+```rust
+struct DispatchKey {
+    tenant: u64,
+    state: JobState,
+    fallback: Option<(u64, String)>,
+    history: Vec<ScheduledJob>,
+}
+```
 
+When compared in that field order, its schema is:
 
- 
+```text
+(tenant:u64),(state:[Pending:unit|Scheduled:(time:u64)|Named:(name:str)]),(fallback:?((u64,str))),(history:((time:u64),(other:str)))
+```

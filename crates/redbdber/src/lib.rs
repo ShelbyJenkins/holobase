@@ -2,6 +2,8 @@
 // (e.g. in tests), not only in downstream crates.
 extern crate self as redbdber;
 
+pub use redbdber_derive::{RkyvAdmitted, key, value};
+
 pub mod logical;
 
 /// Re-exports for macro-emitted code. Not public API.

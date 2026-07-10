@@ -1,74 +1,27 @@
-# RedbDber Table Design
+RedbDber Table Design
 
+# Table identity: a persistent, manually created, name
 
-## Table identity: a versioned persistent name
+On disk, physical tables, and their logical Rust Rust type system counterparts are distinct entities that cannot be reliably joined procedurlarly. A schema generated procedurlarly solely from Rust types cannot differentiate between abscense of a table and schema drift from underlying code change: if what is being stored changes, the schema changes, and we lose the connection to the existing physical table. 
 
+Therefore, to prevent schema changes creating a new table rather than error as it should: *tables must be manually named.*
 
+# Versioning
 
+We incorporate versioning into the naming schema as a convience to standarize, but it is not use as anything beyond an additional comparison value:
 
+```test
+{name}{version}
+```
 
+# Validation
 
+# Migrations
 
-## The schema lives in the engine's identifiers
+Users are responsible for migration between table versions.
 
-For each table redb stores: the table's name, its kind, and the names of its key and its value.
-
-RedbDber places its schema into those slots. Nothing is stored beside the data. 
-
-The cost is stated plainly. The identifiers form a small grammar, and that
-grammar is itself persistent format: its spelling must stay as stable as any
-serialized layout, and adding a schema component later means extending the
-grammar compatibly. 
-
-And because the engine's check is string equality, a
-dishonest fingerprint lies here exactly as well as it would lie anywhere else —
-validation checks declared compatibility, and the declarations are the contract.
-
-## Validation
-
-Validation is the engine's open. Opening a table hands the engine the declared
-identifiers, the engine compares them with the stored ones, and any divergence —
-payload, encoding, fingerprint, order, kind — fails immediately and loudly before
-a row is touched. Nothing is scanned and nothing is deserialized. The check
-cannot be skipped or forgotten, because it is not a step performed before use; it
-is the act of opening.
-
-The engine cannot judge absence, so the table layer adds one rule of its own.
-Under versioned names a missing table is ambiguous: never created, or existing
-under another version. Ordinary access to a logical table therefore requires that
-the requested version is the only version of it present — a check over the
-engine's table names alone, reading no data. An older sibling means a migration
-is pending; a newer sibling means this build is stale; both fail loudly instead
-of silently starting empty beside orphaned data, or writing into a version
-another build has moved past. Only when no version exists is absence the ordinary
-new-table or not-found outcome. This name scan is the one remnant of a catalog: a
-view computed from names the engine already stores, never a record kept beside
-them.
-
-## The migration contract
-
-The library detects incompatibility; the application migrates. The user's side of
-the contract is small: bump the table version when the persistent table schema
-changes, keep storage-identity fingerprints honest, keep each table's order
-stable and total, and perform migrations by hand. Because versions are spelled
-into names, the old and the new physical table coexist for the duration: a
-migration reads the old shape and writes the new, across as many transactions as
-the data requires, and ends with a cutover that completes the copy and deletes
-the old table. A crash at any point leaves both versions present, which the
-absence rule reports as a pending migration on the next ordinary open —
-resumable, never silent. The migration path is the one deliberate exception to
-the only-one-version rule, since coexistence is precisely what it exists for. The
-library never invents the mapping from old rows to new, because only the
-application knows what its old data means.
-
-Managed, in-library migration is deferred. When it arrives, it hooks at exactly
-this detection point, and the detection contract above does not change.
 
 ## Table Identity
-
-Each table name records:
-* A user selected name. This is what allows us to detect drift when the underlying type identities of the name changes. 
-
 
 
 ## Outstanding questions
@@ -77,21 +30,4 @@ Each table name records:
 
 ### Research questions to resolve
 
-- **What the engine exposes at mismatch and enumeration.** Establish whether the
-  engine's mismatch failure carries the stored identifiers structurally, so a
-  drift report can say which component changed and a migration tool can read the
-  stored schema before opening; whether stored identifiers can be read without a
-  typed open at all; and what enumerating table names costs on the ordinary open
-  path, since the absence rule runs there.
-
-- **table name limits.** Establish whether the engine bounds table-name.
-
-- **Migration cutover atomicity and size.** Confirm that one write transaction
-  can complete a copy and delete the old physical table atomically at realistic
-  sizes, and establish where transaction-size limits force incremental batches —
-  which coexistence under versioned names is designed to make safe.
-
-  - **Engine transaction-size limits.** Measure or
-  document the engine's current limits so the boundary between storing a value as
-  one record and paging it into a separate layer can be set on evidence rather
-  than assumption.
+- **Engine transaction-size limits.** Measure or document the engine's current limits so the boundary between storing a value as one record and paging it into a separate layer can be set on evidence rather than assumption.

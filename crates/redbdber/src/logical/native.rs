@@ -64,7 +64,7 @@ macro_rules! native_scalar_order {
                     &OrderSchema::Leaf(stringify!($t));
             }
 
-            impl ArchivedFieldOrd for $t {
+            impl ArchivedOrd for $t {
                 fn cmp_archived_field(
                     a: &::rkyv::Archived<Self>,
                     b: &::rkyv::Archived<Self>,
@@ -73,7 +73,7 @@ macro_rules! native_scalar_order {
                 }
             }
 
-            impl RootOrderable for $t {
+            impl KeyOrd for $t {
                 fn cmp_view(
                     a: &Self::View<'_>,
                     b: &Self::View<'_>,
@@ -123,13 +123,13 @@ impl Orderable for String {
     const ORDER_SCHEMA: &'static OrderSchema = <str as Orderable>::ORDER_SCHEMA;
 }
 
-impl RootOrderable for String {
+impl KeyOrd for String {
     fn cmp_view(a: &Self::View<'_>, b: &Self::View<'_>) -> ::core::cmp::Ordering {
-        <str as RootOrderable>::cmp_view(a, b)
+        <str as KeyOrd>::cmp_view(a, b)
     }
 }
 
-impl ArchivedFieldOrd for String {
+impl ArchivedOrd for String {
     fn cmp_archived_field(
         a: &::rkyv::Archived<Self>,
         b: &::rkyv::Archived<Self>,
@@ -164,7 +164,7 @@ impl Orderable for str {
     const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Leaf("str");
 }
 
-impl RootOrderable for str {
+impl KeyOrd for str {
     fn cmp_view(a: &Self::View<'_>, b: &Self::View<'_>) -> ::core::cmp::Ordering {
         (*a).cmp(*b)
     }
@@ -212,7 +212,7 @@ impl Orderable for bool {
     const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Leaf("bool");
 }
 
-impl ArchivedFieldOrd for bool {
+impl ArchivedOrd for bool {
     fn cmp_archived_field(
         a: &::rkyv::Archived<Self>,
         b: &::rkyv::Archived<Self>,
@@ -221,7 +221,7 @@ impl ArchivedFieldOrd for bool {
     }
 }
 
-impl RootOrderable for bool {
+impl KeyOrd for bool {
     fn cmp_view(a: &Self::View<'_>, b: &Self::View<'_>) -> ::core::cmp::Ordering {
         a.cmp(b)
     }
@@ -277,7 +277,7 @@ impl Orderable for char {
     const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Leaf("char");
 }
 
-impl ArchivedFieldOrd for char {
+impl ArchivedOrd for char {
     fn cmp_archived_field(
         a: &::rkyv::Archived<Self>,
         b: &::rkyv::Archived<Self>,
@@ -286,7 +286,7 @@ impl ArchivedFieldOrd for char {
     }
 }
 
-impl RootOrderable for char {
+impl KeyOrd for char {
     fn cmp_view(a: &Self::View<'_>, b: &Self::View<'_>) -> ::core::cmp::Ordering {
         a.cmp(b)
     }
@@ -334,7 +334,7 @@ impl Orderable for () {
     const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Leaf("unit");
 }
 
-impl ArchivedFieldOrd for () {
+impl ArchivedOrd for () {
     fn cmp_archived_field(
         _a: &::rkyv::Archived<Self>,
         _b: &::rkyv::Archived<Self>,
@@ -343,7 +343,7 @@ impl ArchivedFieldOrd for () {
     }
 }
 
-impl RootOrderable for () {
+impl KeyOrd for () {
     fn cmp_view(_a: &Self::View<'_>, _b: &Self::View<'_>) -> ::core::cmp::Ordering {
         ::core::cmp::Ordering::Equal
     }
@@ -391,15 +391,15 @@ impl<T: Orderable, const N: usize> Orderable for [T; N] {
     const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Seq(T::ORDER_SCHEMA);
 }
 
-impl<const N: usize> RootOrderable for [u8; N] {
+impl<const N: usize> KeyOrd for [u8; N] {
     fn cmp_view(a: &Self::View<'_>, b: &Self::View<'_>) -> ::core::cmp::Ordering {
         a.as_slice().cmp(b.as_slice())
     }
 }
 
-impl<T, const N: usize> ArchivedFieldOrd for [T; N]
+impl<T, const N: usize> ArchivedOrd for [T; N]
 where
-    T: ArchivedFieldOrd,
+    T: ArchivedOrd,
     ::rkyv::Archived<T>: Sized,
 {
     fn cmp_archived_field(
@@ -407,7 +407,7 @@ where
         b: &::rkyv::Archived<Self>,
     ) -> ::core::cmp::Ordering {
         for (x, y) in a.iter().zip(b.iter()) {
-            match <T as ArchivedFieldOrd>::cmp_archived_field(x, y) {
+            match <T as ArchivedOrd>::cmp_archived_field(x, y) {
                 ::core::cmp::Ordering::Equal => {}
                 ord => return ord,
             }
@@ -439,9 +439,9 @@ impl<T: Orderable> Orderable for Vec<T> {
     const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Seq(T::ORDER_SCHEMA);
 }
 
-impl<T> ArchivedFieldOrd for Vec<T>
+impl<T> ArchivedOrd for Vec<T>
 where
-    T: ArchivedFieldOrd,
+    T: ArchivedOrd,
     ::rkyv::Archived<T>: Sized,
 {
     fn cmp_archived_field(
@@ -451,7 +451,7 @@ where
         let (mut ai, mut bi) = (a.as_slice().iter(), b.as_slice().iter());
         loop {
             match (ai.next(), bi.next()) {
-                (Some(x), Some(y)) => match <T as ArchivedFieldOrd>::cmp_archived_field(x, y) {
+                (Some(x), Some(y)) => match <T as ArchivedOrd>::cmp_archived_field(x, y) {
                     ::core::cmp::Ordering::Equal => {}
                     ord => return ord,
                 },
@@ -476,9 +476,9 @@ impl<T: Orderable> Orderable for Option<T> {
     const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Optional(T::ORDER_SCHEMA);
 }
 
-impl<T> ArchivedFieldOrd for Option<T>
+impl<T> ArchivedOrd for Option<T>
 where
-    T: ArchivedFieldOrd,
+    T: ArchivedOrd,
     ::rkyv::Archived<T>: Sized,
 {
     fn cmp_archived_field(
@@ -489,7 +489,7 @@ where
             (None, None) => ::core::cmp::Ordering::Equal,
             (None, Some(_)) => ::core::cmp::Ordering::Less,
             (Some(_), None) => ::core::cmp::Ordering::Greater,
-            (Some(x), Some(y)) => <T as ArchivedFieldOrd>::cmp_archived_field(x, y),
+            (Some(x), Some(y)) => <T as ArchivedOrd>::cmp_archived_field(x, y),
         }
     }
 }

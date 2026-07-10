@@ -200,15 +200,15 @@ pub const fn assert_archived_size_sum<T: RkyvAdmitted>(field_size_sum: usize) {
 /// redb's infallible, eager `from_bytes` a no-op so that all real decoding
 /// happens in the logical layer, where errors have somewhere to go.
 #[doc(hidden)]
-pub struct StorableBytes<S: Storable + ?Sized>(PhantomData<fn() -> *const S>);
+pub struct ValueBytes<S: Storable + ?Sized>(PhantomData<fn() -> *const S>);
 
-impl<S: Storable + ?Sized> core::fmt::Debug for StorableBytes<S> {
+impl<S: Storable + ?Sized> core::fmt::Debug for ValueBytes<S> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str("StorableBytes")
+        f.write_str("ValueBytes")
     }
 }
 
-impl<S: Storable + ?Sized> ::redb::Value for StorableBytes<S> {
+impl<S: Storable + ?Sized> ::redb::Value for ValueBytes<S> {
     type SelfType<'a>
         = &'a [u8]
     where
@@ -242,6 +242,9 @@ impl<S: Storable + ?Sized> ::redb::Value for StorableBytes<S> {
 }
 
 pub enum StorageSchema {
+    /// A nominal root wrapper. It reuses the inner codec and byte layout while
+    /// keeping a distinct storage identity under the wrapper's declared name.
+    Newtype(&'static str, &'static StorageSchema),
     Leaf(&'static str),
     List(&'static StorageSchema),
     Optional(&'static StorageSchema),
@@ -254,6 +257,9 @@ pub enum StorageSchema {
 impl StorageSchema {
     pub fn render(&self) -> String {
         match self {
+            StorageSchema::Newtype(name, inner) => {
+                format!("!{name}({})", inner.render())
+            }
             StorageSchema::Leaf(tok) => tok.to_string(),
             StorageSchema::List(inner) => format!("({})", inner.render()),
             StorageSchema::Optional(inner) => format!("?({})", inner.render()),

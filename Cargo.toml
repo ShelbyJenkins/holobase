@@ -9,7 +9,7 @@ paste="1.0.15"
 proc-macro2="1.0.106"
 quote="1.0.46"
 redb={version="4.1.0", features=["chrono_v0_4", "uuid"]}
-rkyv={version="0.8.16", features=["little_endian", "pointer_width_32", "unaligned"]}
+rkyv={version="0.8.17", features=["little_endian", "pointer_width_32", "unaligned"]}
 syn="2.0.118"
 thiserror="2.0.18"
 uuid={version="1.23.4", features=["v7"]}

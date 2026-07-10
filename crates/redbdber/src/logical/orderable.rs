@@ -16,10 +16,10 @@
 //!   `const ORDER_SCHEMA`. Its supertrait is `'static`, not `Storable`, so a
 //!   field-only type (tuple, `Option<T>`, `[T; N]`) can carry an identity
 //!   without being a root key. Mirrors the storage `SCHEMA`.
-//! - [`RootOrderable`] — **hidden**. How redb compares a *root* key, over
+//! - [`KeyOrd`] — **hidden**. How redb compares a *root* key, over
 //!   [`Storable::View`]. This is why native keys work: a `u64` root is a
 //!   decoded scalar (`cmp_view`), not archived bytes. Mirrors [`Storable`].
-//! - [`ArchivedFieldOrd`] — **hidden**. How to compare a value in *archived
+//! - [`ArchivedOrd`] — **hidden**. How to compare a value in *archived
 //!   field position*, over `Archived<Self>`. It is the recursion a composite
 //!   walks; it carries no schema, reusing `Orderable::ORDER_SCHEMA` through
 //!   the supertrait bound. Mirrors [`RkyvAdmitted`].
@@ -33,7 +33,7 @@
 //! A leaf's schema is fully determined by one token string, so leaves are
 //! declared with [`order_leaf!`] — the ordering-side twin of `admit_leaf!`.
 //! One invocation emits both a leaf's identity (`Orderable` as `Leaf(token)`)
-//! and its archived comparison (`ArchivedFieldOrd`); no leaf hand-authors an
+//! and its archived comparison (`ArchivedOrd`); no leaf hand-authors an
 //! [`OrderSchema`] tree. Only *non-leaf* types carry a real schema:
 //! containers through the generic floor below, user types through
 //! `#[derive(Orderable)]`. This keeps "a schema is defined only for non-leaf
@@ -44,7 +44,7 @@
 //!
 //! `#[derive(Orderable)]` walks the fields once and emits all three impls:
 //! `ORDER_SCHEMA` (the identity), `cmp_archived_field` (the recursion), and
-//! the `RootOrderable` shim. Co-emission from one walk is the drift
+//! the `KeyOrd` shim. Co-emission from one walk is the drift
 //! guarantee — schema and comparison cannot disagree because neither exists
 //! without the other. A hand-written impl is a hand audit of that agreement.
 //!
@@ -67,6 +67,20 @@ pub trait Orderable: 'static {
     const ORDER_SCHEMA: &'static OrderSchema;
 }
 
+/// How redb compares a *root* key, over [`Storable::View`]. Bundles the three
+/// things a root needs: it is [`Storable`] (bytes/views), it has an identity
+/// ([`Orderable`]), and it knows how to compare views. For a rkyv root,
+/// `cmp_view` delegates to [`ArchivedOrd::cmp_archived_field`]; for a
+/// native root (e.g. `u64`) it compares decoded scalars directly.
+///
+/// This trait — not raw archived access — is what keeps a *key*'s byte format
+/// as abstract as a *value*'s: routing `Key::compare` through `Storable::View`
+/// is why native keys, whose bytes are not `Archived<Self>`, compare
+/// correctly.
+pub trait KeyOrd: Storable + Orderable {
+    fn cmp_view(a: &Self::View<'_>, b: &Self::View<'_>) -> ::core::cmp::Ordering;
+}
+
 /// Comparison in *archived field position*: the recursive counterpart to
 /// [`Orderable`]. Reachable inside some root's archived graph, so it requires
 /// [`RkyvAdmitted`]; it carries **no** schema — the schema lives on
@@ -76,7 +90,7 @@ pub trait Orderable: 'static {
 /// archived encodings are identical (redb deduplicates keys that compare
 /// `Equal`), which rules out non-injective leaf semantics such as
 /// case-insensitive string comparison.
-pub trait ArchivedFieldOrd: Orderable + RkyvAdmitted + ::rkyv::Archive
+pub trait ArchivedOrd: Orderable + RkyvAdmitted + ::rkyv::Archive
 where
     ::rkyv::Archived<Self>: Sized,
 {
@@ -86,34 +100,20 @@ where
     ) -> ::core::cmp::Ordering;
 }
 
-/// How redb compares a *root* key, over [`Storable::View`]. Bundles the three
-/// things a root needs: it is [`Storable`] (bytes/views), it has an identity
-/// ([`Orderable`]), and it knows how to compare views. For a rkyv root,
-/// `cmp_view` delegates to [`ArchivedFieldOrd::cmp_archived_field`]; for a
-/// native root (e.g. `u64`) it compares decoded scalars directly.
-///
-/// This trait — not raw archived access — is what keeps a *key*'s byte format
-/// as abstract as a *value*'s: routing `Key::compare` through `Storable::View`
-/// is why native keys, whose bytes are not `Archived<Self>`, compare
-/// correctly.
-pub trait RootOrderable: Storable + Orderable {
-    fn cmp_view(a: &Self::View<'_>, b: &Self::View<'_>) -> ::core::cmp::Ordering;
-}
-
-/// Key-position counterpart to `StorableBytes`. A *separate* type on purpose:
+/// Key-position counterpart to `ValueBytes`. A *separate* type on purpose:
 /// `type_name` lives on `Value` and there's only one per type, so a key must
 /// be a different type than the same payload used as a value to carry the
 /// extra `{ORDER_ID:…}` segment.
 #[doc(hidden)]
-pub struct OrderableBytes<S: RootOrderable + ?Sized>(PhantomData<fn() -> *const S>);
+pub struct KeyBytes<S: KeyOrd + ?Sized>(PhantomData<fn() -> *const S>);
 
-impl<S: RootOrderable + ?Sized> core::fmt::Debug for OrderableBytes<S> {
+impl<S: KeyOrd + ?Sized> core::fmt::Debug for KeyBytes<S> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str("OrderableBytes")
+        f.write_str("KeyBytes")
     }
 }
 
-impl<S: RootOrderable + ?Sized> ::redb::Value for OrderableBytes<S> {
+impl<S: KeyOrd + ?Sized> ::redb::Value for KeyBytes<S> {
     type SelfType<'a>
         = &'a [u8]
     where
@@ -148,7 +148,7 @@ impl<S: RootOrderable + ?Sized> ::redb::Value for OrderableBytes<S> {
     }
 }
 
-impl<S: RootOrderable + ?Sized> ::redb::Key for OrderableBytes<S> {
+impl<S: KeyOrd + ?Sized> ::redb::Key for KeyBytes<S> {
     fn compare(a: &[u8], b: &[u8]) -> ::core::cmp::Ordering {
         S::cmp_view(&S::view_or_panic(a), &S::view_or_panic(b))
     }

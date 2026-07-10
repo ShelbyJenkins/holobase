@@ -2,11 +2,11 @@ use super::*;
 
 /// Typed, lazy read access over a stored value's bytes.
 pub struct StorableAccess<'a, S: Storable + ?Sized> {
-    guard: ::redb::AccessGuard<'a, StorableBytes<S>>,
+    guard: ::redb::AccessGuard<'a, ValueBytes<S>>,
 }
 
 impl<'a, S: Storable + ?Sized> StorableAccess<'a, S> {
-    pub fn new(guard: ::redb::AccessGuard<'a, StorableBytes<S>>) -> Self {
+    pub fn new(guard: ::redb::AccessGuard<'a, ValueBytes<S>>) -> Self {
         Self { guard }
     }
 

@@ -1,25 +1,29 @@
-# RedbDber storage and encoding design
+RedbDber storage and encoding design
 
 # redb storage behavior
 
-The redb `Value` trait is required for both keys and values. 
+The redb `Value` trait is required for both keys and values. `Value` provides:
 
-This trait handles:
-* conversion from type -> bytes via `as_bytes`.
-* conversion from bytes -> type via `from_bytes`.
-* setting the types name used to identify it within a table with `type_name`
-  * Todo: Establish whether the engine bounds type-name length and what long identifiers cost. With this we can set a limit for length.
-* setting the width of a fixed width type with `fixed_width`
+- `as_bytes`    - conversion from an input value to bytes
+- `from_bytes`  - conversion from stored bytes to a returned value
+- `type_name`   - a persistent type name used to validate table compatibility
+* `fixed_width` - an optional fixed width
 
-Both `as_bytes` and `from_bytes` do not return an error, so deserialization errors must panic.
+Every logical column is presented to redb as opaque bytes and stored bytes are returned from redb unchanged. The logical storage layer performs encoding, validation, borrowing, and owned reconstruction where failures can be returned. 
 
-# Performance with zero-copy and incremental reads 
+This prevents redb from eagerly producing an owned logical value when a record is read. 
 
-A `Value` implementation is zero-copy only when `from_bytes` returns a borrowed view *that can be read the stored bytes*, such as `&[u8]` or `&str`. 
+While redb owns the bytes and their guard lifetime; the logical layer allows the user to decide whether the caller needs a borrowed view or an owned value.
+
+Additionally, `Value`'s `as_bytes` and `from_bytes` cannot return codec errors, so we can offer a safer (optional) API. However, it's a bit moot because the `Key` trait's `compare` function also returns no errors, so we are forced to panic there on decoding errors. So safe operation must be enforced by the logical contract.
+
+# Performance with zero-copy and incremental access
+
+A `Value` implementation is zero-copy only when `from_bytes` returns a borrowed view *that can read the stored bytes*, such as `&[u8]` or `&str`. 
 
 A custom type like `MyStruct` cannot be borrowed directly from bytes, so it must be reconstructed through expensive non-zero-copy deserialization.
 
-rkyv's archived views are zero-copy, *and* allow partial access without full deserialization.
+rkyv's archived views are zero-copy, *and* allow partial access without reconstructing the full value.
 
 ```rust
 struct MyStruct {
@@ -40,64 +44,75 @@ fn borrow_str(
     a.other
 }
 ```
+Partial access means that unused fields do not need to be deserialized, allocated, or materialized after validation. This allows us to bypass expensive access when not required.
 
-This allows us to bypass expensive allocation and deserialization when not required.
-
- 
 # Library storage implementation
 
-The `Storable` trait will satisfy redb's `Value` trait. Logical types will implement `Value` as raw bytes with `Storable` handling encoding and decoding.
+`Storable` defines the root storage contract for one logical column type. It owns:
+
+- `STORAGE_SCHEMA` - the persistent storage schema
+- `Input`          - the input accepted by writes
+- `View`           - the borrowed or by-value view returned from stored bytes
+- `Owned`          - the owned value produced from that view
+- `Bytes`          - the encoded byte representation supplied to redb
+- `fixed_width`    - the optional fixed width
+- functions for conversion between those representations
+  - `view` validates and exposes the stored representation without constructing the
+  owned logical value
+  - `to_owned` materializes the owned logical value from that view
+
+These representations are separate because they need not be the same type: 
+- A string write may accept an owned string or a string slice, while both forms read as a borrowed string slice and materialize as an owned string. 
+- A native scalar reads by value, while an archived payload reads as a borrowed archived reference.
+
+`Storable` applies only to a standalone stored root. A type that may occur inside an archived root does not need to be independently storable.
+ 
+However, types *anywhere* in the archived graph must implement `RkyvAdmitted`. This proves that the archived root and every archived object reachable from it require only byte alignment under the pinned rkyv configuration. This makes direct access independent of the address at which redb returns the stored byte slice.
+
+# Write behavior is not zero-copy
 
 Writes cannot be zero-copy because redb copies inserted bytes into its own pages, and archived values must first serialize into a separate buffer; avoiding that copy would require a reserve-based write path with the exact serialized length known up front.
 
-Reads return a guard-bound read wrapper.
-* It implements a `view` function that returns a borrowed view,
-  * This is zero-copy *(except scalars)
-  * Borrowed views remain tied to the guard’s lifetime.
-* Or a `to_owned` function returns an owned version.
+# Native storage formats
 
+Project-owned encodings are used for 'native' types rather than redb's or rkyv's implementation. Redb's are owned, and rkyv's are more complex. This keeps reads borrowed and makes the persistent byte format explicit.
 
-The `as_bytes` and `from_bytes` implementations have both a panicking and falliable form. Because `Orderable` requires a panicking form, we may consider using this for reads as well.
-
-Storable: defines how a root table value is converted to bytes, viewed from bytes, owned from that view, and identified for storage compatibility. Only this type needs to be implemented for a root type; it's child types do not need to implement it to be admitted.
-
-RkyvAdmitted: declares that a type is safe to appear inside the direct rkyv archived graph and contributes its recursive storage schema. All types admitted require this trait.
-
-## Storage for native types
-
-redb implements `Value` for a handful of rust types including both `String` and `&str` and `Vec<u8>` and `&[u8]`. If we were to rely on redb's implementation for these types, guarenting zero-copy reads would be impossible as `from_bytes` allocates and returns the owned version stored.
+redb implements `Value` for a handful of rust types including both `String` and `&str`. If we were to rely on redb's implementation for these types, guarenting zero-copy reads would be impossible as `from_bytes` allocates and returns the owned version stored.
 
 Instead, eith may serve both an owned type and its borrowed counterpart: `String` and `str` both use UTF-8 bytes, both read as a borrowed string slice, and both materialize as `String`.
 
 `Storable` is implemented for a selection of types that roughly matches redb's `Value` implementations:
-* `u8`, `u16`, `u32`, `u64`, and `u128`
-* `bool`
-* `char`
-* `()`
-* `String` and `str`
-* `Vec<u8>` and `&[u8]`
-* fixed byte arrays
-* `f32` and `f64`
+- `u8`, `u16`, `u32`, `u64`, and `u128`
+- `i8`, `i16`, `i32`, `i64`, and `i128`
+- `bool`
+- `char`
+- `()`
+- `String` and `str`
+- `[u8; N]` fixed byte arrays
+- `f32` and `f64`
 
-These mirror redb's implementation and require no dependencies. 
+All of these(except floats) are also usable as a key. These implementations are mostly the same as redb's implementation. 
 
+# Nominal newtypes with transparent encoding
 
+A native newtype reuses the wrapped type's byte encoding, borrowed view, owned conversion, and fixed width. Its storage identity remains nominal: the newtype's stable name wraps the inner type's storage schema.
 
-## Storage for newtypes
+Consequently, `UserId(u64)` and `OrderId(u64)` use the same stored bytes but have different storage identities Renaming either newtype is a persistent schema change.
 
-Newtypes over implemented types can implement `Storable` by delegating to the existing implementation with accessors to it's value or, if the inner value is public, by letting the default `self.0` be the accessor.
+Unlike other types that implement `Storable`, a wrapper's Rust name is part of it's persistent storage identity.
 
-## Storage for encoded types
+# Archived storage
 
 Custom types implement rkyv's feature set to satisfy `Storable`. 
 
-### rkyv implementation
+Admission is a compile-time property; validation of the actual bytes remains a runtime property. Neither replaces the other.
 
-todo: copy over the minimal required details from rkyv.md doc
+The rkyv serializer configuration is part of the persistent encoding contract. Changing endianness, pointer width, or alignment mode is breaks any existing storage.
 
-## Storage identity
+# Storage identity
 
 The storage identity of a type must be stable and any changes must be detected:
+
 * Generated at compile time from the payload’s declared persistent structure and recursively from every type reached through its fields..
   * It is not versioned, manually named, or derived from Rust type names; The type names in the code can be renamed and still produce the same identity.
   * It schema, not Rust memory layout. It must not depend on field offsets, padding, enum layout, compiler version, target architecture, or any other toolchain-specific detail. This makes the identity deterministic across toolchains: the same declared schema under the same encoding must produce the same storage identity wherever the library is built.
@@ -106,44 +121,55 @@ The storage identity of a type must be stable and any changes must be detected:
 * Stored as part of it's `type_name`.
 * Changes cannot be detected at compile time, so they will be detected and returned as errors on database open.
 
-### Leafs
+Struct and enum type names are are *not* present. Renaming a type does not change compatibility.
 
-Sometimes refered to as native types. These are the types for which we implement 
+Named fields, variant names, and their order *are* present. They preserve logical meaning when two components have the same representation. Their order is declaration order, not alphabetical order.
 
+# Storage schema grammar
 
-Example for `u8`:
+The structural schema is rendered into a stable grammar:
 
-```text
-u8
-```
+- a leaf is its project-owned structural token, such as `u64`, `bool`, or `string`;
+- a list is `(element)`;
+- an optional value is `?(inner)`;
+- a fixed array is `(element;length)`;
+- a tuple is `(first,second)`, with `(only,)` for a one-element tuple;
+- named fields are `(name:schema)` entries in declaration order, separated by
+  commas;
+- enum variants are enclosed in `[]`, separated by `|`, and contain the variant
+  name followed by its payload schema.
 
-### Custom types
-
-The storage identity includes the field names and their types in lexical order. 
+For example:
 
 ```rust
 struct MyStruct {
-  time: u64,
-  other: String,
+    time: u64,
+    other: String,
 }
 ```
+
+has the structural schema:
 
 ```text
 (time:u64),(other:string)
 ```
 
+and:
+
 ```rust
 struct Mine {
-  name: String,
-  my_struct: MyStruct,
+    name: String,
+    my_struct: MyStruct,
 }
+
 ```
+has:
 
 ```text
 (name:string),(my_struct:((time:u64),(other:string)))
 ```
 
-### Newtypes
+## Newtypes
 
 This is a special case that wraps a type around an existing implementation, either native or custom.
 
@@ -159,36 +185,15 @@ Example for `MyType(u8)`:
 MyType(u8)
 ```
 
-## redb feature incompatibility
+# redb feature incompatibility
 
-Because the engine is used as a byte store certain features are not available:
+Because redb receives opaque bytes rather than logical values, APIs that operate inside redb on decoded values require a logical adapter.
 
 * Predicate-style APIs need an adapter before they can be exposed as logical predicates. The engine gives predicates raw bytes, so the logical layer must decode and handle any error before calling user code.
 *  Reserve-style inserts are not part of the normal logical-value API. A byte-level reserve path could be added later, but it would expose raw mutable bytes and inherit the exact-length and placeholder-insert constraints of that style of API.
- 
 
-## Storable limits
+# Storable limits
 
 If redb has a limit to value size, we should make that a const functionality of the `Storable` trait for upstream transaction limits. 
 
-todo: Measure or
-  document the engine's current limits so the boundary between storing a value as
-  one record and paging it into a separate layer can be set on evidence rather
-  than assumption.
-
- 
-
-
-
- 
-
-
-
-
-
-
-
-
-
-
- 
+`type_name`'s limit is `u32::MAX`, and because it's only used on open, large names are not an impactful issue.
