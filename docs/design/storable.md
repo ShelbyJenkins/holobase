@@ -127,17 +127,47 @@ Named fields, variant names, and their order *are* present. They preserve logica
 
 # Storage schema grammar
 
-The structural schema is rendered into a stable grammar:
+The structural schema is rendered into a stable, injective grammar. Every
+composite shape occupies one balanced delimited group. Leaf tokens and Rust
+identifiers are non-empty and may not contain grammar characters. The payload
+grammar reserves `!`, `(`, `)`, `?`, `;`, `,`, `:`, `<`, `>`, `[`, `]`, and
+`|`. The storage ID envelope additionally reserves `{` and `}`.
 
-- a leaf is its project-owned structural token, such as `u64`, `bool`, or `string`;
+- a leaf is its project-owned structural token, such as `u64`, `bool`, or
+  `string`;
+- a nominal newtype is `!name(inner)`;
 - a list is `(element)`;
 - an optional value is `?(inner)`;
 - a fixed array is `(element;length)`;
 - a tuple is `(first,second)`, with `(only,)` for a one-element tuple;
-- named fields are `(name:schema)` entries in declaration order, separated by
-  commas;
+- named fields form one `<...>` group containing `(name:schema)` entries in
+  declaration order, separated by commas;
 - enum variants are enclosed in `[]`, separated by `|`, and contain the variant
-  name followed by its payload schema.
+  name followed by the payload schema.
+
+The empty identities remain distinct:
+
+| Declared shape | Schema shape | Render |
+| --- | --- | --- |
+| unit or empty named struct, or an empty named variant, such as `struct S;`, `struct S {}`, or `A {}` | `Fields(&[])` | `<>` |
+| native `()` or a unit variant, such as `A` | `Leaf("unit")` | `unit` |
+| zero-field unnamed struct or variant, such as `struct S();` or `A()` | `Tuple(&[])` | `()` |
+| enum with no variants | `Variants(&[])` | `[]` |
+
+The derive preserves the distinction between unit syntax and zero-field unnamed
+syntax. `struct S;` therefore has the field-set identity `<>`, while
+`struct S();` has the tuple identity `()`. Likewise, `A` has payload `unit` and
+`A()` has payload `()`.
+
+The tuple floor admits arities one through twelve, including `(T,)`, only for
+nested archived positions. It deliberately has no arity-zero floor impl because
+native `()` already owns the unit identity and zero-field unnamed declaration
+shapes are emitted directly by the derive. Bare tuples do not implement
+`Storable` and cannot be used directly as key or value columns. This restriction
+applies to bare Rust tuple types, not tuple structs generated as archived roots.
+Root tuple support is deferred because variable-width elements require a
+project-owned framed encoding and a root identity distinct from the
+archived-field tuple shape.
 
 For example:
 
@@ -151,7 +181,7 @@ struct MyStruct {
 has the structural schema:
 
 ```text
-(time:u64),(other:string)
+<(time:u64),(other:string)>
 ```
 
 and:
@@ -161,28 +191,28 @@ struct Mine {
     name: String,
     my_struct: MyStruct,
 }
-
 ```
+
 has:
 
 ```text
-(name:string),(my_struct:((time:u64),(other:string)))
+<(name:string),(my_struct:<(time:u64),(other:string)>)>
 ```
 
 ## Newtypes
 
-This is a special case that wraps a type around an existing implementation, either native or custom.
-
-Note that unlike other custom types the name is actually important and meant to be stable because the name itself is semantically important for newtypes.
+A nominal newtype wraps an existing root implementation, whether native or
+custom. Its stable name is part of its persistent identity because the name is
+semantically significant for this form.
 
 ```text
-<type(<storage-id>)>
+!name(storage-id)
 ```
 
-Example for `MyType(u8)`:
+For `MyType(u8)`:
 
 ```text
-MyType(u8)
+!MyType(u8)
 ```
 
 # redb feature incompatibility

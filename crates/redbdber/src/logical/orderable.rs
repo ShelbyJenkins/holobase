@@ -5,52 +5,43 @@
 //! identity is [`OrderSchema`], rendered once into the `{ORDER_ID:…}` segment
 //! of the table's `type_name` and checked on database open.
 //!
-//! # Three traits — the ordering shadow of the storage traits
+//! # Three traits — the ordering shadow of storage
 //!
-//! Ordering mirrors the storage split one-for-one. Storage has an identity
-//! (`SCHEMA`), a root operation ([`Storable`]: bytes/view/`type_name`), and a
-//! reachable-position operation ([`RkyvAdmitted`]: the align-1 promise).
-//! Ordering has the same three:
+//! Storage separates persistent identity (`RkyvAdmitted::SCHEMA`), root
+//! encoding and decoding ([`Storable`]), and archived-field admission
+//! ([`RkyvAdmitted`]). [`ValueBytes`] publishes the storage identity through
+//! redb's `type_name`. Ordering mirrors the same split:
 //!
-//! - [`Orderable`] — **public**. The ordering identity, and only that:
-//!   `const ORDER_SCHEMA`. Its supertrait is `'static`, not `Storable`, so a
-//!   field-only type (tuple, `Option<T>`, `[T; N]`) can carry an identity
-//!   without being a root key. Mirrors the storage `SCHEMA`.
-//! - [`KeyOrd`] — **hidden**. How redb compares a *root* key, over
-//!   [`Storable::View`]. This is why native keys work: a `u64` root is a
-//!   decoded scalar (`cmp_view`), not archived bytes. Mirrors [`Storable`].
-//! - [`ArchivedOrd`] — **hidden**. How to compare a value in *archived
-//!   field position*, over `Archived<Self>`. It is the recursion a composite
-//!   walks; it carries no schema, reusing `Orderable::ORDER_SCHEMA` through
-//!   the supertrait bound. Mirrors [`RkyvAdmitted`].
+//! - [`Orderable`] is the ordering identity, and only that: `ORDER_SCHEMA`.
+//!   Its supertrait is `'static`, not `Storable`, so a field-only type such as
+//!   a tuple, `Option<T>`, or `[T; N]` can carry identity without being a root
+//!   key.
+//! - [`KeyOrd`] compares a root key through [`Storable::View`]. A native `u64`
+//!   root is therefore a decoded scalar rather than archived bytes.
+//! - [`ArchivedOrd`] compares values in archived field position. It is the
+//!   recursion walked by composites and reuses `Orderable::ORDER_SCHEMA`
+//!   through its supertrait.
 //!
-//! The root/field split is real, not ceremony: the same `u64` is a decoded
-//! scalar as a root (`cmp_view`) and archived bytes as a field
-//! (`cmp_archived_field`). Two contexts, two signatures.
+//! [`KeyBytes`] combines storage and ordering identities in redb's `type_name`.
+//! The root/field split is real: the same `u64` is a decoded scalar as a root
+//! (`cmp_view`) and archived bytes as a field (`cmp_archived_field`).
 //!
-//! # Leaves are declared by macro, not a trait
+//! # Native leaf declarations
 //!
-//! A leaf's schema is fully determined by one token string, so leaves are
-//! declared with [`order_leaf!`] — the ordering-side twin of `admit_leaf!`.
-//! One invocation emits both a leaf's identity (`Orderable` as `Leaf(token)`)
-//! and its archived comparison (`ArchivedOrd`); no leaf hand-authors an
-//! [`OrderSchema`] tree. Only *non-leaf* types carry a real schema:
-//! containers through the generic floor below, user types through
-//! `#[derive(Orderable)]`. This keeps "a schema is defined only for non-leaf
-//! types" literally true while staying a macro — exactly how storage handles
-//! its own leaves, and with no blanket impl or coherence reasoning to carry.
+//! Native identities and comparisons live in [`native`](super::native).
+//! `native_scalar_storage!` emits the repetitive scalar storage and admission
+//! impls, and `native_scalar_order!` adds ordering for the orderable scalar
+//! subset. Special cases such as `String`, `bool`, `char`, and `()` use explicit
+//! impls; containers use generic impls.
 //!
-//! # Derive discharges the claim
+//! # The key attribute discharges the claim
 //!
-//! `#[derive(Orderable)]` walks the fields once and emits all three impls:
-//! `ORDER_SCHEMA` (the identity), `cmp_archived_field` (the recursion), and
-//! the `KeyOrd` shim. Co-emission from one walk is the drift
-//! guarantee — schema and comparison cannot disagree because neither exists
-//! without the other. A hand-written impl is a hand audit of that agreement.
+//! `#[redbdber::key]` walks a user type once and emits the three ordering impls:
+//! `Orderable` for identity, `ArchivedOrd` for recursive field comparison, and
+//! the `KeyOrd` root shim. Co-emission from one walk prevents the schema and
+//! comparison from drifting apart. A hand-written implementation requires the
+//! same agreement to be audited manually.
 //!
-//! The rendered format is persistent: once anything is stored, these strings
-//! *are* the algorithm. The golden tests at the bottom make any render change
-//! a red test rather than a silent migration.
 
 use super::*;
 
@@ -61,9 +52,9 @@ use super::*;
 /// root key, and must not be forced to implement the whole storage surface.
 pub trait Orderable: 'static {
     /// Semantic description of this type's comparison. For a composite this
-    /// is `Fields`/`Variants`/`Tuple`; for a leaf it is `Leaf(token)`, emitted
-    /// by [`order_leaf!`]. Rendered into `type_name` and verified on database
-    /// open.
+    /// is `Fields`/`Variants`/`Tuple`; native leaf declarations in
+    /// [`native`](super::native) use `Leaf(token)`. The schema is rendered into
+    /// `type_name` and verified on database open.
     const ORDER_SCHEMA: &'static OrderSchema;
 }
 
@@ -90,10 +81,7 @@ pub trait KeyOrd: Storable + Orderable {
 /// archived encodings are identical (redb deduplicates keys that compare
 /// `Equal`), which rules out non-injective leaf semantics such as
 /// case-insensitive string comparison.
-pub trait ArchivedOrd: Orderable + RkyvAdmitted + ::rkyv::Archive
-where
-    ::rkyv::Archived<Self>: Sized,
-{
+pub trait ArchivedOrd: Orderable + RkyvAdmitted {
     fn cmp_archived_field(
         a: &::rkyv::Archived<Self>,
         b: &::rkyv::Archived<Self>,
@@ -156,12 +144,12 @@ impl<S: KeyOrd + ?Sized> ::redb::Key for KeyBytes<S> {
 
 /// Declarative comparison semantics. Shares the storage-identity grammar.
 ///
-/// The leaf vocabulary is where comparison *policy* lives, and it is
-/// deliberately distinct from the storage tokens: `String` and `Vec<u8>`
-/// share `Leaf("bytes")` (same raw-byte comparison, different storage
-/// identities), and a float leaf pins NaN policy (`"f64.total"`).
+/// The leaf vocabulary is where comparison policy lives and is deliberately
+/// distinct from storage identity. `String` and `str` share `Leaf("str")`;
+/// `Vec<u8>` retains its sequence structure as `Seq(Leaf("u8"))`. Floats are
+/// storage-only and have no ordering schema.
 pub enum OrderSchema {
-    /// A named native comparison: `"u64"`, `"bytes"`, `"unit"`, …
+    /// A named native comparison: `"u64"`, `"str"`, `"unit"`, …
     Leaf(&'static str),
     /// Lexicographic over elements. Covers `Vec<T>` and `[T; N]` alike —
     /// identical comparison semantics, hence identical identities (array
@@ -169,11 +157,16 @@ pub enum OrderSchema {
     Seq(&'static OrderSchema),
     /// `None < Some`, then the inner comparison.
     Optional(&'static OrderSchema),
-    /// Positional lexicographic.
+    /// Positional lexicographic. Actual Rust tuples are supported only in
+    /// nested archived positions at arities one through twelve, including
+    /// `(T,)`; tuple structs may still be derived root keys. An empty tuple
+    /// shape renders as `()`.
     Tuple(&'static [&'static OrderSchema]),
-    /// Field-by-field lexicographic in the *listed* order. Names are recorded
-    /// because they distinguish "by `a` then `b`" from "by `b` then `a`"
-    /// when field types coincide; renaming a field changes the identity.
+    /// Field-by-field lexicographic in the listed order. Names distinguish
+    /// "by `a` then `b`" from "by `b` then `a`" when field types coincide.
+    /// Fields render as one `<...>` group; a fieldless declaration renders as
+    /// `<>`, distinct from `Leaf("unit")` as `unit`, `Tuple(&[])` as `()`, and
+    /// `Variants(&[])` as `[]`.
     Fields(&'static [OrderField]),
     /// Discriminant first — declaration order, so reordering variants changes
     /// both the order and the identity — then the payload.
@@ -181,10 +174,11 @@ pub enum OrderSchema {
 }
 
 impl OrderSchema {
-    /// Persistent format. Every construct is a balanced delimited group,
-    /// field commas are the only depth-0 commas, and no terminal (leaf token
-    /// or Rust identifier) may contain a grammar character — so no construct
-    /// can forge another's delimiters.
+    /// Persistent format. Every composite construct renders as one balanced
+    /// delimited group. Terminals are non-empty and contain no grammar
+    /// characters. The shared payload grammar reserves `!`, `(`, `)`, `?`,
+    /// `;`, `,`, `:`, `<`, `>`, `[`, `]`, and `|`; the ID envelope additionally
+    /// reserves `{` and `}`.
     pub fn render(&self) -> String {
         match self {
             OrderSchema::Leaf(tok) => tok.to_string(),
@@ -204,11 +198,14 @@ impl OrderSchema {
                     format!("({inner})")
                 }
             }
-            OrderSchema::Fields(fields) => fields
-                .iter()
-                .map(|f| f.render())
-                .collect::<Vec<_>>()
-                .join(","),
+            OrderSchema::Fields(fields) => format!(
+                "<{}>",
+                fields
+                    .iter()
+                    .map(|f| f.render())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
             OrderSchema::Variants(variants) => format!(
                 "[{}]",
                 variants
@@ -235,15 +232,15 @@ impl OrderField {
 pub struct OrderVariant {
     pub name: &'static str,
     /// Payload comparison. The derive maps unit variants to
-    /// `&OrderSchema::Leaf("unit")`, tuple variants to `Tuple`, and struct
-    /// variants to `Fields`.
+    /// `OrderSchema::Leaf("unit")`, tuple variants to `OrderSchema::Tuple`, and
+    /// struct variants to `OrderSchema::Fields`.
     pub schema: &'static OrderSchema,
 }
 
 impl OrderVariant {
     pub fn render(&self) -> String {
-        // No extra wrapping: `[`/`]` and `|` already delimit the list, and
-        // every payload render is a balanced group.
+        // No extra wrapping: `[`/`]` and `|` delimit the variant list, and
+        // each payload is either a terminal or one balanced composite group.
         format!("{}:{}", self.name, self.schema.render())
     }
 }
@@ -254,17 +251,16 @@ pub struct OrderId(String);
 impl OrderId {
     pub const KEY: &'static str = "ORDER_ID:";
 
-    /// This exists just for the debug_asserts to prove correct encoding.
-    /// Braces are the only characters that can break the envelope —
-    /// extraction is brace-delimited, so an inner `ORDER_ID:` substring in
-    /// the payload is harmless (a field legally named `ORDER_ID` renders
-    /// one). NOTE: `StorageId::new` still rejects its KEY as a substring and
-    /// will fire spuriously on a field named `STORAGE_ID`; it should get this
-    /// same relaxation.
+    /// Constructs an ID from a rendered ordering schema.
+    ///
+    /// The payload may contain `ORDER_ID:` because braces, not key text,
+    /// delimit the envelope. Empty payloads are not identities, and braces are
+    /// reserved for framing; either condition panics.
+    #[track_caller]
     pub fn new(id: String) -> Self {
-        debug_assert!(
+        assert!(
             !id.is_empty() && !id.contains('{') && !id.contains('}'),
-            "This exists to prove that the id should never be empty or contain '{{' or '}}'."
+            "order id payload must be non-empty and must not contain '{{' or '}}'"
         );
         Self(id)
     }
@@ -273,47 +269,305 @@ impl OrderId {
         format!("{{{}{}}}", Self::KEY, &self.0)
     }
 
-    /// Extracts an `OrderId` from a type name string, returning `None` if no
-    /// order id is present. Panics if the type name is malformed or contains
-    /// multiple order ids.
+    /// Extracts an `OrderId` from a trusted RedbDber type name.
+    ///
+    /// The input must consist entirely of one or more `{KEY:payload}` segments
+    /// with non-empty keys and payloads. A well-formed type name with no order
+    /// segment returns `None`. Malformed framing or more than one order segment
+    /// is an internal or on-disk invariant violation and intentionally panics
+    /// rather than producing a recoverable parse error.
+    #[track_caller]
     pub fn try_from_encoded(type_name: &str) -> Option<Self> {
-        debug_assert!(
-            !type_name.is_empty() && type_name.contains('{') && type_name.contains('}'),
-            "This exists to prove that the type name should never be empty and that it must contain '{{', or '}}'."
-        );
+        super::storable::StorageId::extract_id_segment(type_name, Self::KEY)
+            .map(|id| Self::new(id.to_owned()))
+    }
+}
 
-        let mut order_id = None;
-        let mut rest = type_name;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-        while let Some(start) = rest.find('{') {
-            rest = &rest[start + 1..];
+    #[test]
+    fn order_id_round_trips_representative_payloads() {
+        for payload in [
+            "u8",
+            "<>",
+            "()",
+            "[]",
+            "(u8,)",
+            "<(field:?(u8)),(other:[A:unit|B:(u16,)])>",
+            "<(ORDER_ID:u8),(STORAGE_ID:str)>",
+            "schema-\u{03b4}",
+        ] {
+            let id = OrderId::new(payload.to_owned());
+            let encoded = format!("{{{}{payload}}}", OrderId::KEY);
 
-            let Some(end) = rest.find('}') else {
-                panic!("type name contains an unclosed id segment");
-            };
-
-            let value = &rest[..end];
-            debug_assert!(
-                !value.contains('{') && !value.contains('}'),
-                "This exists to prove that the value should never contain '{{', or '}}'."
-            );
-            let id = match value.strip_prefix(Self::KEY) {
-                Some(spec) => spec,
-                None => continue, // not an order id
-            };
-            debug_assert!(
-                !id.is_empty(),
-                "This exists to prove that the id should never be empty."
-            );
-            if order_id.is_some() {
-                panic!("storable type name contains an extra order id segment");
-            }
-
-            order_id = Some(Self(id.to_owned()));
-
-            rest = &rest[end + 1..];
+            assert_eq!(id.encoded(), encoded);
+            assert_eq!(OrderId::try_from_encoded(&encoded), Some(id));
         }
 
-        order_id
+        let id = OrderId::new("x".repeat(4096));
+        let encoded = id.encoded();
+
+        assert_eq!(OrderId::try_from_encoded(&encoded), Some(id));
+    }
+
+    #[test]
+    fn ids_extract_independently_from_complete_type_names() {
+        let storage = StorageId::new("<(STORAGE_ID:u8),(value:string)>".to_owned());
+        let order = OrderId::new("<(ORDER_ID:u8),(value:str)>".to_owned());
+        let generated = format!("{}{}", storage.encoded(), order.encoded());
+        let reversed = format!("{}{}", order.encoded(), storage.encoded());
+        let extended = format!(
+            "{{FUTURE_ID:alpha}}{}{{AUXILIARY_ID:beta:gamma}}{}",
+            storage.encoded(),
+            order.encoded(),
+        );
+
+        for type_name in [generated, reversed, extended] {
+            assert_eq!(
+                StorageId::try_from_encoded(&type_name),
+                Some(storage.clone())
+            );
+            assert_eq!(OrderId::try_from_encoded(&type_name), Some(order.clone()));
+        }
+    }
+
+    #[test]
+    fn id_key_text_inside_payloads_is_not_an_envelope_segment() {
+        let storage = StorageId::new("<(STORAGE_ID:u8),(ORDER_ID:string)>".to_owned());
+        let order = OrderId::new("<(ORDER_ID:u8),(STORAGE_ID:str)>".to_owned());
+        let type_name = format!(
+            "{{FUTURE_ID:STORAGE_ID:shadow:ORDER_ID:shadow}}{}{}",
+            storage.encoded(),
+            order.encoded(),
+        );
+
+        assert_eq!(
+            StorageId::try_from_encoded(&type_name),
+            Some(storage.clone())
+        );
+        assert_eq!(OrderId::try_from_encoded(&type_name), Some(order.clone()));
+        assert_eq!(StorageId::try_from_encoded(&order.encoded()), None);
+        assert_eq!(OrderId::try_from_encoded(&storage.encoded()), None);
+    }
+
+    #[test]
+    fn id_constructors_reject_empty_or_braced_payloads() {
+        for payload in ["", "{", "}", "before{after", "before}after", "{ID:value}"] {
+            assert!(
+                std::panic::catch_unwind(|| StorageId::new(payload.to_owned())).is_err(),
+                "StorageId accepted invalid payload {payload:?}"
+            );
+            assert!(
+                std::panic::catch_unwind(|| OrderId::new(payload.to_owned())).is_err(),
+                "OrderId accepted invalid payload {payload:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn id_extractors_reject_malformed_type_names() {
+        for type_name in [
+            "",
+            "plain",
+            "{",
+            "}",
+            "{}",
+            "{:payload}",
+            "{MISSING_DELIMITER}",
+            "{EMPTY_PAYLOAD:}",
+            "{STORAGE_ID:}",
+            "{ORDER_ID:}",
+            "prefix{STORAGE_ID:u8}",
+            "{STORAGE_ID:u8}suffix",
+            "{STORAGE_ID:u8}between{ORDER_ID:u8}",
+            "{STORAGE_ID:u8",
+            "{STORAGE_ID:u8}}",
+            "}{STORAGE_ID:u8}",
+            "{{STORAGE_ID:u8}}",
+            "{STORAGE_ID:u8{ORDER_ID:u8}}",
+            "{STORAGE_ID:u8}{ORDER_ID:}",
+            "{STORAGE_ID:u8}{MISSING_DELIMITER}",
+            "{FUTURE_ID:valid}{",
+        ] {
+            assert!(
+                std::panic::catch_unwind(|| StorageId::try_from_encoded(type_name)).is_err(),
+                "StorageId accepted malformed type name {type_name:?}"
+            );
+            assert!(
+                std::panic::catch_unwind(|| OrderId::try_from_encoded(type_name)).is_err(),
+                "OrderId accepted malformed type name {type_name:?}"
+            );
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "type name contains more than one `ORDER_ID:` segment")]
+    fn order_id_rejects_duplicate_segments() {
+        let _ = OrderId::try_from_encoded("{ORDER_ID:u8}{FUTURE_ID:middle}{ORDER_ID:str}");
+    }
+
+    #[test]
+    fn order_schema_render_goldens() {
+        assert_eq!(
+            OrderSchema::Fields(&[
+                OrderField {
+                    name: "a",
+                    schema: &OrderSchema::Leaf("u8"),
+                },
+                OrderField {
+                    name: "b",
+                    schema: &OrderSchema::Leaf("str"),
+                },
+            ])
+            .render(),
+            "<(a:u8),(b:str)>"
+        );
+
+        let empty_fields = OrderSchema::Fields(&[]).render();
+        let unit = OrderSchema::Leaf("unit").render();
+        let empty_tuple = OrderSchema::Tuple(&[]).render();
+        let empty_variants = OrderSchema::Variants(&[]).render();
+
+        assert_eq!(empty_fields, "<>");
+        assert_eq!(unit, "unit");
+        assert_eq!(empty_tuple, "()");
+        assert_eq!(empty_variants, "[]");
+        assert_eq!(
+            OrderId::new(empty_fields.clone()).encoded(),
+            "{ORDER_ID:<>}"
+        );
+        assert_ne!(empty_fields, unit);
+        assert_ne!(empty_fields, empty_tuple);
+        assert_ne!(empty_fields, empty_variants);
+        assert_ne!(unit, empty_tuple);
+        assert_ne!(unit, empty_variants);
+        assert_ne!(empty_tuple, empty_variants);
+
+        assert_eq!(
+            OrderSchema::Variants(&[
+                OrderVariant {
+                    name: "Unit",
+                    schema: &OrderSchema::Leaf("unit"),
+                },
+                OrderVariant {
+                    name: "EmptyTuple",
+                    schema: &OrderSchema::Tuple(&[]),
+                },
+                OrderVariant {
+                    name: "EmptyFields",
+                    schema: &OrderSchema::Fields(&[]),
+                },
+            ])
+            .render(),
+            "[Unit:unit|EmptyTuple:()|EmptyFields:<>]"
+        );
+    }
+
+    #[test]
+    fn order_tuple_render_goldens() {
+        let sequence = OrderSchema::Seq(&OrderSchema::Leaf("u8")).render();
+        let one_tuple = <(u8,) as Orderable>::ORDER_SCHEMA.render();
+
+        assert_eq!(sequence, "(u8)");
+        assert_eq!(one_tuple, "(u8,)");
+        assert_ne!(sequence, one_tuple);
+        assert_eq!(
+            <(
+                u8, u16, u32, u64, u128, i8, i16, i32, i64, i128, bool, char,
+            ) as Orderable>::ORDER_SCHEMA
+                .render(),
+            "(u8,u16,u32,u64,u128,i8,i16,i32,i64,i128,bool,char)"
+        );
+    }
+
+    #[test]
+    fn order_nested_render_golden() {
+        assert_eq!(
+            OrderSchema::Tuple(&[
+                &OrderSchema::Fields(&[OrderField {
+                    name: "a",
+                    schema: &OrderSchema::Leaf("u8"),
+                }]),
+                &OrderSchema::Optional(&OrderSchema::Fields(&[OrderField {
+                    name: "b",
+                    schema: &OrderSchema::Leaf("u16"),
+                }])),
+                &OrderSchema::Seq(&OrderSchema::Fields(&[OrderField {
+                    name: "c",
+                    schema: &OrderSchema::Leaf("str"),
+                }])),
+                &OrderSchema::Variants(&[OrderVariant {
+                    name: "V",
+                    schema: &OrderSchema::Fields(&[OrderField {
+                        name: "d",
+                        schema: &OrderSchema::Leaf("bool"),
+                    }]),
+                }]),
+            ])
+            .render(),
+            "(<(a:u8)>,?(<(b:u16)>),(<(c:str)>),[V:<(d:bool)>])"
+        );
+    }
+
+    #[test]
+    fn order_fields_do_not_collide_with_tuple_structure() {
+        let sequence_of_fields = OrderSchema::Seq(&OrderSchema::Fields(&[
+            OrderField {
+                name: "a",
+                schema: &OrderSchema::Leaf("u8"),
+            },
+            OrderField {
+                name: "b",
+                schema: &OrderSchema::Leaf("u16"),
+            },
+        ]));
+        let tuple_of_fields = OrderSchema::Tuple(&[
+            &OrderSchema::Fields(&[OrderField {
+                name: "a",
+                schema: &OrderSchema::Leaf("u8"),
+            }]),
+            &OrderSchema::Fields(&[OrderField {
+                name: "b",
+                schema: &OrderSchema::Leaf("u16"),
+            }]),
+        ]);
+
+        assert_eq!(sequence_of_fields.render(), "(<(a:u8),(b:u16)>)");
+        assert_eq!(tuple_of_fields.render(), "(<(a:u8)>,<(b:u16)>)");
+        assert_ne!(sequence_of_fields.render(), tuple_of_fields.render());
+    }
+
+    #[test]
+    fn order_fields_do_not_flatten_inside_tuples() {
+        let grouped_fields = OrderSchema::Tuple(&[
+            &OrderSchema::Fields(&[
+                OrderField {
+                    name: "a",
+                    schema: &OrderSchema::Leaf("u8"),
+                },
+                OrderField {
+                    name: "b",
+                    schema: &OrderSchema::Leaf("u16"),
+                },
+            ]),
+            &OrderSchema::Leaf("bool"),
+        ]);
+        let separate_fields = OrderSchema::Tuple(&[
+            &OrderSchema::Fields(&[OrderField {
+                name: "a",
+                schema: &OrderSchema::Leaf("u8"),
+            }]),
+            &OrderSchema::Fields(&[OrderField {
+                name: "b",
+                schema: &OrderSchema::Leaf("u16"),
+            }]),
+            &OrderSchema::Leaf("bool"),
+        ]);
+
+        assert_eq!(grouped_fields.render(), "(<(a:u8),(b:u16)>,bool)");
+        assert_eq!(separate_fields.render(), "(<(a:u8)>,<(b:u16)>,bool)");
+        assert_ne!(grouped_fields.render(), separate_fields.render());
     }
 }

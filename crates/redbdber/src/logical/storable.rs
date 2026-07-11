@@ -1,22 +1,22 @@
-//! Admission for the direct redb-backed rkyv path.
+//! Admission and root storage for the direct redb-backed rkyv path.
 //!
-//! [`Storable`](super::Storable) says how a *root* is stored. Admission
-//! answers a different question about *every* type reachable from that root
-//! through the archived graph: does its archived form need only byte
-//! alignment? Roots and reachable types are different sets, so this lives on
-//! its own marker rather than on `Storable` — a nested type like `String`
-//! already has a native `Storable` meaning that has nothing to do with its
-//! archived shape.a
+//! [`Storable`] says how a root is encoded and read. [`RkyvAdmitted`] answers a
+//! different question about every type reachable from that root through the
+//! archived graph: does its archived form require only byte alignment? Roots
+//! and reachable types are different sets, so admission lives on its own
+//! marker. A nested type such as `String` already has a native `Storable`
+//! meaning that is independent of its archived shape.
 //!
-//! The division of responsibility:
+//! The division of responsibility is explicit:
 //!
-//! - **This module** owns the marker, the compile-time checks, and the
-//!   audited floor of foreign types.
-//! - **`#[derive(RkyvAdmitted)]`** (from `redbdber-derive`) owns the one
-//!   thing ordinary code cannot do: reading a struct or enum and listing its
-//!   field and variant payload types, so those types can be required to be
-//!   members. It emits the membership impl (with one bound per field), the
-//!   eager root witness, and the size-sum cross-check.
+//! - This module owns the marker, compile-time gates, schema grammar, root
+//!   storage contract, and redb adapter.
+//! - [`native`](super::native) owns the audited floor of foreign types.
+//! - `#[redbdber::value]` and `#[derive(RkyvAdmitted)]` inspect user structs and
+//!   enums. Their admission impls place span-preserving
+//!   `assert_admitted::<member>()` calls in `STRUCTURE_CHECK`, then emit the
+//!   eager root witness and, for structs, the size-sum cross-check.
+//!   `#[redbdber::value]` also emits the root [`Storable`] impl.
 
 use super::*;
 
@@ -41,14 +41,13 @@ impl core::fmt::Display for CodecPhase {
 /// A (de)serialization failure for a stored value.
 #[derive(Debug, thiserror::Error)]
 #[error("storable codec failed during {phase}: {message}")]
-pub struct CodecError {
+pub struct CodecErr {
     pub phase: CodecPhase,
     pub message: String,
 }
 
-impl CodecError {
-    /// Public (was `pub(super)`): `Storable` impls are authored downstream
-    /// now, and they need to construct their own errors.
+impl CodecErr {
+    /// Creates a codec failure for one round-trip phase.
     pub fn new(phase: CodecPhase, message: String) -> Self {
         Self { phase, message }
     }
@@ -58,12 +57,9 @@ impl CodecError {
 /// as opaque bytes and read back — fallibly — as a borrowed view or an owned
 /// value.
 ///
-/// Implemented once per concrete type, by hand:
-/// - native types are implemented in this crate ([`native`](super::native)),
-/// - rkyv payload types are implemented downstream, next to their derives and
-///   their admission (see [`admission`](super::admission) for the pattern).
-///
-/// Deliberately unsealed: downstream impls are the point.
+/// Native roots are implemented in [`native`](super::native). The
+/// `#[redbdber::value]` attribute emits this impl for archived user roots, and
+/// the trait remains deliberately unsealed for downstream manual codecs.
 pub trait Storable: 'static {
     const STORAGE_SCHEMA: &'static StorageSchema;
 
@@ -85,7 +81,7 @@ pub trait Storable: 'static {
         None
     }
 
-    fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecError>;
+    fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr>;
 
     #[track_caller]
     fn bytes_or_panic(value: &Self::Input) -> Self::Bytes<'_> {
@@ -95,7 +91,7 @@ pub trait Storable: 'static {
         }
     }
 
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecError>;
+    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr>;
 
     #[track_caller]
     fn view_or_panic(bytes: &[u8]) -> Self::View<'_> {
@@ -105,7 +101,7 @@ pub trait Storable: 'static {
         }
     }
 
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecError>;
+    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr>;
 
     #[track_caller]
     fn to_owned_or_panic(view: Self::View<'_>) -> Self::Owned {
@@ -165,11 +161,8 @@ impl<T: RkyvAdmitted> RkyvAdmissionGate for T {}
 /// Compile-time gate for the direct rkyv path.
 ///
 /// Checks that `Archived<T>` needs only byte alignment, then checks the
-/// reachable structure declared by `T`.
-/// in rkyv-generated Storable impls `bytes` and `view` call:
-///     const {
-///        assert_admitted::<Self>();
-///    }
+/// reachable structure declared by `T`. The derive emits this gate as an eager
+/// witness and at the archived root codec entry points.
 pub const fn assert_admitted<T: RkyvAdmitted>() {
     let () = <T as RkyvAdmissionGate>::CHECK;
 }
@@ -249,12 +242,25 @@ pub enum StorageSchema {
     List(&'static StorageSchema),
     Optional(&'static StorageSchema),
     Array(u64, &'static StorageSchema),
+    /// A positional declaration shape. Actual Rust tuples are admitted only in
+    /// nested archived positions at arities one through twelve, including
+    /// `(T,)`; tuple structs may still be derived storage roots. An empty tuple
+    /// shape renders as `()`.
     Tuple(&'static [&'static StorageSchema]),
+    /// Named fields in declaration order, rendered as one `<...>` group. A
+    /// fieldless struct uses `Fields(&[])` and renders as `<>`, distinct from
+    /// `Leaf("unit")` as `unit`, `Tuple(&[])` as `()`, and `Variants(&[])` as
+    /// `[]`.
     Fields(&'static [StorageField]),
     Variants(&'static [StorageVariant]),
 }
 
 impl StorageSchema {
+    /// Persistent format. Every composite construct renders as one balanced
+    /// delimited group. Terminals are non-empty and contain no grammar
+    /// characters. The payload grammar reserves `!`, `(`, `)`, `?`, `;`, `,`,
+    /// `:`, `<`, `>`, `[`, `]`, and `|`; the ID envelope additionally reserves
+    /// `{` and `}`.
     pub fn render(&self) -> String {
         match self {
             StorageSchema::Newtype(name, inner) => {
@@ -276,11 +282,14 @@ impl StorageSchema {
                     format!("({inner})")
                 }
             }
-            StorageSchema::Fields(fields) => fields
-                .iter()
-                .map(|f| f.render())
-                .collect::<Vec<_>>()
-                .join(","),
+            StorageSchema::Fields(fields) => format!(
+                "<{}>",
+                fields
+                    .iter()
+                    .map(|f| f.render())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
             StorageSchema::Variants(variants) => format!(
                 "[{}]",
                 variants
@@ -306,8 +315,9 @@ impl StorageField {
 
 pub struct StorageVariant {
     pub name: &'static str,
-    /// Payload shape. The derive maps unit variants to `&Schema::Leaf("unit")`,
-    /// tuple variants to `Schema::Tuple`, and struct variants to `Schema::Struct`.
+    /// Payload shape. The derive maps unit variants to
+    /// `StorageSchema::Leaf("unit")`, tuple variants to `StorageSchema::Tuple`,
+    /// and struct variants to `StorageSchema::Fields`.
     pub schema: &'static StorageSchema,
 }
 
@@ -323,11 +333,16 @@ pub struct StorageId(String);
 impl StorageId {
     pub const KEY: &'static str = "STORAGE_ID:";
 
-    /// This exist just for the debug_asserts to prove correct encoding process.
+    /// Constructs an ID from a rendered storage schema.
+    ///
+    /// The payload may contain `STORAGE_ID:` because braces, not key text,
+    /// delimit the envelope. Empty payloads are not identities, and braces are
+    /// reserved for framing; either condition panics.
+    #[track_caller]
     pub fn new(id: String) -> Self {
-        debug_assert!(
-            !id.is_empty() && !id.contains('{') && !id.contains('}') && !id.contains(Self::KEY),
-            "This exists to prove that the id should never be empty or contain '{{', '}}', or the key."
+        assert!(
+            !id.is_empty() && !id.contains('{') && !id.contains('}'),
+            "storage id payload must be non-empty and must not contain '{{' or '}}'"
         );
         Self(id)
     }
@@ -336,46 +351,303 @@ impl StorageId {
         format!("{{{}{}}}", Self::KEY, &self.0)
     }
 
-    /// Extracts a `StorageId` from a type name string, returning `None` if no storage id is present.
-    /// Errors if the type name is malformed or contains multiple storage ids.
+    /// Extracts a `StorageId` from a trusted RedbDber type name.
+    ///
+    /// The input must consist entirely of one or more `{KEY:payload}` segments
+    /// with non-empty keys and payloads. A well-formed type name with no
+    /// storage segment returns `None`. Malformed framing or more than one
+    /// storage segment is an internal or on-disk invariant violation and
+    /// intentionally panics rather than producing a recoverable parse error.
+    #[track_caller]
     pub fn try_from_encoded(type_name: &str) -> Option<Self> {
-        debug_assert!(
-            !type_name.is_empty() && type_name.contains('{') && type_name.contains('}'),
-            "This exists to prove that the type name should never be empty and that it must contain '{{', or '}}'."
-        );
+        Self::extract_id_segment(type_name, Self::KEY).map(|id| Self::new(id.to_owned()))
+    }
 
-        let mut storage_id = None;
+    /// Parses the shared RedbDber ID envelope and returns the payload for
+    /// `key`. Other well-formed keys are validated and ignored so additional
+    /// ID segments using the same framing remain forward-compatible.
+    #[track_caller]
+    pub(super) fn extract_id_segment<'a>(type_name: &'a str, key: &str) -> Option<&'a str> {
+        if type_name.is_empty() {
+            panic!("type name contains no id segments");
+        }
+
+        let Some(key_name) = key.strip_suffix(':') else {
+            panic!("id keys must end with ':'");
+        };
+        if key_name.is_empty()
+            || key_name.contains(':')
+            || key_name.contains('{')
+            || key_name.contains('}')
+        {
+            panic!("id keys must be a non-empty unbraced name without ':'");
+        }
+
+        let mut id = None;
         let mut rest = type_name;
 
-        while let Some(start) = rest.find('{') {
-            rest = &rest[start + 1..];
-
-            let Some(end) = rest.find('}') else {
+        while !rest.is_empty() {
+            let Some(segment) = rest.strip_prefix('{') else {
+                panic!("type name contains data outside an id segment");
+            };
+            let Some(end) = segment.find('}') else {
                 panic!("type name contains an unclosed id segment");
             };
 
-            let value = &rest[..end];
-            debug_assert!(
-                !value.contains('{') && !value.contains('}'),
-                "This exists to prove that the value should never contain '{{', or '}}'."
-            );
-            let id = match value.strip_prefix(Self::KEY) {
-                Some(spec) => spec,
-                None => continue, // not an storage id
-            };
-            debug_assert!(
-                !id.is_empty(),
-                "This exists to prove that the id should never be empty."
-            );
-            if storage_id.is_some() {
-                panic!("storable type name contains an extra storage id segment");
+            let value = &segment[..end];
+            rest = &segment[end + 1..];
+
+            if value.contains('{') {
+                panic!("type name contains a nested id segment");
             }
 
-            storage_id = Some(Self(id.to_owned()));
+            let Some((segment_key, segment_payload)) = value.split_once(':') else {
+                panic!("type name contains an id segment without a ':' delimiter");
+            };
+            if segment_key.is_empty() {
+                panic!("type name contains an id segment with an empty key");
+            }
+            if segment_payload.is_empty() {
+                panic!("type name contains an id segment with an empty payload");
+            }
 
-            rest = &rest[end + 1..];
+            if segment_key != key_name {
+                continue;
+            }
+            if id.is_some() {
+                panic!("type name contains more than one `{key}` segment");
+            }
+
+            id = Some(segment_payload);
         }
 
-        storage_id
+        id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn storage_id_round_trips_representative_payloads() {
+        for payload in [
+            "u8",
+            "<>",
+            "()",
+            "[]",
+            "(u8,)",
+            "<(field:?(u8)),(other:[A:unit|B:(u16,)])>",
+            "<(STORAGE_ID:u8),(ORDER_ID:string)>",
+            "schema-\u{03b4}",
+        ] {
+            let id = StorageId::new(payload.to_owned());
+            let encoded = format!("{{{}{payload}}}", StorageId::KEY);
+
+            assert_eq!(id.encoded(), encoded);
+            assert_eq!(StorageId::try_from_encoded(&encoded), Some(id));
+        }
+
+        let id = StorageId::new("x".repeat(4096));
+        let encoded = id.encoded();
+
+        assert_eq!(StorageId::try_from_encoded(&encoded), Some(id));
+    }
+
+    #[test]
+    fn storage_id_returns_none_for_well_formed_nonmatching_segments() {
+        assert_eq!(
+            StorageId::try_from_encoded(concat!(
+                "{ORDER_ID:<(field:u8)>}",
+                "{FUTURE_ID:STORAGE_ID:shadow}",
+                "{STORAGE_ID_EXTRA:near-miss}",
+                "{XSTORAGE_ID:near-miss}",
+            )),
+            None
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "type name contains more than one `STORAGE_ID:` segment")]
+    fn storage_id_rejects_duplicate_segments() {
+        let _ = StorageId::try_from_encoded("{STORAGE_ID:u8}{FUTURE_ID:middle}{STORAGE_ID:string}");
+    }
+
+    #[test]
+    fn storage_schema_render_goldens() {
+        assert_eq!(
+            StorageSchema::Fields(&[
+                StorageField {
+                    name: "a",
+                    schema: &StorageSchema::Leaf("u8"),
+                },
+                StorageField {
+                    name: "b",
+                    schema: &StorageSchema::Leaf("string"),
+                },
+            ])
+            .render(),
+            "<(a:u8),(b:string)>"
+        );
+        assert_eq!(
+            StorageSchema::Array(
+                4,
+                &StorageSchema::Fields(&[StorageField {
+                    name: "item",
+                    schema: &StorageSchema::Leaf("u8"),
+                }]),
+            )
+            .render(),
+            "(<(item:u8)>;4)"
+        );
+        assert_eq!(
+            StorageSchema::Newtype("UserId", &StorageSchema::Leaf("u64")).render(),
+            "!UserId(u64)"
+        );
+
+        let empty_fields = StorageSchema::Fields(&[]).render();
+        let unit = StorageSchema::Leaf("unit").render();
+        let empty_tuple = StorageSchema::Tuple(&[]).render();
+        let empty_variants = StorageSchema::Variants(&[]).render();
+
+        assert_eq!(empty_fields, "<>");
+        assert_eq!(unit, "unit");
+        assert_eq!(empty_tuple, "()");
+        assert_eq!(empty_variants, "[]");
+        assert_eq!(
+            StorageId::new(empty_fields.clone()).encoded(),
+            "{STORAGE_ID:<>}"
+        );
+        assert_ne!(empty_fields, unit);
+        assert_ne!(empty_fields, empty_tuple);
+        assert_ne!(empty_fields, empty_variants);
+        assert_ne!(unit, empty_tuple);
+        assert_ne!(unit, empty_variants);
+        assert_ne!(empty_tuple, empty_variants);
+
+        assert_eq!(
+            StorageSchema::Variants(&[
+                StorageVariant {
+                    name: "Unit",
+                    schema: &StorageSchema::Leaf("unit"),
+                },
+                StorageVariant {
+                    name: "EmptyTuple",
+                    schema: &StorageSchema::Tuple(&[]),
+                },
+                StorageVariant {
+                    name: "EmptyFields",
+                    schema: &StorageSchema::Fields(&[]),
+                },
+            ])
+            .render(),
+            "[Unit:unit|EmptyTuple:()|EmptyFields:<>]"
+        );
+    }
+
+    #[test]
+    fn storage_tuple_render_goldens() {
+        let sequence = StorageSchema::List(&StorageSchema::Leaf("u8")).render();
+        let one_tuple = <(u8,) as RkyvAdmitted>::SCHEMA.render();
+
+        assert_eq!(sequence, "(u8)");
+        assert_eq!(one_tuple, "(u8,)");
+        assert_ne!(sequence, one_tuple);
+        assert_eq!(
+            <(
+                u8, u16, u32, u64, u128, i8, i16, i32, i64, i128, bool, char,
+            ) as RkyvAdmitted>::SCHEMA
+                .render(),
+            "(u8,u16,u32,u64,u128,i8,i16,i32,i64,i128,bool,char)"
+        );
+    }
+
+    #[test]
+    fn storage_nested_render_golden() {
+        assert_eq!(
+            StorageSchema::Tuple(&[
+                &StorageSchema::Fields(&[StorageField {
+                    name: "a",
+                    schema: &StorageSchema::Leaf("u8"),
+                }]),
+                &StorageSchema::Optional(&StorageSchema::Fields(&[StorageField {
+                    name: "b",
+                    schema: &StorageSchema::Leaf("u16"),
+                }])),
+                &StorageSchema::List(&StorageSchema::Fields(&[StorageField {
+                    name: "c",
+                    schema: &StorageSchema::Leaf("string"),
+                }])),
+                &StorageSchema::Variants(&[StorageVariant {
+                    name: "V",
+                    schema: &StorageSchema::Fields(&[StorageField {
+                        name: "d",
+                        schema: &StorageSchema::Leaf("bool"),
+                    }]),
+                }]),
+            ])
+            .render(),
+            "(<(a:u8)>,?(<(b:u16)>),(<(c:string)>),[V:<(d:bool)>])"
+        );
+    }
+
+    #[test]
+    fn storage_fields_do_not_collide_with_tuple_structure() {
+        let list_of_fields = StorageSchema::List(&StorageSchema::Fields(&[
+            StorageField {
+                name: "a",
+                schema: &StorageSchema::Leaf("u8"),
+            },
+            StorageField {
+                name: "b",
+                schema: &StorageSchema::Leaf("u16"),
+            },
+        ]));
+        let tuple_of_fields = StorageSchema::Tuple(&[
+            &StorageSchema::Fields(&[StorageField {
+                name: "a",
+                schema: &StorageSchema::Leaf("u8"),
+            }]),
+            &StorageSchema::Fields(&[StorageField {
+                name: "b",
+                schema: &StorageSchema::Leaf("u16"),
+            }]),
+        ]);
+
+        assert_eq!(list_of_fields.render(), "(<(a:u8),(b:u16)>)");
+        assert_eq!(tuple_of_fields.render(), "(<(a:u8)>,<(b:u16)>)");
+        assert_ne!(list_of_fields.render(), tuple_of_fields.render());
+    }
+
+    #[test]
+    fn storage_fields_do_not_flatten_inside_tuples() {
+        let grouped_fields = StorageSchema::Tuple(&[
+            &StorageSchema::Fields(&[
+                StorageField {
+                    name: "a",
+                    schema: &StorageSchema::Leaf("u8"),
+                },
+                StorageField {
+                    name: "b",
+                    schema: &StorageSchema::Leaf("u16"),
+                },
+            ]),
+            &StorageSchema::Leaf("bool"),
+        ]);
+        let separate_fields = StorageSchema::Tuple(&[
+            &StorageSchema::Fields(&[StorageField {
+                name: "a",
+                schema: &StorageSchema::Leaf("u8"),
+            }]),
+            &StorageSchema::Fields(&[StorageField {
+                name: "b",
+                schema: &StorageSchema::Leaf("u16"),
+            }]),
+            &StorageSchema::Leaf("bool"),
+        ]);
+
+        assert_eq!(grouped_fields.render(), "(<(a:u8),(b:u16)>,bool)");
+        assert_eq!(separate_fields.render(), "(<(a:u8)>,<(b:u16)>,bool)");
+        assert_ne!(grouped_fields.render(), separate_fields.render());
     }
 }

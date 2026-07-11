@@ -123,23 +123,50 @@ The ordering schema names algorithms, not only shapes. For example, a sequence s
 
 # Ordering schema grammar
 
-# Ordering schema grammar
-
-The ordering schema is rendered into a stable grammar:
+The ordering schema is rendered into a stable, injective grammar. Every
+composite comparison shape occupies one balanced delimited group. Leaf tokens
+and Rust identifiers are non-empty and may not contain grammar characters. The
+shared payload grammar reserves `!`, `(`, `)`, `?`, `;`, `,`, `:`, `<`, `>`,
+`[`, `]`, and `|`. The ordering ID envelope additionally reserves `{` and `}`.
 
 - a leaf is a project-owned comparison token, such as `u64`, `str`, or `unit`;
 - a sequence is `(element)`;
 - an optional value is `?(inner)`;
 - a tuple is `(first,second)`, with `(only,)` for a one-element tuple;
-- named comparison fields are `(name:schema)` entries in comparison order,
-  separated by commas;
+- named comparison fields form one `<...>` group containing `(name:schema)`
+  entries in comparison order, separated by commas;
 - enum variants are enclosed in `[]`, separated by `|`, and contain the variant
   name followed by the payload schema.
 
-Leaf tokens identify comparison semantics rather than Rust type names. Types that use the same comparison may therefore share an ordering token even when their storage identities differ. For example, both `String` and `str` use "str".
+The empty identities remain distinct:
 
+| Declared shape | Schema shape | Render |
+| --- | --- | --- |
+| unit or empty named struct, or an empty named variant, such as `struct S;`, `struct S {}`, or `A {}` | `Fields(&[])` | `<>` |
+| native `()` or a unit variant, such as `A` | `Leaf("unit")` | `unit` |
+| zero-field unnamed struct or variant, such as `struct S();` or `A()` | `Tuple(&[])` | `()` |
+| enum with no variants | `Variants(&[])` | `[]` |
 
-A type combining nested sequences, optionals, tuples, structs, and enums might be:
+The derive preserves declaration shape. Unit and empty named structs use
+`Fields(&[])`, unit variants use `Leaf("unit")`, and zero-field unnamed
+structs and variants use `Tuple(&[])`. This makes `struct S;` distinct from
+`struct S();`, and `A` distinct from `A()`.
+
+The tuple floor covers arities one through twelve, including `(T,)`, in nested
+archived positions. Tuple ordering identity requires only that each element is
+`Orderable`; archived positional comparison separately requires each element to
+provide `ArchivedOrd`. Bare tuples implement neither `Storable` nor `KeyOrd`,
+so they cannot be root keys; derived tuple-struct keys remain supported. Root
+tuple ordering remains deferred with the framed root storage encoding it would
+require.
+
+Leaf tokens identify comparison semantics rather than Rust type names. Types
+that use the same comparison may therefore share an ordering token even when
+their storage identities differ. For example, both `String` and `str` use
+`str`.
+
+A type combining nested sequences, optionals, tuples, structs, and enums might
+be:
 
 ```rust
 struct DispatchKey {
@@ -153,5 +180,5 @@ struct DispatchKey {
 When compared in that field order, its schema is:
 
 ```text
-(tenant:u64),(state:[Pending:unit|Scheduled:(time:u64)|Named:(name:str)]),(fallback:?((u64,str))),(history:((time:u64),(other:str)))
+<(tenant:u64),(state:[Pending:unit|Scheduled:<(time:u64)>|Named:<(name:str)>]),(fallback:?((u64,str))),(history:(<(time:u64),(other:str)>))>
 ```

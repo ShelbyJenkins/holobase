@@ -348,7 +348,9 @@ fn storage_schema_tokens(data: &Data) -> Result<TokenStream2, Error> {
     }
 }
 
-/// Named fields render as `Fields`, unnamed as `Tuple`, unit as empty `Fields`.
+/// Named and unit declarations map to `Fields`; unnamed declarations map to
+/// `Tuple` even when they contain no elements. Consequently, `struct S;` and
+/// `struct S {}` render as `<>`, while `struct S()` renders as `()`.
 fn struct_storage_schema(fields: &Fields) -> TokenStream2 {
     match fields {
         Fields::Named(named) => {
@@ -387,8 +389,8 @@ fn struct_storage_schema(fields: &Fields) -> TokenStream2 {
     }
 }
 
-/// A unit variant renders as `Leaf("unit")`; otherwise it shares the struct
-/// mapping (named -> `Fields`, unnamed -> `Tuple`).
+/// A unit variant renders as `Leaf("unit")`; named variants map to `Fields`
+/// and unnamed variants map to `Tuple`, including an empty `A()` payload.
 fn variant_storage_schema(fields: &Fields) -> TokenStream2 {
     match fields {
         Fields::Unit => quote! {
@@ -418,11 +420,11 @@ fn expand_storable_impl(input: &DeriveInput) -> TokenStream2 {
 
             fn bytes(
                 value: &Self::Input,
-            ) -> ::core::result::Result<Self::Bytes<'_>, ::redbdber::logical::CodecError> {
+            ) -> ::core::result::Result<Self::Bytes<'_>, ::redbdber::logical::CodecErr> {
                 const { ::redbdber::logical::assert_admitted::<#name>() };
 
                 #rkyv::to_bytes::<#rkyv::rancor::Error>(value).map_err(|error| {
-                    ::redbdber::logical::CodecError::new(
+                    ::redbdber::logical::CodecErr::new(
                         ::redbdber::logical::CodecPhase::Bytes,
                         ::std::string::ToString::to_string(&error),
                     )
@@ -431,12 +433,12 @@ fn expand_storable_impl(input: &DeriveInput) -> TokenStream2 {
 
             fn view(
                 bytes: &[u8],
-            ) -> ::core::result::Result<Self::View<'_>, ::redbdber::logical::CodecError> {
+            ) -> ::core::result::Result<Self::View<'_>, ::redbdber::logical::CodecErr> {
                 const { ::redbdber::logical::assert_admitted::<#name>() };
 
                 #rkyv::access::<<#name as #rkyv::Archive>::Archived, #rkyv::rancor::Error>(bytes)
                     .map_err(|error| {
-                        ::redbdber::logical::CodecError::new(
+                        ::redbdber::logical::CodecErr::new(
                             ::redbdber::logical::CodecPhase::View,
                             ::std::string::ToString::to_string(&error),
                         )
@@ -445,9 +447,9 @@ fn expand_storable_impl(input: &DeriveInput) -> TokenStream2 {
 
             fn to_owned(
                 view: Self::View<'_>,
-            ) -> ::core::result::Result<Self::Owned, ::redbdber::logical::CodecError> {
+            ) -> ::core::result::Result<Self::Owned, ::redbdber::logical::CodecErr> {
                 #rkyv::deserialize::<#name, #rkyv::rancor::Error>(view).map_err(|error| {
-                    ::redbdber::logical::CodecError::new(
+                    ::redbdber::logical::CodecErr::new(
                         ::redbdber::logical::CodecPhase::ToOwned,
                         ::std::string::ToString::to_string(&error),
                     )
@@ -488,19 +490,19 @@ fn expand_newtype_storable_impl(input: &DeriveInput) -> Result<TokenStream2, Err
 
             fn bytes(
                 value: &Self::Input,
-            ) -> ::core::result::Result<Self::Bytes<'_>, ::redbdber::logical::CodecError> {
+            ) -> ::core::result::Result<Self::Bytes<'_>, ::redbdber::logical::CodecErr> {
                 <#inner as ::redbdber::logical::Storable>::bytes(&value.#member)
             }
 
             fn view(
                 bytes: &[u8],
-            ) -> ::core::result::Result<Self::View<'_>, ::redbdber::logical::CodecError> {
+            ) -> ::core::result::Result<Self::View<'_>, ::redbdber::logical::CodecErr> {
                 <#inner as ::redbdber::logical::Storable>::view(bytes)
             }
 
             fn to_owned(
                 view: Self::View<'_>,
-            ) -> ::core::result::Result<Self::Owned, ::redbdber::logical::CodecError> {
+            ) -> ::core::result::Result<Self::Owned, ::redbdber::logical::CodecErr> {
                 let field = <#inner as ::redbdber::logical::Storable>::to_owned(view)?;
                 ::core::result::Result::Ok(#construct)
             }
@@ -851,6 +853,9 @@ fn expand_ordering_impls(input: &DeriveInput) -> Result<TokenStream2, Error> {
     })
 }
 
+/// Ordering preserves the same declaration-shape distinction as storage:
+/// named and unit declarations map to `Fields`, while unnamed declarations map
+/// to `Tuple` even when empty.
 fn struct_order_schema(fields: &Fields) -> TokenStream2 {
     match fields {
         Fields::Named(named) => {

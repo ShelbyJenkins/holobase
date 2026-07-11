@@ -1,3 +1,10 @@
+//! RedbDber - Native logical types
+//! =================================
+//!
+//! Defines project-owned root codecs and the audited admission and ordering
+//! floor for supported foreign types. Bare tuples are admitted and ordered only
+//! in nested archived positions, at arities one through twelve.
+
 use super::*;
 
 macro_rules! native_scalar_storage {
@@ -14,17 +21,15 @@ macro_rules! native_scalar_storage {
                     Some(::core::mem::size_of::<$t>())
                 }
 
-                fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecError> {
-                    const { assert_admitted::<Self>() };
+                fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
                     let bytes: Self::Bytes<'_> = (*value).to_le_bytes();
 
                     Ok(bytes)
                 }
 
-                fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecError> {
-                    const { assert_admitted::<Self>() };
+                fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
                     let array: Self::Bytes<'_> = bytes.try_into().map_err(|_| {
-                        CodecError::new(
+                        CodecErr::new(
                             CodecPhase::View,
                             format!(
                                 "expected {} bytes, got {}",
@@ -39,7 +44,7 @@ macro_rules! native_scalar_storage {
                     Ok(value)
                 }
 
-                fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecError> {
+                fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
                     Ok(view)
                 }
             }
@@ -50,6 +55,8 @@ macro_rules! native_scalar_storage {
 
                 const STRUCTURE_CHECK: () = {};
             }
+
+            const _: () = assert_admitted::<$t>();
         )*
     };
 }
@@ -100,15 +107,15 @@ impl Storable for String {
     type View<'a> = &'a str;
     type Bytes<'a> = &'a str;
 
-    fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecError> {
+    fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
         <str as Storable>::bytes(value.as_str())
     }
 
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecError> {
+    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
         <str as Storable>::view(bytes)
     }
 
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecError> {
+    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
         <str as Storable>::to_owned(view)
     }
 }
@@ -118,6 +125,8 @@ unsafe impl RkyvAdmitted for String {
 
     const STRUCTURE_CHECK: () = {};
 }
+
+const _: () = assert_admitted::<String>();
 
 impl Orderable for String {
     const ORDER_SCHEMA: &'static OrderSchema = <str as Orderable>::ORDER_SCHEMA;
@@ -146,16 +155,16 @@ impl Storable for str {
     type View<'a> = &'a str;
     type Bytes<'a> = &'a str;
 
-    fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecError> {
+    fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
         Ok(value)
     }
 
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecError> {
+    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
         ::core::str::from_utf8(bytes)
-            .map_err(|error| CodecError::new(CodecPhase::View, error.to_string()))
+            .map_err(|error| CodecErr::new(CodecPhase::View, error.to_string()))
     }
 
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecError> {
+    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
         Ok(view.to_owned())
     }
 }
@@ -182,22 +191,22 @@ impl Storable for bool {
         Some(1)
     }
 
-    fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecError> {
+    fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
         Ok([u8::from(*value)])
     }
 
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecError> {
+    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
         match bytes {
             [0] => Ok(false),
             [1] => Ok(true),
-            _ => Err(CodecError::new(
+            _ => Err(CodecErr::new(
                 CodecPhase::View,
                 format!("invalid bool byte pattern: {bytes:?}"),
             )),
         }
     }
 
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecError> {
+    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
         Ok(view)
     }
 }
@@ -207,6 +216,8 @@ unsafe impl RkyvAdmitted for bool {
 
     const STRUCTURE_CHECK: () = {};
 }
+
+const _: () = assert_admitted::<bool>();
 
 impl Orderable for bool {
     const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Leaf("bool");
@@ -239,14 +250,14 @@ impl Storable for char {
         Some(3)
     }
 
-    fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecError> {
+    fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
         let [b0, b1, b2, _] = u32::from(*value).to_le_bytes();
         Ok([b0, b1, b2])
     }
 
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecError> {
+    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
         let array: [u8; 3] = bytes.try_into().map_err(|_| {
-            CodecError::new(
+            CodecErr::new(
                 CodecPhase::View,
                 format!("expected 3 bytes, got {}", bytes.len()),
             )
@@ -255,14 +266,14 @@ impl Storable for char {
         let code = u32::from_le_bytes([array[0], array[1], array[2], 0]);
 
         char::from_u32(code).ok_or_else(|| {
-            CodecError::new(
+            CodecErr::new(
                 CodecPhase::View,
                 format!("invalid Unicode scalar value: {code:#x}"),
             )
         })
     }
 
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecError> {
+    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
         Ok(view)
     }
 }
@@ -272,6 +283,8 @@ unsafe impl RkyvAdmitted for char {
 
     const STRUCTURE_CHECK: () = {};
 }
+
+const _: () = assert_admitted::<char>();
 
 impl Orderable for char {
     const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Leaf("char");
@@ -304,22 +317,22 @@ impl Storable for () {
         Some(0)
     }
 
-    fn bytes(_: &Self::Input) -> Result<Self::Bytes<'_>, CodecError> {
+    fn bytes(_: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
         Ok(&[])
     }
 
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecError> {
+    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
         if bytes.is_empty() {
             Ok(())
         } else {
-            Err(CodecError::new(
+            Err(CodecErr::new(
                 CodecPhase::View,
                 format!("expected 0 bytes, got {}", bytes.len()),
             ))
         }
     }
 
-    fn to_owned(_: Self::View<'_>) -> Result<Self::Owned, CodecError> {
+    fn to_owned(_: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
         Ok(())
     }
 }
@@ -329,6 +342,8 @@ unsafe impl RkyvAdmitted for () {
 
     const STRUCTURE_CHECK: () = {};
 }
+
+const _: () = assert_admitted::<()>();
 
 impl Orderable for () {
     const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Leaf("unit");
@@ -361,24 +376,26 @@ impl<const N: usize> Storable for [u8; N] {
         Some(N)
     }
 
-    fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecError> {
+    fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
         Ok(value)
     }
 
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecError> {
+    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
         bytes.try_into().map_err(|_| {
-            CodecError::new(
+            CodecErr::new(
                 CodecPhase::View,
                 format!("expected {} bytes, got {}", N, bytes.len()),
             )
         })
     }
 
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecError> {
+    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
         Ok(*view)
     }
 }
 
+// No eager witness is useful for arrays: archived alignment is inherited
+// from the inline element, which each admitted element checks for itself.
 unsafe impl<T: RkyvAdmitted, const N: usize> RkyvAdmitted for [T; N] {
     const SCHEMA: &'static StorageSchema = &StorageSchema::Array(N as u64, T::SCHEMA);
 
@@ -397,11 +414,7 @@ impl<const N: usize> KeyOrd for [u8; N] {
     }
 }
 
-impl<T, const N: usize> ArchivedOrd for [T; N]
-where
-    T: ArchivedOrd,
-    ::rkyv::Archived<T>: Sized,
-{
+impl<T: ArchivedOrd, const N: usize> ArchivedOrd for [T; N] {
     fn cmp_archived_field(
         a: &::rkyv::Archived<Self>, // &[Archived<T>; N]
         b: &::rkyv::Archived<Self>,
@@ -416,12 +429,103 @@ where
     }
 }
 
+// Tuple payloads are admitted only in archived field position. They intentionally
+// have no Storable or KeyOrd root implementation.
+macro_rules! native_tuple_floor {
+    ($(($($element:ident : $field:tt),+)),+ $(,)?) => {
+        $(
+            unsafe impl<$($element: RkyvAdmitted),+> RkyvAdmitted
+                for ($($element,)+)
+            {
+                const SCHEMA: &'static StorageSchema = &StorageSchema::Tuple(&[
+                    $(<$element as RkyvAdmitted>::SCHEMA),+
+                ]);
+
+                const STRUCTURE_CHECK: () = {
+                    $(assert_admitted::<$element>();)+
+                };
+            }
+
+            impl<$($element: Orderable),+> Orderable for ($($element,)+) {
+                const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Tuple(&[
+                    $(<$element as Orderable>::ORDER_SCHEMA),+
+                ]);
+            }
+
+            // `Archived<Self>` resolves to rkyv's `ArchivedTupleN`; its
+            // fields remain positional.
+            impl<$($element: ArchivedOrd),+> ArchivedOrd for ($($element,)+) {
+                fn cmp_archived_field(
+                    a: &::rkyv::Archived<Self>,
+                    b: &::rkyv::Archived<Self>,
+                ) -> ::core::cmp::Ordering {
+                    $(
+                        match <$element as ArchivedOrd>::cmp_archived_field(
+                            &a.$field,
+                            &b.$field,
+                        ) {
+                            ::core::cmp::Ordering::Equal => {}
+                            ordering => return ordering,
+                        }
+                    )+
+
+                    ::core::cmp::Ordering::Equal
+                }
+            }
+        )+
+    };
+}
+
+// No eager witness is useful for tuples: their archived alignment is the
+// maximum of their inline element alignments, and each element self-checks.
+native_tuple_floor!(
+    (A: 0),
+    (A: 0, B: 1),
+    (A: 0, B: 1, C: 2),
+    (A: 0, B: 1, C: 2, D: 3),
+    (A: 0, B: 1, C: 2, D: 3, E: 4),
+    (A: 0, B: 1, C: 2, D: 3, E: 4, F: 5),
+    (A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6),
+    (A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6, H: 7),
+    (A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6, H: 7, I: 8),
+    (A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6, H: 7, I: 8, J: 9),
+    (
+        A: 0,
+        B: 1,
+        C: 2,
+        D: 3,
+        E: 4,
+        F: 5,
+        G: 6,
+        H: 7,
+        I: 8,
+        J: 9,
+        K: 10
+    ),
+    (
+        A: 0,
+        B: 1,
+        C: 2,
+        D: 3,
+        E: 4,
+        F: 5,
+        G: 6,
+        H: 7,
+        I: 8,
+        J: 9,
+        K: 10,
+        L: 11
+    ),
+);
+
 // T is erased on purpose — a marker's identity must not leak into storage id.
 unsafe impl<T: ?Sized + 'static> RkyvAdmitted for PhantomData<T> {
     const SCHEMA: &'static StorageSchema = &StorageSchema::Leaf("phantom");
 
     const STRUCTURE_CHECK: () = ();
 }
+
+const _: () = assert_admitted::<PhantomData<()>>();
 
 // Container types are not admitted as standalone storage types.
 // They are admitted only as reachable fields of other types. So they are all owned.
@@ -435,15 +539,13 @@ unsafe impl<T: RkyvAdmitted> RkyvAdmitted for Vec<T> {
     };
 }
 
+const _: () = assert_admitted::<Vec<u8>>();
+
 impl<T: Orderable> Orderable for Vec<T> {
     const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Seq(T::ORDER_SCHEMA);
 }
 
-impl<T> ArchivedOrd for Vec<T>
-where
-    T: ArchivedOrd,
-    ::rkyv::Archived<T>: Sized,
-{
+impl<T: ArchivedOrd> ArchivedOrd for Vec<T> {
     fn cmp_archived_field(
         a: &::rkyv::Archived<Self>, // &ArchivedVec<Archived<T>>
         b: &::rkyv::Archived<Self>,
@@ -472,15 +574,13 @@ unsafe impl<T: RkyvAdmitted> RkyvAdmitted for Option<T> {
     };
 }
 
+const _: () = assert_admitted::<Option<u8>>();
+
 impl<T: Orderable> Orderable for Option<T> {
     const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Optional(T::ORDER_SCHEMA);
 }
 
-impl<T> ArchivedOrd for Option<T>
-where
-    T: ArchivedOrd,
-    ::rkyv::Archived<T>: Sized,
-{
+impl<T: ArchivedOrd> ArchivedOrd for Option<T> {
     fn cmp_archived_field(
         a: &::rkyv::Archived<Self>,
         b: &::rkyv::Archived<Self>,

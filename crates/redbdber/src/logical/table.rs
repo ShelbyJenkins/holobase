@@ -1,3 +1,8 @@
+//! RedbDber - Logical table access
+//! =================================
+//!
+//! Provides typed, lazy access to stored bytes through a `Storable` view.
+
 use super::*;
 
 /// Typed, lazy read access over a stored value's bytes.
@@ -10,7 +15,7 @@ impl<'a, S: Storable + ?Sized> StorableAccess<'a, S> {
         Self { guard }
     }
 
-    pub fn view(&self) -> Result<S::View<'_>, CodecError> {
+    pub fn view(&self) -> Result<S::View<'_>, CodecErr> {
         S::view(self.guard.value())
     }
 
@@ -19,7 +24,7 @@ impl<'a, S: Storable + ?Sized> StorableAccess<'a, S> {
         S::view_or_panic(self.guard.value())
     }
 
-    pub fn to_owned(&self) -> Result<S::Owned, CodecError> {
+    pub fn to_owned(&self) -> Result<S::Owned, CodecErr> {
         S::to_owned(self.view()?)
     }
 
