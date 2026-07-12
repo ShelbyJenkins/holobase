@@ -547,7 +547,7 @@ impl<T: Orderable> Orderable for Vec<T> {
 
 impl<T: ArchivedOrd> ArchivedOrd for Vec<T> {
     fn cmp_archived_field(
-        a: &::rkyv::Archived<Self>, // &ArchivedVec<Archived<T>>
+        a: &::rkyv::Archived<Self>,
         b: &::rkyv::Archived<Self>,
     ) -> ::core::cmp::Ordering {
         let (mut ai, mut bi) = (a.as_slice().iter(), b.as_slice().iter());

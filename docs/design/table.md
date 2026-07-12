@@ -63,15 +63,6 @@ We can detect incompatible table definitions but not infer how old data maps to 
 
 A migration should consist of  opening the old version, using its old schema, opens the new version, using its new schema, transforms and copies the records, and removes the old table when migration is complete.
 
-
-
-
-
-
-
-
-
-
 ## Outstanding questions
 
 ### Design decisions to make

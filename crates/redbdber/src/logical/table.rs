@@ -1,9 +1,559 @@
 //! RedbDber - Logical table access
 //! =================================
 //!
-//! Provides typed, lazy access to stored bytes through a `Storable` view.
+//! Adapts logical [`Storable`] and [`KeyOrd`] types to redb's ordinary and
+//! multimap table interfaces. Table identities are const-validated and encode
+//! the stable application name and explicit version into the physical redb
+//! table name. redb's typed open validates persisted column identities, and
+//! returned handles are checked for the requested physical name before they
+//! enter the logical API. Stored bytes remain behind typed access guards.
 
 use super::*;
+
+const MAX_PHYSICAL_TABLE_NAME_LEN: usize = 255;
+
+/// A logical table operation failure.
+#[derive(Debug, thiserror::Error)]
+pub enum TableErr {
+    #[error(transparent)]
+    Codec(#[from] CodecErr),
+    #[error("opened table name mismatch: expected {expected:?}, found {actual:?}")]
+    NameMismatch { expected: String, actual: String },
+    #[error("table {table:?} kind mismatch: expected {expected}, found {actual}")]
+    KindMismatch {
+        table: String,
+        expected: &'static str,
+        actual: &'static str,
+    },
+    #[error(
+        "table {table:?} schema mismatch: expected key {expected_key:?} and value \
+         {expected_value:?}, found key {actual_key:?} and value {actual_value:?}"
+    )]
+    SchemaMismatch {
+        table: String,
+        expected_key: String,
+        actual_key: String,
+        expected_value: String,
+        actual_value: String,
+    },
+    #[error(
+        "table {table:?} type definition {type_name:?} was rejected by redb \
+         (alignment {alignment}, width {width:?})"
+    )]
+    TypeDefinitionChanged {
+        table: String,
+        type_name: String,
+        alignment: usize,
+        width: Option<usize>,
+    },
+    #[error("table operation {operation} failed: {message}")]
+    Backend {
+        operation: &'static str,
+        message: String,
+    },
+}
+
+impl TableErr {
+    fn backend(operation: &'static str, error: impl core::fmt::Display) -> Self {
+        Self::Backend {
+            operation,
+            message: error.to_string(),
+        }
+    }
+}
+
+/// A table's stable application name and explicit physical version.
+///
+/// Declare identities in a `const` so invalid names or versions fail during
+/// compilation. The physical redb name is encoded as `{name}:v{version}`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TableIdentity {
+    physical_name: [u8; MAX_PHYSICAL_TABLE_NAME_LEN],
+    name_len: u8,
+    physical_name_len: u8,
+    version: core::num::NonZeroU64,
+}
+
+impl TableIdentity {
+    /// Maximum encoded table-name length accepted by RedbDber.
+    ///
+    /// This is a project-owned bound for the inline identity representation,
+    /// not a claim about redb's own maximum.
+    pub const MAX_PHYSICAL_NAME_LEN: usize = MAX_PHYSICAL_TABLE_NAME_LEN;
+
+    /// Maximum stable application-name length.
+    ///
+    /// The remaining bytes are reserved for `:v` and the twenty decimal digits
+    /// needed to encode any nonzero `u64` version.
+    pub const MAX_NAME_LEN: usize = Self::MAX_PHYSICAL_NAME_LEN - 2 - 20;
+
+    /// Creates a persistent table identity.
+    ///
+    /// Names must be non-empty ASCII identifiers. The first and last bytes must
+    /// be an ASCII letter, digit, or underscore. Interior bytes may additionally
+    /// be `-` or `.`. Versions begin at one.
+    #[track_caller]
+    pub const fn new(name: &str, version: u64) -> Self {
+        let name_bytes = name.as_bytes();
+
+        if name_bytes.is_empty() {
+            ::const_panic::concat_panic!("\ntable name must not be empty");
+        }
+        if name_bytes.len() > Self::MAX_NAME_LEN {
+            ::const_panic::concat_panic!(
+                "\ntable name exceeds RedbDber's maximum length",
+                "\nname: ",
+                name,
+                "\nlength: ",
+                name_bytes.len(),
+                "\nmaximum length: ",
+                Self::MAX_NAME_LEN,
+            );
+        }
+
+        let first = name_bytes[0];
+        let first_is_valid = (first >= b'a' && first <= b'z')
+            || (first >= b'A' && first <= b'Z')
+            || (first >= b'0' && first <= b'9')
+            || first == b'_';
+        if !first_is_valid {
+            ::const_panic::concat_panic!(
+                "\ntable name must begin with an ASCII letter, digit, or underscore",
+                "\nname: ",
+                name,
+                "\nfirst byte: ",
+                first,
+            );
+        }
+
+        let mut index = 0;
+        while index < name_bytes.len() {
+            let byte = name_bytes[index];
+            let is_valid = (byte >= b'a' && byte <= b'z')
+                || (byte >= b'A' && byte <= b'Z')
+                || (byte >= b'0' && byte <= b'9')
+                || byte == b'_'
+                || byte == b'-'
+                || byte == b'.';
+            if !is_valid {
+                ::const_panic::concat_panic!(
+                    "\ntable name may contain only ASCII letters, digits, '_', '-', and '.'",
+                    "\nname: ",
+                    name,
+                    "\nbyte index: ",
+                    index,
+                    "\nbyte: ",
+                    byte,
+                );
+            }
+            index += 1;
+        }
+
+        let last = name_bytes[name_bytes.len() - 1];
+        if last == b'-' || last == b'.' {
+            ::const_panic::concat_panic!(
+                "\ntable name must not end with '-' or '.'",
+                "\nname: ",
+                name,
+                "\nlast byte: ",
+                last,
+            );
+        }
+
+        let Some(version) = core::num::NonZeroU64::new(version) else {
+            ::const_panic::concat_panic!(
+                "\ntable version must be greater than zero",
+                "\nversion: ",
+                version,
+            );
+        };
+
+        let mut digit_count = 1;
+        let mut remaining = version.get();
+        while remaining >= 10 {
+            digit_count += 1;
+            remaining /= 10;
+        }
+
+        let physical_name_len = name_bytes.len() + 2 + digit_count;
+        let mut physical_name = [0; Self::MAX_PHYSICAL_NAME_LEN];
+
+        index = 0;
+        while index < name_bytes.len() {
+            physical_name[index] = name_bytes[index];
+            index += 1;
+        }
+        physical_name[index] = b':';
+        physical_name[index + 1] = b'v';
+
+        remaining = version.get();
+        let mut digit_index = physical_name_len;
+        while remaining != 0 {
+            digit_index -= 1;
+            physical_name[digit_index] = b'0' + (remaining % 10) as u8;
+            remaining /= 10;
+        }
+
+        Self {
+            physical_name,
+            name_len: name_bytes.len() as u8,
+            physical_name_len: physical_name_len as u8,
+            version,
+        }
+    }
+
+    /// The stable application-assigned portion of this identity.
+    pub fn name(&self) -> &str {
+        core::str::from_utf8(&self.physical_name[..self.name_len as usize])
+            .expect("TableIdentity contains only validated ASCII")
+    }
+
+    /// The explicit physical-table version.
+    pub const fn version(&self) -> u64 {
+        self.version.get()
+    }
+
+    /// The complete name passed to redb.
+    pub fn physical_name(&self) -> &str {
+        core::str::from_utf8(&self.physical_name[..self.physical_name_len as usize])
+            .expect("TableIdentity contains only validated ASCII")
+    }
+
+    fn validate_physical_name(&self, actual: &str) -> Result<(), TableErr> {
+        let expected = self.physical_name();
+        if expected == actual {
+            Ok(())
+        } else {
+            Err(TableErr::NameMismatch {
+                expected: expected.to_owned(),
+                actual: actual.to_owned(),
+            })
+        }
+    }
+}
+
+impl core::fmt::Debug for TableIdentity {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("TableIdentity")
+            .field("name", &self.name())
+            .field("version", &self.version())
+            .field("physical_name", &self.physical_name())
+            .finish()
+    }
+}
+
+impl core::fmt::Display for TableIdentity {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.physical_name())
+    }
+}
+
+/// The persistent definition of an ordinary `K -> V` table.
+pub struct TableDefinition<K: KeyOrd + ?Sized, V: Storable + ?Sized> {
+    identity: TableIdentity,
+    marker: PhantomData<fn() -> (*const K, *const V)>,
+}
+
+impl<K: KeyOrd + ?Sized, V: Storable + ?Sized> TableDefinition<K, V> {
+    pub const fn new(identity: TableIdentity) -> Self {
+        Self {
+            identity,
+            marker: PhantomData,
+        }
+    }
+
+    pub const fn identity(&self) -> &TableIdentity {
+        &self.identity
+    }
+
+    pub fn name(&self) -> &str {
+        self.identity.name()
+    }
+
+    pub const fn version(&self) -> u64 {
+        self.identity.version()
+    }
+
+    pub fn physical_name(&self) -> &str {
+        self.identity.physical_name()
+    }
+
+    /// The persistent redb type name expected for the key column.
+    pub fn key_type_name(&self) -> String {
+        <KeyBytes<K> as ::redb::Value>::type_name()
+            .name()
+            .to_owned()
+    }
+
+    /// The persistent redb type name expected for the value column.
+    pub fn value_type_name(&self) -> String {
+        <ValueBytes<V> as ::redb::Value>::type_name()
+            .name()
+            .to_owned()
+    }
+
+    /// Opens or creates this table and validates its persistent identity.
+    ///
+    /// The typed redb open compares the persisted table kind and key/value type
+    /// names before returning a handle. The returned physical name is checked
+    /// separately before the handle enters the logical API.
+    pub(crate) fn open<'txn>(
+        &self,
+        transaction: &'txn ::redb::WriteTransaction,
+    ) -> Result<Table<'txn, K, V>, TableErr> {
+        let inner = transaction
+            .open_table(self.redb_definition())
+            .map_err(|error| self.open_err(error))?;
+
+        Table::from_redb(*self, inner)
+    }
+
+    fn redb_definition(&self) -> ::redb::TableDefinition<'_, KeyBytes<K>, ValueBytes<V>> {
+        ::redb::TableDefinition::new(self.physical_name())
+    }
+
+    fn validate_redb_table(
+        &self,
+        table: &::redb::Table<'_, KeyBytes<K>, ValueBytes<V>>,
+    ) -> Result<(), TableErr> {
+        self.identity
+            .validate_physical_name(::redb::TableHandle::name(table))
+    }
+
+    fn open_err(&self, error: ::redb::TableError) -> TableErr {
+        match error {
+            ::redb::TableError::TableTypeMismatch { table, key, value } => {
+                if let Err(error) = self.identity.validate_physical_name(&table) {
+                    return error;
+                }
+
+                let expected_key = self.key_type_name();
+                let expected_value = self.value_type_name();
+                let actual_key = key.name().to_owned();
+                let actual_value = value.name().to_owned();
+
+                debug_assert!(
+                    expected_key != actual_key || expected_value != actual_value,
+                    "redb reported a table type mismatch for matching type names"
+                );
+
+                TableErr::SchemaMismatch {
+                    table,
+                    expected_key,
+                    actual_key,
+                    expected_value,
+                    actual_value,
+                }
+            }
+            ::redb::TableError::TableIsMultimap(table) => {
+                if let Err(error) = self.identity.validate_physical_name(&table) {
+                    return error;
+                }
+
+                TableErr::KindMismatch {
+                    table,
+                    expected: "ordinary",
+                    actual: "multimap",
+                }
+            }
+            ::redb::TableError::TypeDefinitionChanged {
+                name,
+                alignment,
+                width,
+            } => TableErr::TypeDefinitionChanged {
+                table: self.physical_name().to_owned(),
+                type_name: name.name().to_owned(),
+                alignment,
+                width,
+            },
+            error => TableErr::backend("open ordinary table", error),
+        }
+    }
+}
+
+impl<K: KeyOrd + ?Sized, V: Storable + ?Sized> Clone for TableDefinition<K, V> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<K: KeyOrd + ?Sized, V: Storable + ?Sized> Copy for TableDefinition<K, V> {}
+
+/// The persistent definition of a `K -> {V}` multimap table.
+pub struct MultimapTableDefinition<K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> {
+    identity: TableIdentity,
+    marker: PhantomData<fn() -> (*const K, *const V)>,
+}
+
+impl<K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> MultimapTableDefinition<K, V> {
+    pub const fn new(identity: TableIdentity) -> Self {
+        Self {
+            identity,
+            marker: PhantomData,
+        }
+    }
+
+    pub const fn identity(&self) -> &TableIdentity {
+        &self.identity
+    }
+
+    pub fn name(&self) -> &str {
+        self.identity.name()
+    }
+
+    pub const fn version(&self) -> u64 {
+        self.identity.version()
+    }
+
+    pub fn physical_name(&self) -> &str {
+        self.identity.physical_name()
+    }
+
+    /// The persistent redb type name expected for the key column.
+    pub fn key_type_name(&self) -> String {
+        <KeyBytes<K> as ::redb::Value>::type_name()
+            .name()
+            .to_owned()
+    }
+
+    /// The persistent redb type name expected for the ordered value column.
+    pub fn value_type_name(&self) -> String {
+        <KeyBytes<V> as ::redb::Value>::type_name()
+            .name()
+            .to_owned()
+    }
+
+    /// Opens or creates this multimap and validates its persistent identity.
+    ///
+    /// The typed redb open compares the persisted table kind and key/value type
+    /// names before returning a handle. The returned physical name is checked
+    /// separately before the handle enters the logical API.
+    pub(crate) fn open<'txn>(
+        &self,
+        transaction: &'txn ::redb::WriteTransaction,
+    ) -> Result<MultimapTable<'txn, K, V>, TableErr> {
+        let inner = transaction
+            .open_multimap_table(self.redb_definition())
+            .map_err(|error| self.open_err(error))?;
+
+        MultimapTable::from_redb(*self, inner)
+    }
+
+    fn redb_definition(&self) -> ::redb::MultimapTableDefinition<'_, KeyBytes<K>, KeyBytes<V>> {
+        ::redb::MultimapTableDefinition::new(self.physical_name())
+    }
+
+    fn validate_redb_table(
+        &self,
+        table: &::redb::MultimapTable<'_, KeyBytes<K>, KeyBytes<V>>,
+    ) -> Result<(), TableErr> {
+        self.identity
+            .validate_physical_name(::redb::MultimapTableHandle::name(table))
+    }
+
+    fn open_err(&self, error: ::redb::TableError) -> TableErr {
+        match error {
+            ::redb::TableError::TableTypeMismatch { table, key, value } => {
+                if let Err(error) = self.identity.validate_physical_name(&table) {
+                    return error;
+                }
+
+                let expected_key = self.key_type_name();
+                let expected_value = self.value_type_name();
+                let actual_key = key.name().to_owned();
+                let actual_value = value.name().to_owned();
+
+                debug_assert!(
+                    expected_key != actual_key || expected_value != actual_value,
+                    "redb reported a multimap type mismatch for matching type names"
+                );
+
+                TableErr::SchemaMismatch {
+                    table,
+                    expected_key,
+                    actual_key,
+                    expected_value,
+                    actual_value,
+                }
+            }
+            ::redb::TableError::TableIsNotMultimap(table) => {
+                if let Err(error) = self.identity.validate_physical_name(&table) {
+                    return error;
+                }
+
+                TableErr::KindMismatch {
+                    table,
+                    expected: "multimap",
+                    actual: "ordinary",
+                }
+            }
+            ::redb::TableError::TypeDefinitionChanged {
+                name,
+                alignment,
+                width,
+            } => TableErr::TypeDefinitionChanged {
+                table: self.physical_name().to_owned(),
+                type_name: name.name().to_owned(),
+                alignment,
+                width,
+            },
+            error => TableErr::backend("open multimap table", error),
+        }
+    }
+}
+
+impl<K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> Clone for MultimapTableDefinition<K, V> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> Copy for MultimapTableDefinition<K, V> {}
+
+impl<S: KeyOrd + ?Sized> KeyBytes<S> {
+    fn encode_bounds<'a, Q, R>(
+        range: &'a R,
+    ) -> Result<
+        (
+            core::ops::Bound<S::Bytes<'a>>,
+            core::ops::Bound<S::Bytes<'a>>,
+        ),
+        CodecErr,
+    >
+    where
+        Q: ?Sized + core::borrow::Borrow<S::Input> + 'a,
+        R: core::ops::RangeBounds<Q>,
+    {
+        let start = match <R as core::ops::RangeBounds<Q>>::start_bound(range) {
+            core::ops::Bound::Included(key) => core::ops::Bound::Included(S::bytes(
+                <Q as core::borrow::Borrow<S::Input>>::borrow(key),
+            )?),
+            core::ops::Bound::Excluded(key) => core::ops::Bound::Excluded(S::bytes(
+                <Q as core::borrow::Borrow<S::Input>>::borrow(key),
+            )?),
+            core::ops::Bound::Unbounded => core::ops::Bound::Unbounded,
+        };
+        let end = match <R as core::ops::RangeBounds<Q>>::end_bound(range) {
+            core::ops::Bound::Included(key) => core::ops::Bound::Included(S::bytes(
+                <Q as core::borrow::Borrow<S::Input>>::borrow(key),
+            )?),
+            core::ops::Bound::Excluded(key) => core::ops::Bound::Excluded(S::bytes(
+                <Q as core::borrow::Borrow<S::Input>>::borrow(key),
+            )?),
+            core::ops::Bound::Unbounded => core::ops::Bound::Unbounded,
+        };
+
+        Ok((start, end))
+    }
+
+    fn byte_bound<B: AsRef<[u8]>>(bound: &core::ops::Bound<B>) -> core::ops::Bound<&[u8]> {
+        match bound {
+            core::ops::Bound::Included(bytes) => core::ops::Bound::Included(bytes.as_ref()),
+            core::ops::Bound::Excluded(bytes) => core::ops::Bound::Excluded(bytes.as_ref()),
+            core::ops::Bound::Unbounded => core::ops::Bound::Unbounded,
+        }
+    }
+}
 
 /// Typed, lazy read access over a stored value's bytes.
 pub struct StorableAccess<'a, S: Storable + ?Sized> {
@@ -11,7 +561,7 @@ pub struct StorableAccess<'a, S: Storable + ?Sized> {
 }
 
 impl<'a, S: Storable + ?Sized> StorableAccess<'a, S> {
-    pub fn new(guard: ::redb::AccessGuard<'a, ValueBytes<S>>) -> Self {
+    pub(crate) fn new(guard: ::redb::AccessGuard<'a, ValueBytes<S>>) -> Self {
         Self { guard }
     }
 
@@ -31,5 +581,312 @@ impl<'a, S: Storable + ?Sized> StorableAccess<'a, S> {
     #[track_caller]
     pub fn to_owned_or_panic(&self) -> S::Owned {
         S::to_owned_or_panic(self.view_or_panic())
+    }
+}
+
+/// Typed, lazy read access over an ordered key or multimap value.
+pub struct KeyAccess<'a, S: KeyOrd + ?Sized> {
+    guard: ::redb::AccessGuard<'a, KeyBytes<S>>,
+}
+
+impl<'a, S: KeyOrd + ?Sized> KeyAccess<'a, S> {
+    pub(crate) fn new(guard: ::redb::AccessGuard<'a, KeyBytes<S>>) -> Self {
+        Self { guard }
+    }
+
+    pub fn view(&self) -> Result<S::View<'_>, CodecErr> {
+        S::view(self.guard.value())
+    }
+
+    #[track_caller]
+    pub fn view_or_panic(&self) -> S::View<'_> {
+        S::view_or_panic(self.guard.value())
+    }
+
+    pub fn to_owned(&self) -> Result<S::Owned, CodecErr> {
+        S::to_owned(self.view()?)
+    }
+
+    #[track_caller]
+    pub fn to_owned_or_panic(&self) -> S::Owned {
+        S::to_owned_or_panic(self.view_or_panic())
+    }
+}
+
+/// A lazy ordinary-table range or full-table iterator.
+pub struct TableRange<'a, K: KeyOrd + ?Sized, V: Storable + ?Sized> {
+    inner: ::redb::Range<'a, KeyBytes<K>, ValueBytes<V>>,
+}
+
+impl<'a, K: KeyOrd + ?Sized, V: Storable + ?Sized> TableRange<'a, K, V> {
+    fn new(inner: ::redb::Range<'a, KeyBytes<K>, ValueBytes<V>>) -> Self {
+        Self { inner }
+    }
+}
+
+impl<'a, K: KeyOrd + ?Sized, V: Storable + ?Sized> Iterator for TableRange<'a, K, V> {
+    type Item = Result<(KeyAccess<'a, K>, StorableAccess<'a, V>), TableErr>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.inner.next().map(|entry| {
+            entry
+                .map(|(key, value)| (KeyAccess::new(key), StorableAccess::new(value)))
+                .map_err(|error| TableErr::backend("iterate", error))
+        })
+    }
+}
+
+impl<'a, K: KeyOrd + ?Sized, V: Storable + ?Sized> DoubleEndedIterator for TableRange<'a, K, V> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.inner.next_back().map(|entry| {
+            entry
+                .map(|(key, value)| (KeyAccess::new(key), StorableAccess::new(value)))
+                .map_err(|error| TableErr::backend("iterate", error))
+        })
+    }
+}
+
+/// A lazy iterator over all ordered values stored for one multimap key.
+pub struct MultimapValues<'a, V: KeyOrd + ?Sized> {
+    inner: ::redb::MultimapValue<'a, KeyBytes<V>>,
+}
+
+impl<'a, V: KeyOrd + ?Sized> MultimapValues<'a, V> {
+    fn new(inner: ::redb::MultimapValue<'a, KeyBytes<V>>) -> Self {
+        Self { inner }
+    }
+}
+
+impl<'a, V: KeyOrd + ?Sized> Iterator for MultimapValues<'a, V> {
+    type Item = Result<KeyAccess<'a, V>, TableErr>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.inner.next().map(|value| {
+            value
+                .map(KeyAccess::new)
+                .map_err(|error| TableErr::backend("iterate multimap values", error))
+        })
+    }
+}
+
+impl<'a, V: KeyOrd + ?Sized> DoubleEndedIterator for MultimapValues<'a, V> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.inner.next_back().map(|value| {
+            value
+                .map(KeyAccess::new)
+                .map_err(|error| TableErr::backend("iterate multimap values", error))
+        })
+    }
+}
+
+/// A lazy multimap range or full-table iterator.
+pub struct MultimapRange<'a, K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> {
+    inner: ::redb::MultimapRange<'a, KeyBytes<K>, KeyBytes<V>>,
+}
+
+impl<'a, K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> MultimapRange<'a, K, V> {
+    fn new(inner: ::redb::MultimapRange<'a, KeyBytes<K>, KeyBytes<V>>) -> Self {
+        Self { inner }
+    }
+}
+
+impl<'a, K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> Iterator for MultimapRange<'a, K, V> {
+    type Item = Result<(KeyAccess<'a, K>, MultimapValues<'a, V>), TableErr>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.inner.next().map(|entry| {
+            entry
+                .map(|(key, values)| (KeyAccess::new(key), MultimapValues::new(values)))
+                .map_err(|error| TableErr::backend("iterate multimap", error))
+        })
+    }
+}
+
+impl<'a, K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> DoubleEndedIterator for MultimapRange<'a, K, V> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.inner.next_back().map(|entry| {
+            entry
+                .map(|(key, values)| (KeyAccess::new(key), MultimapValues::new(values)))
+                .map_err(|error| TableErr::backend("iterate multimap", error))
+        })
+    }
+}
+
+/// Read and write access to an ordinary table in a write transaction.
+pub struct Table<'txn, K: KeyOrd + ?Sized, V: Storable + ?Sized> {
+    inner: ::redb::Table<'txn, KeyBytes<K>, ValueBytes<V>>,
+}
+
+impl<'txn, K: KeyOrd + ?Sized, V: Storable + ?Sized> Table<'txn, K, V> {
+    fn from_redb(
+        definition: TableDefinition<K, V>,
+        inner: ::redb::Table<'txn, KeyBytes<K>, ValueBytes<V>>,
+    ) -> Result<Self, TableErr> {
+        definition.validate_redb_table(&inner)?;
+        Ok(Self { inner })
+    }
+
+    pub fn get(&self, key: &K::Input) -> Result<Option<StorableAccess<'_, V>>, TableErr> {
+        let key = K::bytes(key)?;
+        let value = ::redb::ReadableTable::get(&self.inner, key.as_ref())
+            .map_err(|error| TableErr::backend("get", error))?;
+
+        Ok(value.map(StorableAccess::new))
+    }
+
+    pub fn range<Q, R>(&self, range: R) -> Result<TableRange<'_, K, V>, TableErr>
+    where
+        Q: ?Sized + core::borrow::Borrow<K::Input>,
+        R: core::ops::RangeBounds<Q>,
+    {
+        let (start, end) = KeyBytes::<K>::encode_bounds::<Q, R>(&range)?;
+        let start = KeyBytes::<K>::byte_bound(&start);
+        let end = KeyBytes::<K>::byte_bound(&end);
+        let inner = ::redb::ReadableTable::<KeyBytes<K>, ValueBytes<V>>::range::<
+            <KeyBytes<K> as ::redb::Value>::SelfType<'_>,
+        >(&self.inner, (start, end))
+        .map_err(|error| TableErr::backend("range", error))?;
+
+        Ok(TableRange::new(inner))
+    }
+
+    pub fn iter(&self) -> Result<TableRange<'_, K, V>, TableErr> {
+        let inner = ::redb::ReadableTable::iter(&self.inner)
+            .map_err(|error| TableErr::backend("iterate", error))?;
+
+        Ok(TableRange::new(inner))
+    }
+
+    pub fn first(&self) -> Result<Option<(KeyAccess<'_, K>, StorableAccess<'_, V>)>, TableErr> {
+        let entry = ::redb::ReadableTable::first(&self.inner)
+            .map_err(|error| TableErr::backend("first", error))?;
+
+        Ok(entry.map(|(key, value)| (KeyAccess::new(key), StorableAccess::new(value))))
+    }
+
+    pub fn last(&self) -> Result<Option<(KeyAccess<'_, K>, StorableAccess<'_, V>)>, TableErr> {
+        let entry = ::redb::ReadableTable::last(&self.inner)
+            .map_err(|error| TableErr::backend("last", error))?;
+
+        Ok(entry.map(|(key, value)| (KeyAccess::new(key), StorableAccess::new(value))))
+    }
+
+    pub fn len(&self) -> Result<u64, TableErr> {
+        ::redb::ReadableTableMetadata::len(&self.inner)
+            .map_err(|error| TableErr::backend("len", error))
+    }
+
+    pub fn is_empty(&self) -> Result<bool, TableErr> {
+        ::redb::ReadableTableMetadata::is_empty(&self.inner)
+            .map_err(|error| TableErr::backend("is_empty", error))
+    }
+
+    pub fn insert(
+        &mut self,
+        key: &K::Input,
+        value: &V::Input,
+    ) -> Result<Option<StorableAccess<'_, V>>, TableErr> {
+        let key = K::bytes(key)?;
+        let value = V::bytes(value)?;
+        let previous = self
+            .inner
+            .insert(key.as_ref(), value.as_ref())
+            .map_err(|error| TableErr::backend("insert", error))?;
+
+        Ok(previous.map(StorableAccess::new))
+    }
+
+    pub fn remove(&mut self, key: &K::Input) -> Result<Option<StorableAccess<'_, V>>, TableErr> {
+        let key = K::bytes(key)?;
+        let previous = self
+            .inner
+            .remove(key.as_ref())
+            .map_err(|error| TableErr::backend("remove", error))?;
+
+        Ok(previous.map(StorableAccess::new))
+    }
+}
+
+/// Read and write access to a multimap table in a write transaction.
+pub struct MultimapTable<'txn, K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> {
+    inner: ::redb::MultimapTable<'txn, KeyBytes<K>, KeyBytes<V>>,
+}
+
+impl<'txn, K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> MultimapTable<'txn, K, V> {
+    fn from_redb(
+        definition: MultimapTableDefinition<K, V>,
+        inner: ::redb::MultimapTable<'txn, KeyBytes<K>, KeyBytes<V>>,
+    ) -> Result<Self, TableErr> {
+        definition.validate_redb_table(&inner)?;
+        Ok(Self { inner })
+    }
+
+    pub fn get(&self, key: &K::Input) -> Result<MultimapValues<'_, V>, TableErr> {
+        let key = K::bytes(key)?;
+        let values = ::redb::ReadableMultimapTable::get(&self.inner, key.as_ref())
+            .map_err(|error| TableErr::backend("multimap get", error))?;
+
+        Ok(MultimapValues::new(values))
+    }
+
+    pub fn range<Q, R>(&self, range: R) -> Result<MultimapRange<'_, K, V>, TableErr>
+    where
+        Q: ?Sized + core::borrow::Borrow<K::Input>,
+        R: core::ops::RangeBounds<Q>,
+    {
+        let (start, end) = KeyBytes::<K>::encode_bounds::<Q, R>(&range)?;
+        let start = KeyBytes::<K>::byte_bound(&start);
+        let end = KeyBytes::<K>::byte_bound(&end);
+        let inner = ::redb::ReadableMultimapTable::<KeyBytes<K>, KeyBytes<V>>::range::<
+            <KeyBytes<K> as ::redb::Value>::SelfType<'_>,
+        >(&self.inner, (start, end))
+        .map_err(|error| TableErr::backend("multimap range", error))?;
+
+        Ok(MultimapRange::new(inner))
+    }
+
+    pub fn iter(&self) -> Result<MultimapRange<'_, K, V>, TableErr> {
+        let inner = ::redb::ReadableMultimapTable::iter(&self.inner)
+            .map_err(|error| TableErr::backend("iterate multimap", error))?;
+
+        Ok(MultimapRange::new(inner))
+    }
+
+    pub fn len(&self) -> Result<u64, TableErr> {
+        ::redb::ReadableTableMetadata::len(&self.inner)
+            .map_err(|error| TableErr::backend("multimap len", error))
+    }
+
+    pub fn is_empty(&self) -> Result<bool, TableErr> {
+        ::redb::ReadableTableMetadata::is_empty(&self.inner)
+            .map_err(|error| TableErr::backend("multimap is_empty", error))
+    }
+
+    pub fn insert(&mut self, key: &K::Input, value: &V::Input) -> Result<bool, TableErr> {
+        let key = K::bytes(key)?;
+        let value = V::bytes(value)?;
+
+        self.inner
+            .insert(key.as_ref(), value.as_ref())
+            .map_err(|error| TableErr::backend("multimap insert", error))
+    }
+
+    pub fn remove(&mut self, key: &K::Input, value: &V::Input) -> Result<bool, TableErr> {
+        let key = K::bytes(key)?;
+        let value = V::bytes(value)?;
+
+        self.inner
+            .remove(key.as_ref(), value.as_ref())
+            .map_err(|error| TableErr::backend("multimap remove", error))
+    }
+
+    pub fn remove_all(&mut self, key: &K::Input) -> Result<MultimapValues<'_, V>, TableErr> {
+        let key = K::bytes(key)?;
+        let values = self
+            .inner
+            .remove_all(key.as_ref())
+            .map_err(|error| TableErr::backend("multimap remove_all", error))?;
+
+        Ok(MultimapValues::new(values))
     }
 }

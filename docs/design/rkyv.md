@@ -1,299 +1,193 @@
-# RedbDber Archived Zero-Copy Admission Design
+RedbDber rkyv admission design
 
+# Purpose
 
-## The placement guarantee, and why it is stronger than memory safety
+redb returns the bytes that were stored, but does not guarantee the address at
+which a value will be read. The same bytes may therefore appear at different
+byte offsets across reads.
 
-The storage engine returns the exact bytes that were stored, but it gives no
-per-value contract about the address of the slice it returns. The same stored
-bytes may be handed back at different byte offsets on different reads, in different
-builds, or in production versus testing. A serialized form whose reads depend on
-the alignment of that address would then be able to validate at one offset and
-fail at another — same bytes, different placement, different outcome.
+The direct rkyv path requires reads to be independent of that placement. An
+admitted archived value must be readable from any byte address supported by the
+storage engine.
 
-That is the failure this design rules out. It is not a memory-safety hole: reads
-already go through the serializer's safe, validating access, which inspects the
-actual byte slice at runtime and refuses an unsound read rather than performing
-one. Safe access protects memory safety on its own. What safe access does not
-prevent is *intermittent, placement-dependent* failure — a value that reads
-cleanly in every test because the test offset happened to suit it, and then fails
-in production because a different offset did not. A read that succeeds or fails
-based on where the engine put the bytes is unacceptable on a direct storage path,
-and closing that gap is the entire purpose of the admission design.
+This is stronger than memory safety. rkyv's validating access already rejects an
+unsafe read. Admission instead prevents valid bytes from succeeding at one
+address and failing at another because of alignment.
 
-## Why alignment-1-everywhere is the resolution
+# Placement requirement
 
-The way to make placement irrelevant is to require that every serialized object
-reachable from a stored value can be read from any byte address. A serialized
-graph in which every node needs only byte alignment can be viewed at any offset,
-so the engine's placement can never change whether a read succeeds.
+Every archived object reachable from a stored root must require alignment 1.
 
-The serializer's unaligned configuration is necessary for this but not sufficient
-on its own. It makes the serializer's primitive representations readable from any
-byte offset, but it does not by itself prove anything about a whole graph. A value
-can have a root that reads from any offset while data it points to, stored
-elsewhere in the buffer, still requires stronger alignment — a container's header
-may be byte-aligned while the elements it references are not. A guarantee about the
-root alone is therefore useful but incomplete. What is needed is a guarantee that
-covers the root, every inline sub-object, and every out-of-line object the value
-can reach.
+The pinned rkyv `unaligned` configuration is necessary, but a root alignment
+check alone is not sufficient. A container header may require alignment 1 while
+its elements are stored elsewhere in the archive and require stronger
+alignment.
 
-## How the proof is distributed
-
-The whole-graph guarantee rests on one structural fact and one requirement, and
-falls out of their combination by induction.
-
-The fact is that inline data folds upward. A Rust type is at least as aligned as
-anything stored inline within it, and the serializer stores struct fields, enum
-payloads, and array and tuple elements inline in the serialized parent. So a
-single check that a type's serialized root needs only byte alignment already
-establishes the same for every *inline* serialized sub-object of that type. No
-descent into inline structure is required; the alignment-maximum rule performs
-that descent for free.
-
-The requirement is that out-of-line data is reached only through element types
-that are themselves admitted. Container contents that live elsewhere in the buffer
-— vector elements, boxed targets, string bytes, map and set contents — are reached
-by a relative pointer, and the alignment of the header that holds that pointer says
-nothing about the alignment of what it points to. So each such element type is
-required, by an ordinary bound, to be a member of the path, and every member has
-its own root checked: types that go through the attribute check themselves at their
-own definition, and the foreign floor types are checked by a witness beside their
-declaration.
-
-Put together, over the finite graph of admitted types: if every member's
-serialized root is checked to need only byte alignment, and admitting any container
-requires admitting the element types it reaches out-of-line, then every serialized
-object reachable from an admitted root needs only byte alignment. The base case is
-each leaf's self-check; the inductive step is that a type is safe when its own root
-is safe, which covers its inline data, and its out-of-line element types are
-admitted, which means they too were self-checked. The container declarations supply
-the single-step edge from a container to its element type; the types a user writes
-are terminals that already checked themselves.
-
-## Why the proof is distributed and not central
-
-The natural question is why this is assembled from local checks and membership
-edges instead of one recursive check that walks a type's serialized graph and
-verifies alignment everywhere. The answer is that stable Rust cannot express that
-walk, and the distributed design is the best the language allows.
-
-A single alignment check is inherently inline-only. It reports the alignment of a
-type's own serialized form, which for a container is the alignment of its header —
-a relative pointer and a length, byte-aligned under the unaligned configuration —
-not the alignment of the elements the header points at, which live elsewhere. To
-check those, one must go from the container type to its element type and recurse,
-and two facts make doing that generically impossible.
-
-There is no reflection. Nothing in the language or the serializer yields "the set
-of out-of-line payload types a container points at" as a type-level list one can
-iterate. A vector projects to its element type, a map to its key and value types, a
-box to its target type — these are different projections, one per container, known
-only to that container's author. There is no general trait that surfaces a type's
-out-of-line payloads. So the "extract the element and recurse" step must be written
-once per container, and writing it *is* the container's membership declaration: its
-bound on the element type is the recursion edge.
-
-And the recursion must terminate. Once a container's declaration recurses into its
-element via a membership bound, the chain has to bottom out, which means leaf types
-must carry the membership marker themselves. One cannot cover every leaf with a
-single blanket declaration while special-casing containers, because that is
-specialization, which is not available on stable and would be unsound for this kind
-of alignment reasoning anyway; nor can a blanket declaration be conditioned on an
-alignment predicate, because bounds are trait bounds, not compile-time booleans.
-The alignment fact can only be asserted inside or beside a declaration that already
-exists for a type, so a fixed set of base-case declarations is unavoidable.
-
-A macro does not escape any of this. Expanding a type that has a field of some
-container of some foreign element, the macro holds the tokens for the field type
-but not the definition of the element type, which may live in another crate. It
-cannot open that type and recurse; its only move is to emit a deferred requirement
-and let something resolve it later. The mechanism that resolves deferred per-type
-facts transitively, across independent expansions and across crates, is the trait
-system. Rebuilding that as a hand-rolled naming convention would be strictly worse:
-no coherence, no orphan rules, silent success on a typo, and breakage across crates.
-A macro could instead carry the base cases as token-matched arms, but that trades
-"handle each primitive once by identity" for "anticipate every spelling of each
-primitive," and token matching sees spellings while trait resolution sees identity.
-
-Self-registration is the design that this structure permits. It makes the recursion
-unnecessary for the types a user owns — each self-checks and self-registers, so a
-parent only requires membership and never inspects a child — which removes the
-entire user-facing list. What remains is a fixed floor of foreign base-case types.
-That floor is load-bearing and irreducible, but it does not grow with the domain
-model. The only way to avoid it entirely is to not need the compile-time guarantee
-at all, which is the alternative discussed at the end of this document.
-
-
-## The floor of foreign types
-
-The only hand-written admissions are for types a project does not own and cannot
-annotate: the primitive scalars, the owned string, a small set of containers, and
-the empty phantom marker. This set is fixed and small, and — importantly — it does
-not grow as the domain model grows. Every struct and enum a user writes registers
-itself through the attribute, so the floor is only ever the foreign base cases.
-Its scope is deliberately tied to the storage engine's own value palette, so that
-"what may be nested inside a stored type" is the same question as "what the engine
-stores directly." Widening it beyond that palette is a local change in the runtime
-library — one admission plus, for an out-of-line container, one witness — and the
-attribute never changes.
-
-Each floor admission is an audit claim, and a witness beside it turns the claim
-into a machine-checked one. The witness matters because a foreign type can be
-reached *only* out-of-line: a primitive can appear solely as the element of a
-container and never inlined in any struct, and in that case its alignment would
-otherwise never be forced. The witness forces it regardless.
-
-Whether a witness is meaningful, and how many, depends on how a container's
-serialized contents are laid out. For out-of-line containers, whose header is a
-relative pointer and length whose alignment does not depend on the element type,
-one concrete witness validates the header for all element types, so a single
-witness suffices. For an inline-tagged container, whose payload rides on the
-element's own membership but whose serialized form adds a tag, a concrete witness
-validates the tag's shape. For inline payload-only containers such as fixed arrays
-and tuples, no witness is added at all: the container's serialized alignment is the
-maximum of its payload alignments, which bubbles into any containing root and rides
-on each payload's own self-check, and a concrete witness would prove only a single
-instantiation and give false confidence. The number of tuple sizes admitted mirrors
-the engine's own support for tuple values; it bounds only how large a tuple payload
-may be, not how many fields a struct may have, because a struct's fields are
-required through a where-clause rather than a fixed-size tuple, and where-clauses
-are unbounded.
-
-Types with sharing or interior mutability — reference-counted pointers, weak
-pointers, raw pointers, references, synchronization primitives — are never admitted
-to the floor without a specific, reasoned audit. They are exactly the shapes whose
-placement and aliasing behavior the simple alignment argument does not cover.
-
-## Rejections and the assumption the proof depends on
-
-The proof assumes that a source field type corresponds to its ordinary serialized
-graph. Rkyv provides tools for customing serialization, and it must be rejected by the derive. These should be implemented manually.
-
-Field-level serializer overrides are reject; The macro emits proof for the *ordinary* serialized form, not the the override.
+For example:
 
 ```rust
-rkyv override syntax
+struct Queue {
+    jobs: Vec<Job>,
+}
 ```
 
-Custom serialized representations, serialization controlled outside the attribute, and
-non-owned borrowed designs are rejected for the same reason: each severs the link
-between the source type and the serialized graph the proof reasons about.
+Checking the archived `Queue` covers the inline `Vec<Job>` header. It does not
+by itself cover the out-of-line archived `Job` values.
 
-```rust
-rkyv override syntax
-```
+The rkyv endianness, pointer width, and unaligned settings are part of the
+persistent encoding contract. Changing them is incompatible with existing
+stored data.
 
-Visible alignment overrides are rejected as well. An alignment override on the
-source type cannot be relied upon to reach the serialized layout the proof checks,
-so permitting it would let the self-check describe a layout other than the one being
-stored. Forbidding it keeps the self-check anchored to the actual serialized form.
+# Admission contract
 
-```rust
-rkyv override syntax
-```
+Admission is distributed across the archived type graph:
 
-## Concrete-shape and recursion policy
+- Every admitted type proves that its archived root requires alignment 1.
+- A root alignment check also covers every object stored inline within that
+  root, because a containing type cannot have weaker alignment than an inline
+  member.
+- A container that reaches out-of-line data requires each reachable element,
+  key, value, or target type to be admitted separately.
+- User-defined structs and enums require admission for every field and variant
+  payload type.
 
-A stored type on this path must be a single concrete shape. Payload-owned type
-parameters and const parameters are rejected, because the serialized layout —
-including its alignment — is part of the on-disk format, and a parameter would make
-that layout depend on the instantiation. The eager root check emitted at a type's
-definition must check the actual layout being admitted, and that is only possible
-when the layout is fixed. This restriction applies to a payload's own parameters
-only. It does not reject a concrete type that contains a generic container, because
-that container's instantiation inside a concrete type is itself concrete, and its
-membership reduces through the floor to the admission and witnesses for its element
-and header.
+Together, the local root checks and recursive membership requirements prove that
+every reachable archived object requires only byte alignment.
 
-Recursive types fail closed, and the mechanism is worth understanding because it is
-a consequence of the design rather than a special case bolted on. A recursive type's
-root self-check *passes*: its serialized root inlines a container header, which needs
-only byte alignment. The failure is in membership. The type's admission requires the
-admission of the container it holds, which requires the admission of the type itself,
-and because the membership marker is an ordinary, non-coinductive trait, that is a
-resolution cycle. The declaration compiles in isolation, because its requirement is
-only checked when the declaration is used to satisfy a bound, and the cycle surfaces
-the moment the type is actually stored — used through the codec or nested in another
-admitted type — as a compile-time error. That is the fail-closed behavior wanted.
-A friendlier, targeted diagnostic could be produced by detecting direct
-self-reference during expansion, and supporting genuinely recursive serialized
-graphs later would require a different strategy — an audited recursive marker, a
-cycle-aware derivation, or the runtime aligned-copy path discussed below — because
-each sidesteps the membership graph that makes the simple case fail closed.
+# Admission roles
 
+`RkyvAdmitted` is the unsafe marker for this guarantee. An implementation
+asserts that the archived root and every reachable archived object satisfy the
+placement requirement under RedbDber's pinned rkyv configuration.
 
-## Runtime validation remains mandatory
+`assert_admitted` is the compile-time gate. It checks the archived root alignment
+and evaluates the type's recursive structure check.
 
-The admission gate proves placement independence, not byte validity. It removes the
-engine's placement as a source of read failure; it does not vouch for the bytes
-themselves. Every read still goes through the serializer's safe, validating access,
-which is what catches corruption, truncation, invalid relative pointers, invalid
-enum tags, invalid string data, and schema drift visible to byte checking, as well
-as correct-looking bytes read under the wrong table.
+The derive and attribute macros provide the normal user-facing path:
 
+- `#[redbdber::value]` admits a stored value and provides its root storage
+  implementation.
+- `#[redbdber::key]` provides the same admission and storage behavior, plus
+  ordering.
+- `#[derive(RkyvAdmitted)]` admits a nested type that is not independently stored
+  as a root.
 
-## Status and future work
+A parent requires admission from its children but never implements admission for
+them. Each type owns its own implementation, so trait coherence prevents
+conflicting registrations across crates.
 
-The floor is scoped to the storage engine's value palette. Widening it — boxed
-values, result types, ordered maps and sets — is anticipated and follows the same
-recipe: an admission with a membership bound on each type parameter, plus a header
-witness for out-of-line containers. For example:
+# Derived layout checks
 
-```rust
-unsafe impl<K: RkyvAdmitted, V: RkyvAdmitted> RkyvAdmitted
-    for std::collections::BTreeMap<K, V> {}
-const _: () = assert_root_align_1::<std::collections::BTreeMap<u8, u8>>();
-```
+A derived type emits an eager admission witness at its definition. Invalid
+archived alignment therefore fails during compilation rather than only when the
+type is first read.
 
-Each such widening requires auditing the archived layout of the new type and adding
-a witness for any out-of-line container before it is admitted.
+Derived structs also check that the archived struct size equals the sum of its
+archived field sizes. With alignment 1 there is no padding, so a mismatch means
+the archived layout no longer corresponds to the declared field structure.
+Enums do not use this check because their tag and maximum-payload layout does not
+have the same size identity.
 
-Recursive and generic serialized graphs are out of scope for the current
-compile-time design and would require one of the alternative strategies noted above.
+# Foreign type floor
 
-## Considered alternative: runtime aligned-copy
+Types owned by other crates cannot use RedbDber's attributes. The runtime library
+therefore provides a small audited floor for supported foreign types:
 
-If the fixed floor were judged too high a cost, there is a second stable-Rust design
-that needs no membership marker, no floor, and no emitted bounds, at the price of the
-compile-time guarantee and of unconditional zero-copy. Instead of *proving*
-out-of-line alignment, one can *guarantee* it by placement: copy the engine's bytes
-into an aligned buffer before access. This supports any serializable type, because
-the base alignment is under the reader's control rather than the engine's.
+- integer and floating-point scalars;
+- `bool`, `char`, `()`, `String`, and `PhantomData<T>`;
+- `Vec<T>` and `Option<T>`;
+- fixed arrays;
+- tuples with one through twelve elements.
 
-Zero-copy can be retained for the common case with a hybrid read: attempt a direct
-borrow of the engine's bytes, and if validation rejects it — whether for
-misalignment or for corruption — copy into an aligned buffer and try once more. Valid
-data always ends in success, directly when the engine's offset suited the archive and
-via the copy otherwise; corrupt data fails both attempts and returns an error. The
-outcome is placement-independent, and only cost varies. Under the unaligned
-configuration the overwhelmingly common serialized graph needs only byte alignment
-everywhere, so the direct borrow essentially always succeeds and the copy branch
-almost never fires.
+Generic containers require admission for their contained types. Bare arrays and
+tuples are admitted only as archived members unless they also have a separate
+root storage implementation.
 
-Two honest caveats keep this from being free. The borrowed view type must change if a
-copy can happen, because a borrow of the engine's bytes and a borrow of a local
-aligned buffer have different lifetimes, so the copy path must return an owned or
-copy-on-write handle rather than a bare borrowed reference. And keys hit validating
-access on the hot comparison path, so a key needing stronger-than-byte alignment
-would copy on every comparison — though simple keys almost always need only byte
-alignment and never copy.
+Each foreign admission is an audit claim. Concrete witnesses verify leaf roots
+and container headers where one representative instantiation proves the generic
+header layout. Arrays and tuples do not use representative witnesses because
+their archived alignment depends on their element types; the element admission
+requirements are the relevant proof.
 
-This trades "misalignment is a compile error" for "misalignment is a transparent
-copy," and in exchange deletes the membership marker, the floor, and every emitted
-bound. The chosen design is preferable when the compile-time placement guarantee is
-worth a fixed, small floor; the aligned-copy design is preferable when zero
-hand-written declarations matter more than that guarantee. Recording the trade here
-is deliberate: the floor is a real cost, and the choice to pay it rather than adopt
-the copy is a design decision, not an oversight.
+Types involving sharing, references, raw pointers, synchronization, or interior
+mutability are not admitted without a separate archived-layout audit.
 
-## Outstanding questions
+# Why admission is distributed
 
-### Design decisions to make
+Stable Rust cannot generically inspect a type and enumerate the out-of-line types
+reachable from its archived representation. Each container exposes different
+relationships: a vector has an element type, a map has key and value types, and a
+pointer has a target type.
 
-- **A friendlier recursion diagnostic.** Recursive types currently fail as a
-  membership cycle at the point of storage. Whether the attribute should detect direct
-  self-reference and emit a targeted error instead of leaving the cycle to surface on
-  its own is an open call, weighed against keeping the attribute thin.
+The derive macro can inspect a user-defined field type, but it cannot open foreign
+type definitions or recursively inspect types from another crate. It can only
+emit trait requirements and let trait resolution connect independently defined
+types.
 
-### Research questions to resolve
+A blanket implementation cannot replace the foreign floor. Stable Rust has no
+specialization for excluding containers, and trait bounds cannot be conditioned
+on a compile-time alignment expression. Explicit audited base cases are
+therefore part of the compile-time design.
+
+# Rejected shapes
+
+The derived rkyv path accepts one concrete archived shape. It rejects:
+
+- unions;
+- lifetime parameters;
+- type and const parameters on the admitted user type;
+- custom `#[rkyv(...)]` attributes on the type, variants, or fields;
+- visible `#[repr(align(...))]` overrides.
+
+Custom rkyv attributes and alignment overrides can change the archived subject,
+layout, graph, or bounds without being represented by the derive's proof. Such
+types require a separate manually audited implementation or another storage
+path.
+
+Concrete uses of generic containers remain supported. A field of type `Vec<Job>`
+is concrete even though `Vec<T>` is generic.
+
+Recursive archived graphs are not supported by this admission model. Their
+membership requirements form a trait-resolution cycle and fail closed when the
+type is admitted as a stored root or nested member.
+
+# Runtime validation
+
+Admission proves placement independence, not byte validity. Every read still
+uses rkyv's validating access.
+
+Runtime validation detects malformed or incompatible bytes, including truncated
+archives, invalid relative pointers, invalid enum tags, and invalid archived
+string data. The storage and ordering identities separately detect persistent
+schema mismatches when a table is opened.
+
+# Considered alternative: aligned copy
+
+A runtime alternative is to copy stored bytes into an aligned buffer before
+validation. This removes the admission marker and foreign floor because the
+reader controls the archive's base alignment.
+
+A hybrid implementation could attempt direct access first and copy only after an
+alignment failure. This keeps the common case fast, but changes the read API: a
+view may borrow either redb's bytes or an owned buffer, so it cannot remain a
+simple borrowed archived reference. Keys with stronger alignment could also copy
+on every comparison.
+
+The compile-time admission design is preferred because it preserves a direct
+borrowed view and turns placement-dependent reads into compile errors rather than
+runtime copies.
+
+# Deferred design
+
+The following work is outside the current admission design:
+
+- audited support for additional containers such as boxes, results, maps, and
+  sets
+
+# Outstanding questions
+
+## Design decisions to make
+
+- Whether direct self-reference should produce a targeted macro diagnostic or
+  continue to fail through the trait-resolution cycle.
 
