@@ -1,57 +1,214 @@
 //! Ordering for the key position: redb's `Key` on top of [`Storable`].
 //!
 //! In redb, comparator equality is key identity, so a key's persistent ordering
-//! identity must pin its comparison semantics. RedbDber records that identity by
-//! interpreting [`Orderable::cmp`] with synthetic probes, while ordinary key
-//! comparison interprets the same program over archived values.
+//! identity must pin its comparison semantics. [`Orderable::ORDER_SCHEMA`]
+//! declares that identity, while archived comparison executes the same declared
+//! ordering directly.
 //!
-//! # One program, two interpretations
+//! `STORAGE_ID` encodes exactly what is stored. `ORDER_ID` encodes exactly what
+//! is compared. They intentionally diverge when stored fields are excluded with
+//! `payload` or when comparison order differs from declaration order. Persistent
+//! compatibility requires both identities.
 //!
-//! [`Orderable`] supplies one pure comparison program parameterized by a sealed
-//! [`Mode`](super::order::Mode):
+//! # Roles
 //!
-//! - [`Compare`](super::order::Compare) executes the program against archived
-//!   values and produces `Ordering`.
-//! - [`Record`](super::order::Record) executes every structural branch against
-//!   synthetic probes, validates coverage and variant totality, and produces the
-//!   stable `{ORDER_ID:...}` payload.
+//! [`Orderable`] declares persistent recursive comparison identity.
+//! [`ArchivedOrd`] compares values in archived field position. [`KeyOrd`]
+//! adapts a root [`Storable::View`] to the same order.
 //!
-//! [`KeyOrd`] remains the hidden root-view adapter. Native roots such as `u64`
-//! still compare decoded [`Storable::View`] values, while rkyv-backed roots
-//! delegate their view comparison to the interpreted archived program.
+//! Archived comparison is recursive and short-circuiting. Native roots such as
+//! `u64` may compare decoded root views rather than archived representations.
+//! Root and archived comparison must still define the same logical order.
 //!
-//! Custom types used anywhere in key position are declared with
-//! `#[redbdber::key]`. The generated hidden shape prevents comparison code from
-//! inspecting values or branching on an interpretation mode; only typed fields,
-//! comparison chains, and variant arms are available.
+//! A key newtype delegates `ORDER_SCHEMA` and root comparison to its inner
+//! key. Its wrapper name is absent from `ORDER_ID` because it does not alter
+//! what is compared; nominal distinction comes from the wrapper `STORAGE_ID`.
+//! Newtype mode is root-only and does not generate an archived wrapper or an
+//! [`ArchivedOrd`] implementation.
+//!
+//! # Projection equality
+//!
+//! A key's ordering projection consists of its participating fields in resolved
+//! comparison order, including nested comparison rules, descending direction,
+//! and enum rank. Two stored values are projection-equal when comparison of that
+//! projection returns [`core::cmp::Ordering::Equal`], even if their complete
+//! encodings differ. They are then one logical ordinary-table key or multimap
+//! member.
+//!
+//! A payload field remains in `STORAGE_ID` but is absent from `ORDER_ID`. A
+//! comparison permutation leaves declaration order in `STORAGE_ID` while
+//! `ORDER_ID` records resolved comparison order. This divergence is the intended
+//! separation between stored representation and logical ordered identity.
+//!
+//! Payload fields are primarily useful for multimap members. A multimap member
+//! has no separate value column, so payload stores data alongside the member
+//! without including that data in member identity. For ordinary tables,
+//! non-identifying data should normally live in the value column. Which
+//! ordering-equal key encoding remains stored is unspecified, so key payload
+//! read-back is indeterminate and is not an update channel. Multimap member
+//! payload is effectively write-once; updating it requires removing the logical
+//! member and inserting the replacement, preferably in one write transaction.
+//!
+//! Projection equality depends on redb resolving ordered equality through the
+//! comparator even when the stored bytes differ, without a byte-equality
+//! requirement or byte-inequality shortcut. This is an empirical redb property
+//! pinned by the ordinary-table and multimap integration tests and is therefore
+//! coupled to the selected redb version. A redb dependency upgrade must retain
+//! and pass the unequal-bytes/comparator-equal integration tests before it is
+//! accepted.
+//!
+//! # Persistent grammar
+//!
+//! A leaf is its project-owned token. A sequence is `(inner)`, an optional is
+//! `?(inner)`, and one complete descending child is `~(inner)`. Complete
+//! positional groups render as `(a,b)` or `(a,)`. Reordered or projected
+//! positional groups retain original declaration indices, such as `(1:a,0:b)`
+//! or `(2:a,)`. Named fields render as `<(name:schema),...>` and variants as
+//! `[Name:payload|...]`.
+//!
+//! The empty forms remain distinct: `<>` is an empty named shape, `()` is an
+//! empty positional shape, `[]` is an empty enum, and `unit` is a unit leaf.
+//!
+//! `ORDER_SCHEMA` is compatibility-sensitive persistent identity. Changing its
+//! render is an ordering migration even when storage layout is unchanged.
+//! `#[redbdber::key]` is the documented implementation path. Manual ordering
+//! implementations are unsupported compatibility-sensitive internals.
 
 use super::*;
 
-/// The interpreted ordering program for a key-position type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum OrderSchema {
+    Leaf(&'static str),
+    Seq(&'static OrderSchema),
+    Optional(&'static OrderSchema),
+    Tuple(&'static [&'static OrderSchema]),
+    IndexedTuple(&'static [OrderTupleField]),
+    Fields(&'static [OrderField]),
+    Variants(&'static [OrderVariant]),
+    Desc(&'static OrderSchema),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[doc(hidden)]
+pub struct OrderTupleField {
+    pub index: usize,
+    pub schema: &'static OrderSchema,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[doc(hidden)]
+pub struct OrderField {
+    pub name: &'static str,
+    pub schema: &'static OrderSchema,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[doc(hidden)]
+pub struct OrderVariant {
+    pub name: &'static str,
+    pub schema: &'static OrderSchema,
+}
+
+impl OrderSchema {
+    pub fn render(&self) -> String {
+        match self {
+            Self::Leaf(token) => (*token).to_owned(),
+            Self::Seq(inner) => format!("({})", inner.render()),
+            Self::Optional(inner) => format!("?({})", inner.render()),
+            Self::Tuple(elements) => {
+                let inner = elements
+                    .iter()
+                    .map(|element| element.render())
+                    .collect::<Vec<_>>()
+                    .join(",");
+
+                if elements.len() == 1 {
+                    format!("({inner},)")
+                } else {
+                    format!("({inner})")
+                }
+            }
+            Self::IndexedTuple(fields) => {
+                let inner = fields
+                    .iter()
+                    .map(|field| format!("{}:{}", field.index, field.schema.render()))
+                    .collect::<Vec<_>>()
+                    .join(",");
+
+                if fields.len() == 1 {
+                    format!("({inner},)")
+                } else {
+                    format!("({inner})")
+                }
+            }
+            Self::Fields(fields) => format!(
+                "<{}>",
+                fields
+                    .iter()
+                    .map(|field| format!("({}:{})", field.name, field.schema.render()))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+            Self::Variants(variants) => format!(
+                "[{}]",
+                variants
+                    .iter()
+                    .map(|variant| format!("{}:{}", variant.name, variant.schema.render()))
+                    .collect::<Vec<_>>()
+                    .join("|")
+            ),
+            Self::Desc(inner) => format!("~({})", inner.render()),
+        }
+    }
+}
+
+/// The ordering declaration for a key-position type.
 ///
-/// Implementations must be pure functions of `left`, `right`, and the ordering
-/// combinators. Determinism is the one property the recording interpretation
-/// cannot verify.
-pub trait Orderable: order::__private::OrderShape + 'static {
-    fn cmp<'a, M: order::Mode>(
-        left: order::Key<'a, M, Self>,
-        right: order::Key<'a, M, Self>,
-    ) -> order::Chain<M>;
+/// `ORDER_SCHEMA` describes exactly the recursively compared projection,
+/// including participating children, their resolved precedence and direction,
+/// and enum rank. It excludes payload fields. Its render is the
+/// compatibility-sensitive persistent comparison identity. Implementations are
+/// generated by `#[redbdber::key]` or supplied by the audited native ordering
+/// floor.
+pub trait Orderable: 'static {
+    const ORDER_SCHEMA: &'static OrderSchema;
+}
+
+/// Archived-position capability for logical key comparison.
+#[doc(hidden)]
+pub trait ArchivedOrd: Orderable + RkyvAdmitted {
+    /// Compares the declared ordering projection of two archived values.
+    ///
+    /// All fields participate by default. A key declaration may deliberately
+    /// exclude payload fields from comparison. `Equal` means projection
+    /// equality, not archived-byte equality, so values that differ only in
+    /// payload fields are the same logical redb key or multimap member.
+    ///
+    /// Implementations must be deterministic, total, antisymmetric, and
+    /// transitive. A root [`KeyOrd`] implementation must agree with this
+    /// archived comparison.
+    fn cmp_archived_field(
+        left: &::rkyv::Archived<Self>,
+        right: &::rkyv::Archived<Self>,
+    ) -> core::cmp::Ordering;
 }
 
 /// Hidden adapter used by redb when a type occupies the root key position.
 ///
 /// Routing comparison through [`Storable::View`] keeps native root byte formats
 /// abstract: a native `u64` root compares decoded scalars, while an archived
-/// user key can delegate to the interpreted archived program.
+/// user key delegates to direct archived comparison.
 #[doc(hidden)]
 pub trait KeyOrd: Storable + Orderable {
     fn cmp_view(a: &Self::View<'_>, b: &Self::View<'_>) -> ::core::cmp::Ordering;
 }
 
-/// Key-position counterpart to `ValueBytes`. A separate type is required because
-/// redb exposes one `Value::type_name` per Rust type, while a key carries both a
-/// storage identity and an ordering identity.
+/// Key-position counterpart to `ValueBytes`.
+///
+/// Its redb type name concatenates the complete storage identity with the
+/// complete comparison identity. A separate type is required because redb
+/// exposes one `Value::type_name` per Rust type, while a key requires both.
 #[doc(hidden)]
 pub struct KeyBytes<S: KeyOrd + ?Sized>(PhantomData<fn() -> *const S>);
 
@@ -90,13 +247,28 @@ impl<S: KeyOrd + ?Sized> ::redb::Value for KeyBytes<S> {
     }
 
     fn type_name() -> ::redb::TypeName {
-        let storage = StorageId::new(S::STORAGE_SCHEMA.render()).encoded();
-        let recorded = match order::record_order::<S>() {
-            Ok(recorded) => recorded,
-            Err(error) => panic!("{error}"),
-        };
-        let order = OrderId::new(recorded.render()).encoded();
-        ::redb::TypeName::new(&format!("{storage}{order}"))
+        let storage = StorageId::new(S::STORAGE_SCHEMA.render());
+        let order = OrderId::new(S::ORDER_SCHEMA.render());
+        let encoded = format!("{}{}", storage.encoded(), order.encoded());
+
+        #[cfg(debug_assertions)]
+        {
+            let parsed_storage = StorageId::try_from_encoded(&encoded);
+            let parsed_order = OrderId::try_from_encoded(&encoded);
+
+            debug_assert_eq!(
+                parsed_storage.as_ref(),
+                Some(&storage),
+                "key type name must preserve the exact storage identity segment"
+            );
+            debug_assert_eq!(
+                parsed_order.as_ref(),
+                Some(&order),
+                "key type name must preserve the exact ordering identity segment"
+            );
+        }
+
+        ::redb::TypeName::new(&encoded)
     }
 }
 
@@ -112,7 +284,7 @@ pub struct OrderId(String);
 impl OrderId {
     pub const KEY: &'static str = "ORDER_ID:";
 
-    /// Constructs an ID from a rendered ordering program.
+    /// Constructs an ID from a rendered ordering schema.
     ///
     /// The payload may contain `ORDER_ID:` because braces, not key text,
     /// delimit the envelope. Empty payloads are not identities, and braces are
@@ -127,7 +299,15 @@ impl OrderId {
     }
 
     pub fn encoded(&self) -> String {
-        format!("{{{}{}}}", Self::KEY, &self.0)
+        let encoded = format!("{{{}{}}}", Self::KEY, &self.0);
+
+        debug_assert_eq!(
+            super::storable::StorageId::extract_id_segment(&encoded, Self::KEY),
+            Some(self.0.as_str()),
+            "freshly encoded order id must round-trip through the shared id-envelope parser"
+        );
+
+        encoded
     }
 
     /// Extracts an `OrderId` from a trusted RedbDber type name.
@@ -141,132 +321,5 @@ impl OrderId {
     pub fn try_from_encoded(type_name: &str) -> Option<Self> {
         super::storable::StorageId::extract_id_segment(type_name, Self::KEY)
             .map(|id| Self::new(id.to_owned()))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn order_id_round_trips_representative_payloads() {
-        for payload in [
-            "u8",
-            "<>",
-            "()",
-            "[]",
-            "(u8,)",
-            "<(field:?(u8)),(other:[A:unit|B:(u16,)])>",
-            "<(descending:~(u64)),(custom:!semantic-v2)>",
-            "<(ORDER_ID:u8),(STORAGE_ID:str)>",
-            "schema-\u{03b4}",
-        ] {
-            let id = OrderId::new(payload.to_owned());
-            let encoded = format!("{{{}{payload}}}", OrderId::KEY);
-
-            assert_eq!(id.encoded(), encoded);
-            assert_eq!(OrderId::try_from_encoded(&encoded), Some(id));
-        }
-
-        let id = OrderId::new("x".repeat(4096));
-        let encoded = id.encoded();
-
-        assert_eq!(OrderId::try_from_encoded(&encoded), Some(id));
-    }
-
-    #[test]
-    fn ids_extract_independently_from_complete_type_names() {
-        let storage = StorageId::new("<(STORAGE_ID:u8),(value:string)>".to_owned());
-        let order = OrderId::new("<(ORDER_ID:u8),(value:str)>".to_owned());
-        let generated = format!("{}{}", storage.encoded(), order.encoded());
-        let reversed = format!("{}{}", order.encoded(), storage.encoded());
-        let extended = format!(
-            "{{FUTURE_ID:alpha}}{}{{AUXILIARY_ID:beta:gamma}}{}",
-            storage.encoded(),
-            order.encoded(),
-        );
-
-        for type_name in [generated, reversed, extended] {
-            assert_eq!(
-                StorageId::try_from_encoded(&type_name),
-                Some(storage.clone())
-            );
-            assert_eq!(OrderId::try_from_encoded(&type_name), Some(order.clone()));
-        }
-    }
-
-    #[test]
-    fn id_key_text_inside_payloads_is_not_an_envelope_segment() {
-        let storage = StorageId::new("<(STORAGE_ID:u8),(ORDER_ID:string)>".to_owned());
-        let order = OrderId::new("<(ORDER_ID:u8),(STORAGE_ID:str)>".to_owned());
-        let type_name = format!(
-            "{{FUTURE_ID:STORAGE_ID:shadow:ORDER_ID:shadow}}{}{}",
-            storage.encoded(),
-            order.encoded(),
-        );
-
-        assert_eq!(
-            StorageId::try_from_encoded(&type_name),
-            Some(storage.clone())
-        );
-        assert_eq!(OrderId::try_from_encoded(&type_name), Some(order.clone()));
-        assert_eq!(StorageId::try_from_encoded(&order.encoded()), None);
-        assert_eq!(OrderId::try_from_encoded(&storage.encoded()), None);
-    }
-
-    #[test]
-    fn id_constructors_reject_empty_or_braced_payloads() {
-        for payload in ["", "{", "}", "before{after", "before}after", "{ID:value}"] {
-            assert!(
-                std::panic::catch_unwind(|| StorageId::new(payload.to_owned())).is_err(),
-                "StorageId accepted invalid payload {payload:?}"
-            );
-            assert!(
-                std::panic::catch_unwind(|| OrderId::new(payload.to_owned())).is_err(),
-                "OrderId accepted invalid payload {payload:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn id_extractors_reject_malformed_type_names() {
-        for type_name in [
-            "",
-            "plain",
-            "{",
-            "}",
-            "{}",
-            "{:payload}",
-            "{MISSING_DELIMITER}",
-            "{EMPTY_PAYLOAD:}",
-            "{STORAGE_ID:}",
-            "{ORDER_ID:}",
-            "prefix{STORAGE_ID:u8}",
-            "{STORAGE_ID:u8}suffix",
-            "{STORAGE_ID:u8}between{ORDER_ID:u8}",
-            "{STORAGE_ID:u8",
-            "{STORAGE_ID:u8}}",
-            "}{STORAGE_ID:u8}",
-            "{{STORAGE_ID:u8}}",
-            "{STORAGE_ID:u8{ORDER_ID:u8}}",
-            "{STORAGE_ID:u8}{ORDER_ID:}",
-            "{STORAGE_ID:u8}{MISSING_DELIMITER}",
-            "{FUTURE_ID:valid}{",
-        ] {
-            assert!(
-                std::panic::catch_unwind(|| StorageId::try_from_encoded(type_name)).is_err(),
-                "StorageId accepted malformed type name {type_name:?}"
-            );
-            assert!(
-                std::panic::catch_unwind(|| OrderId::try_from_encoded(type_name)).is_err(),
-                "OrderId accepted malformed type name {type_name:?}"
-            );
-        }
-    }
-
-    #[test]
-    #[should_panic(expected = "type name contains more than one `ORDER_ID:` segment")]
-    fn order_id_rejects_duplicate_segments() {
-        let _ = OrderId::try_from_encoded("{ORDER_ID:u8}{FUTURE_ID:middle}{ORDER_ID:str}");
     }
 }

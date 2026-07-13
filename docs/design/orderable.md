@@ -70,6 +70,18 @@ Ordering is split into three roles .
 
 The root and archived-field distinction is required even for simple types. A `u64` stored as a native root is decoded from RedbDber's little-endian root encoding before comparison. The same `u64` inside an archived struct is compared through rkyv's archived scalar representation.
 
+# Root newtypes
+
+A `#[redbdber::key(newtype)]` root delegates `ORDER_SCHEMA` and root comparison
+through `KeyOrd` to its inner key. Its wrapper name is absent from `ORDER_ID`
+because the wrapper does not alter what is compared. The nominal distinction is
+supplied by the wrapper's `STORAGE_ID`.
+
+`OrderSchema` has no `Newtype` variant. The wrapper does not receive
+`ArchivedOrd` and cannot participate recursively as an archived field. Newtype
+mode is a transparent root adapter over the inner key's root codec and root
+comparator.
+
 # Ordering for native roots
 
 Ordering for supported native roots is defined by RedbDber:
@@ -126,13 +138,18 @@ The ordering schema names algorithms, not only shapes. For example, a sequence s
 The ordering schema is rendered into a stable, injective grammar. Every
 composite comparison shape occupies one balanced delimited group. Leaf tokens
 and Rust identifiers are non-empty and may not contain grammar characters. The
-shared payload grammar reserves `!`, `(`, `)`, `?`, `;`, `,`, `:`, `<`, `>`,
-`[`, `]`, and `|`. The ordering ID envelope additionally reserves `{` and `}`.
+shared payload grammar reserves `!`, `~`, `(`, `)`, `?`, `;`, `,`, `:`, `<`,
+`>`, `[`, `]`, and `|`. The ordering ID envelope additionally reserves `{` and
+`}`.
 
 - a leaf is a project-owned comparison token, such as `u64`, `str`, or `unit`;
 - a sequence is `(element)`;
 - an optional value is `?(inner)`;
-- a tuple is `(first,second)`, with `(only,)` for a one-element tuple;
+- a descending child is `~(inner)`;
+- a positional group in complete declaration order is `(first,second)`, with
+  `(only,)` for one element;
+- a reordered or projected positional group records original source indices,
+  such as `(1:u64,0:str)` or `(0:u64,2:str)`;
 - named comparison fields form one `<...>` group containing `(name:schema)`
   entries in comparison order, separated by commas;
 - enum variants are enclosed in `[]`, separated by `|`, and contain the variant

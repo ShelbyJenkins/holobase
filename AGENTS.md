@@ -178,8 +178,11 @@ enum ThisErr {
 
 # Tests
 
-Do not implement unit or integration tests unless specifically requested.
-
-# Validation by Asserts
-
-Instead of unit tests, compose functionality using debug_asserts so that those cases that need to be proven to fail do so.
+- Public runtime behavior is tested from `crates/redbdber/tests`.
+- Invalid macro input is tested through compile-fail UI fixtures.
+- Internal unit tests are reserved for private algorithms that cannot be observed through a public contract.
+- A contract is tested at one authoritative layer and is not duplicated at lower layers.
+- Persistent storage identities, ordering identities, and physical names use exact golden assertions.
+- redb-dependent semantics use real database integration tests.
+- Debug assertions validate impossible internal states. They do not replace tests of caller-visible behavior.
+- Test-only public APIs and test-only production features are not permitted.

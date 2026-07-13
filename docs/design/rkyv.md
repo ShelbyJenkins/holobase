@@ -63,7 +63,8 @@ placement requirement under RedbDber's pinned rkyv configuration.
 `assert_admitted` is the compile-time gate. It checks the archived root alignment
 and evaluates the type's recursive structure check.
 
-The derive and attribute macros provide the normal user-facing path:
+The derive and ordinary attribute modes provide the normal user-facing archived
+path:
 
 - `#[redbdber::value]` admits a stored value and provides its root storage
   implementation.
@@ -71,6 +72,10 @@ The derive and attribute macros provide the normal user-facing path:
   ordering.
 - `#[derive(RkyvAdmitted)]` admits a nested type that is not independently stored
   as a root.
+
+Newtype mode delegates to an existing root codec and does not derive an archived
+representation for the wrapper. It therefore does not require or produce
+`RkyvAdmitted` for the wrapper.
 
 A parent requires admission from its children but never implements admission for
 them. Each type owns its own implementation, so trait coherence prevents
@@ -190,4 +195,3 @@ The following work is outside the current admission design:
 
 - Whether direct self-reference should produce a targeted macro diagnostic or
   continue to fail through the trait-resolution cycle.
-

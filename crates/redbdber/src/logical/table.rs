@@ -7,6 +7,27 @@
 //! table name. redb's typed open validates persisted column identities, and
 //! returned handles are checked for the requested physical name before they
 //! enter the logical API. Stored bytes remain behind typed access guards.
+//!
+//! Key and multimap-member equality follows the declared ordering projection,
+//! not byte equality. Fields marked `#[redbdber(payload)]` remain serialized,
+//! but values that differ only in those fields address the same ordinary-table
+//! entry or the same multimap member.
+//!
+//! For ordinary tables, non-identifying data should normally live in the value
+//! column. Inserting an ordering-equal key updates that value normally, but redb
+//! does not specify which equal key encoding remains stored. Key payload read-back
+//! is therefore indeterminate and is not an update channel.
+//!
+//! Payload fields are primarily useful for multimap members. A member has no
+//! separate value column, so payload stores data alongside the member without
+//! including that data in its logical identity. Member payload is effectively
+//! write-once: an ordering-equal insert is a no-op. Updating it requires removing
+//! the logical member and inserting its replacement, preferably in one write
+//! transaction.
+//!
+//! A nominal newtype wrapper contributes its identifier to `STORAGE_ID`.
+//! Renaming one therefore causes typed table open to reject the changed storage
+//! identity even when its bytes and delegated `ORDER_ID` are unchanged.
 
 use super::*;
 
@@ -194,6 +215,67 @@ impl TableIdentity {
             remaining /= 10;
         }
 
+        #[cfg(debug_assertions)]
+        {
+            let mut check_index = 0;
+
+            while check_index < name_bytes.len() {
+                debug_assert!(
+                    physical_name[check_index] == name_bytes[check_index],
+                    "physical table-name prefix must preserve the stable application name"
+                );
+                check_index += 1;
+            }
+
+            debug_assert!(
+                physical_name[name_bytes.len()] == b':'
+                    && physical_name[name_bytes.len() + 1] == b'v',
+                "physical table name must place the ':v' delimiter immediately after the stable name"
+            );
+
+            debug_assert!(
+                physical_name[name_bytes.len() + 2] != b'0',
+                "physical table-name version suffix must use canonical decimal without a leading zero"
+            );
+
+            let mut decoded_version = 0u64;
+            check_index = name_bytes.len() + 2;
+
+            while check_index < physical_name_len {
+                let digit = physical_name[check_index];
+
+                debug_assert!(
+                    digit >= b'0' && digit <= b'9',
+                    "physical table-name version suffix must contain only decimal digits"
+                );
+
+                decoded_version = decoded_version * 10 + (digit - b'0') as u64;
+                check_index += 1;
+            }
+
+            debug_assert!(
+                decoded_version == version.get(),
+                "physical table-name version suffix must decode to the stored version"
+            );
+
+            while check_index < Self::MAX_PHYSICAL_NAME_LEN {
+                debug_assert!(
+                    physical_name[check_index] == 0,
+                    "unused physical table-name bytes must remain zero for canonical Eq and Hash"
+                );
+                check_index += 1;
+            }
+        }
+
+        debug_assert!(
+            name_bytes.len() <= u8::MAX as usize,
+            "validated table name length must fit the stored u8 name length"
+        );
+        debug_assert!(
+            physical_name_len <= u8::MAX as usize,
+            "encoded physical table name length must fit the stored u8 physical-name length"
+        );
+
         Self {
             physical_name,
             name_len: name_bytes.len() as u8,
@@ -249,6 +331,12 @@ impl core::fmt::Display for TableIdentity {
 }
 
 /// The persistent definition of an ordinary `K -> V` table.
+///
+/// Keys equal under their ordering projection address one entry. A later
+/// insert with different key payload bytes updates the ordinary value at that
+/// logical key. Which ordering-equal key encoding remains stored is unspecified,
+/// so non-identifying data should live in `V` and key payload read-back must not
+/// be used as an update channel.
 pub struct TableDefinition<K: KeyOrd + ?Sized, V: Storable + ?Sized> {
     identity: TableIdentity,
     marker: PhantomData<fn() -> (*const K, *const V)>,
@@ -380,6 +468,14 @@ impl<K: KeyOrd + ?Sized, V: Storable + ?Sized> Clone for TableDefinition<K, V> {
 impl<K: KeyOrd + ?Sized, V: Storable + ?Sized> Copy for TableDefinition<K, V> {}
 
 /// The persistent definition of a `K -> {V}` multimap table.
+///
+/// Multimap values form an ordered set. Values that differ only in fields
+/// excluded from ordering are one logical member and cannot coexist under the
+/// same key. A payload field is the built-in way to store non-identifying data
+/// alongside a member because there is no separate value column. Member payload
+/// is effectively write-once: an ordering-equal insert does not replace the
+/// stored member encoding. Update it by removing the logical member and inserting
+/// the replacement, preferably in one write transaction.
 pub struct MultimapTableDefinition<K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> {
     identity: TableIdentity,
     marker: PhantomData<fn() -> (*const K, *const V)>,
@@ -584,7 +680,13 @@ impl<'a, S: Storable + ?Sized> StorableAccess<'a, S> {
     }
 }
 
-/// Typed, lazy read access over an ordered key or multimap value.
+/// Typed, lazy read access over one stored ordered key or multimap value.
+///
+/// The guarded bytes are not a canonical representative of every source
+/// value that compares equal under the ordering projection. In particular,
+/// payload read from an ordinary-table key is indeterminate. For a multimap
+/// member, payload changes only after removing the logical member and inserting
+/// its replacement.
 pub struct KeyAccess<'a, S: KeyOrd + ?Sized> {
     guard: ::redb::AccessGuard<'a, KeyBytes<S>>,
 }
@@ -781,6 +883,13 @@ impl<'txn, K: KeyOrd + ?Sized, V: Storable + ?Sized> Table<'txn, K, V> {
             .map_err(|error| TableErr::backend("is_empty", error))
     }
 
+    /// Inserts or replaces the ordinary value at the key's logical identity.
+    ///
+    /// Ordering-equal keys address the same entry even when their encoded bytes
+    /// differ. The previous ordinary value is returned and the new ordinary value
+    /// is stored, but redb does not specify which equal key encoding remains.
+    /// Non-identifying data should therefore live in the value column rather than
+    /// being read back from key payload.
     pub fn insert(
         &mut self,
         key: &K::Input,
@@ -808,6 +917,11 @@ impl<'txn, K: KeyOrd + ?Sized, V: Storable + ?Sized> Table<'txn, K, V> {
 }
 
 /// Read and write access to a multimap table in a write transaction.
+///
+/// Payload fields are primarily useful on multimap members because a member has
+/// no separate value column. An ordering-equal insert does not replace stored
+/// member payload. Remove the logical member and insert its replacement to update
+/// payload, preferably within the same transaction.
 pub struct MultimapTable<'txn, K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> {
     inner: ::redb::MultimapTable<'txn, KeyBytes<K>, KeyBytes<V>>,
 }
@@ -862,6 +976,11 @@ impl<'txn, K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> MultimapTable<'txn, K, V> {
             .map_err(|error| TableErr::backend("multimap is_empty", error))
     }
 
+    /// Inserts a logical member under `key`.
+    ///
+    /// Returns `false` when a new logical member is inserted. Returns `true` when
+    /// an ordering-equal member already exists; that case is a no-op and does not
+    /// replace its payload bytes.
     pub fn insert(&mut self, key: &K::Input, value: &V::Input) -> Result<bool, TableErr> {
         let key = K::bytes(key)?;
         let value = V::bytes(value)?;
@@ -871,6 +990,12 @@ impl<'txn, K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> MultimapTable<'txn, K, V> {
             .map_err(|error| TableErr::backend("multimap insert", error))
     }
 
+    /// Removes the logical member identified by `value` under `key`.
+    ///
+    /// An ordering-equal representation identifies the member even when its
+    /// encoded payload bytes differ. Returns `true` when a member was removed and
+    /// `false` when none was present. To update payload, remove and reinsert the
+    /// replacement in the same write transaction.
     pub fn remove(&mut self, key: &K::Input, value: &V::Input) -> Result<bool, TableErr> {
         let key = K::bytes(key)?;
         let value = V::bytes(value)?;
@@ -890,3 +1015,6 @@ impl<'txn, K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> MultimapTable<'txn, K, V> {
         Ok(MultimapValues::new(values))
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -17,6 +17,11 @@
 //!   `assert_admitted::<member>()` calls in `STRUCTURE_CHECK`, then emit the
 //!   eager root witness and, for structs, the size-sum cross-check.
 //!   `#[redbdber::value]` also emits the root [`Storable`] impl.
+//!
+//! Structurally derived roots omit their Rust type name from `STORAGE_ID`.
+//! Newtype-mode roots are the deliberate exception: the wrapper identifier is
+//! part of nominal storage identity even though the encoded bytes are exactly
+//! the inner root bytes.
 
 use super::*;
 
@@ -66,7 +71,7 @@ pub trait Storable: 'static {
     /// Caller-facing payload: what `insert`/`get` traffic in. With no codec
     /// wrapper in the design this is always `Self` today; it stays an
     /// associated type so a future type-level tag (versioning, an
-    /// aligned-copy opt-in) can split the stored spec from the payload
+    /// aligned-copy opt-in) can split the stored type from the payload
     /// without changing the table API.
     type Input: ?Sized + 'static;
     type Owned: 'static;
@@ -348,7 +353,15 @@ impl StorageId {
     }
 
     pub fn encoded(&self) -> String {
-        format!("{{{}{}}}", Self::KEY, &self.0)
+        let encoded = format!("{{{}{}}}", Self::KEY, &self.0);
+
+        debug_assert_eq!(
+            Self::extract_id_segment(&encoded, Self::KEY),
+            Some(self.0.as_str()),
+            "freshly encoded storage id must round-trip through the shared id-envelope parser"
+        );
+
+        encoded
     }
 
     /// Extracts a `StorageId` from a trusted RedbDber type name.
@@ -422,232 +435,5 @@ impl StorageId {
         }
 
         id
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn storage_id_round_trips_representative_payloads() {
-        for payload in [
-            "u8",
-            "<>",
-            "()",
-            "[]",
-            "(u8,)",
-            "<(field:?(u8)),(other:[A:unit|B:(u16,)])>",
-            "<(STORAGE_ID:u8),(ORDER_ID:string)>",
-            "schema-\u{03b4}",
-        ] {
-            let id = StorageId::new(payload.to_owned());
-            let encoded = format!("{{{}{payload}}}", StorageId::KEY);
-
-            assert_eq!(id.encoded(), encoded);
-            assert_eq!(StorageId::try_from_encoded(&encoded), Some(id));
-        }
-
-        let id = StorageId::new("x".repeat(4096));
-        let encoded = id.encoded();
-
-        assert_eq!(StorageId::try_from_encoded(&encoded), Some(id));
-    }
-
-    #[test]
-    fn storage_id_returns_none_for_well_formed_nonmatching_segments() {
-        assert_eq!(
-            StorageId::try_from_encoded(concat!(
-                "{ORDER_ID:<(field:u8)>}",
-                "{FUTURE_ID:STORAGE_ID:shadow}",
-                "{STORAGE_ID_EXTRA:near-miss}",
-                "{XSTORAGE_ID:near-miss}",
-            )),
-            None
-        );
-    }
-
-    #[test]
-    #[should_panic(expected = "type name contains more than one `STORAGE_ID:` segment")]
-    fn storage_id_rejects_duplicate_segments() {
-        let _ = StorageId::try_from_encoded("{STORAGE_ID:u8}{FUTURE_ID:middle}{STORAGE_ID:string}");
-    }
-
-    #[test]
-    fn storage_schema_render_goldens() {
-        assert_eq!(
-            StorageSchema::Fields(&[
-                StorageField {
-                    name: "a",
-                    schema: &StorageSchema::Leaf("u8"),
-                },
-                StorageField {
-                    name: "b",
-                    schema: &StorageSchema::Leaf("string"),
-                },
-            ])
-            .render(),
-            "<(a:u8),(b:string)>"
-        );
-        assert_eq!(
-            StorageSchema::Array(
-                4,
-                &StorageSchema::Fields(&[StorageField {
-                    name: "item",
-                    schema: &StorageSchema::Leaf("u8"),
-                }]),
-            )
-            .render(),
-            "(<(item:u8)>;4)"
-        );
-        assert_eq!(
-            StorageSchema::Newtype("UserId", &StorageSchema::Leaf("u64")).render(),
-            "!UserId(u64)"
-        );
-
-        let empty_fields = StorageSchema::Fields(&[]).render();
-        let unit = StorageSchema::Leaf("unit").render();
-        let empty_tuple = StorageSchema::Tuple(&[]).render();
-        let empty_variants = StorageSchema::Variants(&[]).render();
-
-        assert_eq!(empty_fields, "<>");
-        assert_eq!(unit, "unit");
-        assert_eq!(empty_tuple, "()");
-        assert_eq!(empty_variants, "[]");
-        assert_eq!(
-            StorageId::new(empty_fields.clone()).encoded(),
-            "{STORAGE_ID:<>}"
-        );
-        assert_ne!(empty_fields, unit);
-        assert_ne!(empty_fields, empty_tuple);
-        assert_ne!(empty_fields, empty_variants);
-        assert_ne!(unit, empty_tuple);
-        assert_ne!(unit, empty_variants);
-        assert_ne!(empty_tuple, empty_variants);
-
-        assert_eq!(
-            StorageSchema::Variants(&[
-                StorageVariant {
-                    name: "Unit",
-                    schema: &StorageSchema::Leaf("unit"),
-                },
-                StorageVariant {
-                    name: "EmptyTuple",
-                    schema: &StorageSchema::Tuple(&[]),
-                },
-                StorageVariant {
-                    name: "EmptyFields",
-                    schema: &StorageSchema::Fields(&[]),
-                },
-            ])
-            .render(),
-            "[Unit:unit|EmptyTuple:()|EmptyFields:<>]"
-        );
-    }
-
-    #[test]
-    fn storage_tuple_render_goldens() {
-        let sequence = StorageSchema::List(&StorageSchema::Leaf("u8")).render();
-        let one_tuple = <(u8,) as RkyvAdmitted>::SCHEMA.render();
-
-        assert_eq!(sequence, "(u8)");
-        assert_eq!(one_tuple, "(u8,)");
-        assert_ne!(sequence, one_tuple);
-        assert_eq!(
-            <(
-                u8, u16, u32, u64, u128, i8, i16, i32, i64, i128, bool, char,
-            ) as RkyvAdmitted>::SCHEMA
-                .render(),
-            "(u8,u16,u32,u64,u128,i8,i16,i32,i64,i128,bool,char)"
-        );
-    }
-
-    #[test]
-    fn storage_nested_render_golden() {
-        assert_eq!(
-            StorageSchema::Tuple(&[
-                &StorageSchema::Fields(&[StorageField {
-                    name: "a",
-                    schema: &StorageSchema::Leaf("u8"),
-                }]),
-                &StorageSchema::Optional(&StorageSchema::Fields(&[StorageField {
-                    name: "b",
-                    schema: &StorageSchema::Leaf("u16"),
-                }])),
-                &StorageSchema::List(&StorageSchema::Fields(&[StorageField {
-                    name: "c",
-                    schema: &StorageSchema::Leaf("string"),
-                }])),
-                &StorageSchema::Variants(&[StorageVariant {
-                    name: "V",
-                    schema: &StorageSchema::Fields(&[StorageField {
-                        name: "d",
-                        schema: &StorageSchema::Leaf("bool"),
-                    }]),
-                }]),
-            ])
-            .render(),
-            "(<(a:u8)>,?(<(b:u16)>),(<(c:string)>),[V:<(d:bool)>])"
-        );
-    }
-
-    #[test]
-    fn storage_fields_do_not_collide_with_tuple_structure() {
-        let list_of_fields = StorageSchema::List(&StorageSchema::Fields(&[
-            StorageField {
-                name: "a",
-                schema: &StorageSchema::Leaf("u8"),
-            },
-            StorageField {
-                name: "b",
-                schema: &StorageSchema::Leaf("u16"),
-            },
-        ]));
-        let tuple_of_fields = StorageSchema::Tuple(&[
-            &StorageSchema::Fields(&[StorageField {
-                name: "a",
-                schema: &StorageSchema::Leaf("u8"),
-            }]),
-            &StorageSchema::Fields(&[StorageField {
-                name: "b",
-                schema: &StorageSchema::Leaf("u16"),
-            }]),
-        ]);
-
-        assert_eq!(list_of_fields.render(), "(<(a:u8),(b:u16)>)");
-        assert_eq!(tuple_of_fields.render(), "(<(a:u8)>,<(b:u16)>)");
-        assert_ne!(list_of_fields.render(), tuple_of_fields.render());
-    }
-
-    #[test]
-    fn storage_fields_do_not_flatten_inside_tuples() {
-        let grouped_fields = StorageSchema::Tuple(&[
-            &StorageSchema::Fields(&[
-                StorageField {
-                    name: "a",
-                    schema: &StorageSchema::Leaf("u8"),
-                },
-                StorageField {
-                    name: "b",
-                    schema: &StorageSchema::Leaf("u16"),
-                },
-            ]),
-            &StorageSchema::Leaf("bool"),
-        ]);
-        let separate_fields = StorageSchema::Tuple(&[
-            &StorageSchema::Fields(&[StorageField {
-                name: "a",
-                schema: &StorageSchema::Leaf("u8"),
-            }]),
-            &StorageSchema::Fields(&[StorageField {
-                name: "b",
-                schema: &StorageSchema::Leaf("u16"),
-            }]),
-            &StorageSchema::Leaf("bool"),
-        ]);
-
-        assert_eq!(grouped_fields.render(), "(<(a:u8),(b:u16)>,bool)");
-        assert_eq!(separate_fields.render(), "(<(a:u8)>,<(b:u16)>,bool)");
-        assert_ne!(grouped_fields.render(), separate_fields.render());
     }
 }

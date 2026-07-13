@@ -51,6 +51,10 @@ A table is created only when no physical table with the requested name exists.
 
 A matching table name opens a table and the on disk key and values are compared with the defined key, value, ordering, or kind information, and differences create an error rather than a new table.
 
+Renaming a nominal newtype changes its `STORAGE_ID`, so opening an existing typed
+table through the renamed wrapper fails with a schema mismatch. Its bytes and,
+for a key newtype, its `ORDER_ID` may remain unchanged.
+
 # Migrations
 
 Users are responsible for migration between table versions.
@@ -73,5 +77,4 @@ A migration should consist of  opening the old version, using its old schema, op
   evidence-based batch sizes.
 
 
- 
  

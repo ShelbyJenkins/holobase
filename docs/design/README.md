@@ -63,6 +63,8 @@ record. It then reads the catalog entry in the same write transaction.
 
 ## Compatibility model
 
+Rust type names are normally absent from structural storage identity. Nominal
+newtype wrappers deliberately include their wrapper identifier.
 
 ## Invariants
 

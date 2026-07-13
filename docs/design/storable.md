@@ -95,11 +95,45 @@ All of these(except floats) are also usable as a key. These implementations are 
 
 # Nominal newtypes with transparent encoding
 
-A native newtype reuses the wrapped type's byte encoding, borrowed view, owned conversion, and fixed width. Its storage identity remains nominal: the newtype's stable name wraps the inner type's storage schema.
+`#[redbdber::value(newtype)]` defines a nominal root wrapper around exactly one
+owned `Storable` field. The wrapper reuses the inner type's byte encoding,
+borrowed view, owned conversion, and fixed width. The wrapper itself is not
+archived as the root representation.
 
-Consequently, `UserId(u64)` and `OrderId(u64)` use the same stored bytes but have different storage identities Renaming either newtype is a persistent schema change.
+Its storage identity remains nominal. The wrapper's stable Rust identifier wraps
+the inner storage schema:
 
-Unlike other types that implement `Storable`, a wrapper's Rust name is part of it's persistent storage identity.
+```text
+!name(inner)
+```
+
+For example:
+
+```rust
+#[redbdber::value(newtype)]
+struct UserId(u64);
+
+#[redbdber::value(newtype)]
+struct OrderId(u64);
+```
+
+Both types use the same bytes as `u64`, but their storage schemas are distinct:
+
+```text
+!UserId(u64)
+!OrderId(u64)
+```
+
+Renaming either wrapper is therefore a persistent storage-schema change. This is
+an intentional exception to structurally derived structs and enums, whose Rust
+type names are not part of storage identity. The newtype's sole field name and
+Rust memory layout are not part of the identity.
+
+`#[redbdber::key(newtype)]` applies the same nominal storage behavior and
+delegates ordering to the inner key. Its `ORDER_ID` is the inner key's
+`ORDER_ID`, because the wrapper does not alter comparison semantics. Two key
+newtypes around the same inner key therefore share an ordering identity but
+remain different persistent key types through their nominal `STORAGE_ID`.
 
 # Archived storage
 
@@ -111,17 +145,25 @@ The rkyv serializer configuration is part of the persistent encoding contract. C
 
 # Storage identity
 
+`STORAGE_ID` encodes exactly what is stored. For a structural archived value it
+includes every stored field in declaration shape, including fields excluded
+from comparison with `payload`. Comparison precedence and descending direction
+also leave storage identity unchanged. Ordering annotations are not storage
+annotations and do not alter encoding or `STORAGE_ID`.
+
 The storage identity of a type must be stable and any changes must be detected:
 
 * Generated at compile time from the payload’s declared persistent structure and recursively from every type reached through its fields..
-  * It is not versioned, manually named, or derived from Rust type names; The type names in the code can be renamed and still produce the same identity.
+  * It is not versioned or manually named. Structural root identities do not contain Rust type names; nominal newtypes deliberately contain their wrapper identifier.
   * It schema, not Rust memory layout. It must not depend on field offsets, padding, enum layout, compiler version, target architecture, or any other toolchain-specific detail. This makes the identity deterministic across toolchains: the same declared schema under the same encoding must produce the same storage identity wherever the library is built.
   * This is a persistent format: once stored we cannot change how they are generated. This commits the project to the algorithm that produced it.
 * The derived identity must change whenever the schema is added to, removed from, reordered, or structurally changed, including when that change occurs in any nested type reached through fields.
-* Stored as part of it's `type_name`.
+* Stored as part of its `type_name`.
 * Changes cannot be detected at compile time, so they will be detected and returned as errors on database open.
 
-Struct and enum type names are are *not* present. Renaming a type does not change compatibility.
+Structurally derived struct and enum type names are *not* present. Renaming one
+does not change compatibility. A nominal newtype is the deliberate exception:
+renaming its wrapper changes storage identity.
 
 Named fields, variant names, and their order *are* present. They preserve logical meaning when two components have the same representation. Their order is declaration order, not alphabetical order.
 
@@ -197,22 +239,6 @@ has:
 
 ```text
 <(name:string),(my_struct:<(time:u64),(other:string)>)>
-```
-
-## Newtypes
-
-A nominal newtype wraps an existing root implementation, whether native or
-custom. Its stable name is part of its persistent identity because the name is
-semantically significant for this form.
-
-```text
-!name(storage-id)
-```
-
-For `MyType(u8)`:
-
-```text
-!MyType(u8)
 ```
 
 # redb feature incompatibility
