@@ -1,11 +1,17 @@
 //! RedbDber - Native logical types
 //! =================================
 //!
-//! Defines project-owned root codecs and the audited admission and ordering
-//! floor for supported foreign types. Bare tuples are admitted and ordered only
-//! in nested archived positions, at arities one through twelve.
+//! Defines project-owned root codecs and the audited admission and interpreted
+//! ordering floor for supported foreign types. Bare tuples are admitted and
+//! ordered only in nested archived positions, at arities one through twelve.
 
-use super::*;
+use super::{
+    order::__private::{
+        ArchivedOrd, Chain, Compare, Declared, Field, Key, Mode, OrderShape, ProbeSide, Record,
+        RecordOnlyLeaf, Whole,
+    },
+    *,
+};
 
 macro_rules! native_scalar_storage {
     ($($t:ty),* $(,)?) => {
@@ -61,24 +67,41 @@ macro_rules! native_scalar_storage {
     };
 }
 
+macro_rules! native_leaf_order {
+    ($t:ty, $token:expr, $compare:expr) => {
+        impl OrderShape for $t {
+            type Probe<'a, M: Mode>
+                = Whole<'a, M, Self>
+            where
+                Self: 'a;
+
+            const DECLARED: Declared = Declared::Leaf;
+
+            fn record_probe(side: ProbeSide) -> Key<'static, Record, Self> {
+                Whole::from_side(side)
+            }
+        }
+
+        impl Orderable for $t {
+            fn cmp<'a, M: Mode>(left: Key<'a, M, Self>, right: Key<'a, M, Self>) -> Chain<M> {
+                left.cmp_leaf(&right, $token, $compare)
+            }
+        }
+
+        impl ArchivedOrd for $t {
+            fn compare_probe<'a>(value: &'a ::rkyv::Archived<Self>) -> Key<'a, Compare, Self> {
+                Whole::from_archived(value)
+            }
+        }
+    };
+}
+
 macro_rules! native_scalar_order {
     ($($t:ty),* $(,)?) => {
         native_scalar_storage!($($t),*);
 
         $(
-            impl Orderable for $t {
-                const ORDER_SCHEMA: &'static OrderSchema =
-                    &OrderSchema::Leaf(stringify!($t));
-            }
-
-            impl ArchivedOrd for $t {
-                fn cmp_archived_field(
-                    a: &::rkyv::Archived<Self>,
-                    b: &::rkyv::Archived<Self>,
-                ) -> ::core::cmp::Ordering {
-                    a.cmp(b)
-                }
-            }
+            native_leaf_order!($t, stringify!($t), |left, right| left.cmp(right));
 
             impl KeyOrd for $t {
                 fn cmp_view(
@@ -128,22 +151,13 @@ unsafe impl RkyvAdmitted for String {
 
 const _: () = assert_admitted::<String>();
 
-impl Orderable for String {
-    const ORDER_SCHEMA: &'static OrderSchema = <str as Orderable>::ORDER_SCHEMA;
-}
+native_leaf_order!(String, "str", |left, right| {
+    left.as_bytes().cmp(right.as_bytes())
+});
 
 impl KeyOrd for String {
     fn cmp_view(a: &Self::View<'_>, b: &Self::View<'_>) -> ::core::cmp::Ordering {
         <str as KeyOrd>::cmp_view(a, b)
-    }
-}
-
-impl ArchivedOrd for String {
-    fn cmp_archived_field(
-        a: &::rkyv::Archived<Self>,
-        b: &::rkyv::Archived<Self>,
-    ) -> ::core::cmp::Ordering {
-        a.as_bytes().cmp(b.as_bytes())
     }
 }
 
@@ -169,8 +183,23 @@ impl Storable for str {
     }
 }
 
+impl OrderShape for str {
+    type Probe<'a, M: Mode>
+        = RecordOnlyLeaf<M>
+    where
+        Self: 'a;
+
+    const DECLARED: Declared = Declared::Leaf;
+
+    fn record_probe(side: ProbeSide) -> Key<'static, Record, Self> {
+        RecordOnlyLeaf::from_side(side)
+    }
+}
+
 impl Orderable for str {
-    const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Leaf("str");
+    fn cmp<'a, M: Mode>(left: Key<'a, M, Self>, right: Key<'a, M, Self>) -> Chain<M> {
+        left.cmp(&right, "str")
+    }
 }
 
 impl KeyOrd for str {
@@ -219,18 +248,7 @@ unsafe impl RkyvAdmitted for bool {
 
 const _: () = assert_admitted::<bool>();
 
-impl Orderable for bool {
-    const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Leaf("bool");
-}
-
-impl ArchivedOrd for bool {
-    fn cmp_archived_field(
-        a: &::rkyv::Archived<Self>,
-        b: &::rkyv::Archived<Self>,
-    ) -> ::core::cmp::Ordering {
-        a.cmp(b)
-    }
-}
+native_leaf_order!(bool, "bool", |left, right| left.cmp(right));
 
 impl KeyOrd for bool {
     fn cmp_view(a: &Self::View<'_>, b: &Self::View<'_>) -> ::core::cmp::Ordering {
@@ -286,18 +304,7 @@ unsafe impl RkyvAdmitted for char {
 
 const _: () = assert_admitted::<char>();
 
-impl Orderable for char {
-    const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Leaf("char");
-}
-
-impl ArchivedOrd for char {
-    fn cmp_archived_field(
-        a: &::rkyv::Archived<Self>,
-        b: &::rkyv::Archived<Self>,
-    ) -> ::core::cmp::Ordering {
-        a.cmp(b)
-    }
-}
+native_leaf_order!(char, "char", |left, right| left.cmp(right));
 
 impl KeyOrd for char {
     fn cmp_view(a: &Self::View<'_>, b: &Self::View<'_>) -> ::core::cmp::Ordering {
@@ -345,18 +352,7 @@ unsafe impl RkyvAdmitted for () {
 
 const _: () = assert_admitted::<()>();
 
-impl Orderable for () {
-    const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Leaf("unit");
-}
-
-impl ArchivedOrd for () {
-    fn cmp_archived_field(
-        _a: &::rkyv::Archived<Self>,
-        _b: &::rkyv::Archived<Self>,
-    ) -> ::core::cmp::Ordering {
-        ::core::cmp::Ordering::Equal
-    }
-}
+native_leaf_order!((), "unit", |_left, _right| ::core::cmp::Ordering::Equal);
 
 impl KeyOrd for () {
     fn cmp_view(_a: &Self::View<'_>, _b: &Self::View<'_>) -> ::core::cmp::Ordering {
@@ -404,8 +400,29 @@ unsafe impl<T: RkyvAdmitted, const N: usize> RkyvAdmitted for [T; N] {
     };
 }
 
-impl<T: Orderable, const N: usize> Orderable for [T; N] {
-    const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Seq(T::ORDER_SCHEMA);
+impl<T: ArchivedOrd, const N: usize> OrderShape for [T; N] {
+    type Probe<'a, M: Mode>
+        = Whole<'a, M, Self>
+    where
+        Self: 'a;
+
+    const DECLARED: Declared = Declared::Seq;
+
+    fn record_probe(side: ProbeSide) -> Key<'static, Record, Self> {
+        Whole::from_side(side)
+    }
+}
+
+impl<T: ArchivedOrd, const N: usize> Orderable for [T; N] {
+    fn cmp<'a, M: Mode>(left: Key<'a, M, Self>, right: Key<'a, M, Self>) -> Chain<M> {
+        left.cmp_sequence::<T>(&right, |value| value.as_slice())
+    }
+}
+
+impl<T: ArchivedOrd, const N: usize> ArchivedOrd for [T; N] {
+    fn compare_probe<'a>(value: &'a ::rkyv::Archived<Self>) -> Key<'a, Compare, Self> {
+        Whole::from_archived(value)
+    }
 }
 
 impl<const N: usize> KeyOrd for [u8; N] {
@@ -414,25 +431,10 @@ impl<const N: usize> KeyOrd for [u8; N] {
     }
 }
 
-impl<T: ArchivedOrd, const N: usize> ArchivedOrd for [T; N] {
-    fn cmp_archived_field(
-        a: &::rkyv::Archived<Self>, // &[Archived<T>; N]
-        b: &::rkyv::Archived<Self>,
-    ) -> ::core::cmp::Ordering {
-        for (x, y) in a.iter().zip(b.iter()) {
-            match <T as ArchivedOrd>::cmp_archived_field(x, y) {
-                ::core::cmp::Ordering::Equal => {}
-                ord => return ord,
-            }
-        }
-        ::core::cmp::Ordering::Equal
-    }
-}
-
 // Tuple payloads are admitted only in archived field position. They intentionally
 // have no Storable or KeyOrd root implementation.
 macro_rules! native_tuple_floor {
-    ($(($($element:ident : $field:tt),+)),+ $(,)?) => {
+    ($(($length:literal; $($element:ident : $field:tt),+)),+ $(,)?) => {
         $(
             unsafe impl<$($element: RkyvAdmitted),+> RkyvAdmitted
                 for ($($element,)+)
@@ -446,30 +448,37 @@ macro_rules! native_tuple_floor {
                 };
             }
 
-            impl<$($element: Orderable),+> Orderable for ($($element,)+) {
-                const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Tuple(&[
-                    $(<$element as Orderable>::ORDER_SCHEMA),+
-                ]);
+            impl<$($element: ArchivedOrd),+> OrderShape for ($($element,)+) {
+                type Probe<'a, M: Mode>
+                    = ($(Field<'a, M, $element, [(); $field]>,)+)
+                where
+                    Self: 'a;
+
+                const DECLARED: Declared = Declared::Tuple($length);
+
+                fn record_probe(side: ProbeSide) -> Key<'static, Record, Self> {
+                    ($(Field::record_positional(side, $field),)+)
+                }
             }
 
-            // `Archived<Self>` resolves to rkyv's `ArchivedTupleN`; its
-            // fields remain positional.
-            impl<$($element: ArchivedOrd),+> ArchivedOrd for ($($element,)+) {
-                fn cmp_archived_field(
-                    a: &::rkyv::Archived<Self>,
-                    b: &::rkyv::Archived<Self>,
-                ) -> ::core::cmp::Ordering {
+            impl<$($element: ArchivedOrd),+> Orderable for ($($element,)+) {
+                fn cmp<'a, M: Mode>(
+                    left: Key<'a, M, Self>,
+                    right: Key<'a, M, Self>,
+                ) -> Chain<M> {
+                    let order = Chain::<M>::equal();
                     $(
-                        match <$element as ArchivedOrd>::cmp_archived_field(
-                            &a.$field,
-                            &b.$field,
-                        ) {
-                            ::core::cmp::Ordering::Equal => {}
-                            ordering => return ordering,
-                        }
+                        let order = order.then_with(|| left.$field.cmp(&right.$field));
                     )+
+                    order
+                }
+            }
 
-                    ::core::cmp::Ordering::Equal
+            impl<$($element: ArchivedOrd),+> ArchivedOrd for ($($element,)+) {
+                fn compare_probe<'a>(
+                    value: &'a ::rkyv::Archived<Self>,
+                ) -> Key<'a, Compare, Self> {
+                    ($(Field::from_archived(&value.$field),)+)
                 }
             }
         )+
@@ -479,17 +488,18 @@ macro_rules! native_tuple_floor {
 // No eager witness is useful for tuples: their archived alignment is the
 // maximum of their inline element alignments, and each element self-checks.
 native_tuple_floor!(
-    (A: 0),
-    (A: 0, B: 1),
-    (A: 0, B: 1, C: 2),
-    (A: 0, B: 1, C: 2, D: 3),
-    (A: 0, B: 1, C: 2, D: 3, E: 4),
-    (A: 0, B: 1, C: 2, D: 3, E: 4, F: 5),
-    (A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6),
-    (A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6, H: 7),
-    (A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6, H: 7, I: 8),
-    (A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6, H: 7, I: 8, J: 9),
+    (1; A: 0),
+    (2; A: 0, B: 1),
+    (3; A: 0, B: 1, C: 2),
+    (4; A: 0, B: 1, C: 2, D: 3),
+    (5; A: 0, B: 1, C: 2, D: 3, E: 4),
+    (6; A: 0, B: 1, C: 2, D: 3, E: 4, F: 5),
+    (7; A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6),
+    (8; A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6, H: 7),
+    (9; A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6, H: 7, I: 8),
+    (10; A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6, H: 7, I: 8, J: 9),
     (
+        11;
         A: 0,
         B: 1,
         C: 2,
@@ -503,6 +513,7 @@ native_tuple_floor!(
         K: 10
     ),
     (
+        12;
         A: 0,
         B: 1,
         C: 2,
@@ -541,27 +552,28 @@ unsafe impl<T: RkyvAdmitted> RkyvAdmitted for Vec<T> {
 
 const _: () = assert_admitted::<Vec<u8>>();
 
-impl<T: Orderable> Orderable for Vec<T> {
-    const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Seq(T::ORDER_SCHEMA);
+impl<T: ArchivedOrd> OrderShape for Vec<T> {
+    type Probe<'a, M: Mode>
+        = Whole<'a, M, Self>
+    where
+        Self: 'a;
+
+    const DECLARED: Declared = Declared::Seq;
+
+    fn record_probe(side: ProbeSide) -> Key<'static, Record, Self> {
+        Whole::from_side(side)
+    }
+}
+
+impl<T: ArchivedOrd> Orderable for Vec<T> {
+    fn cmp<'a, M: Mode>(left: Key<'a, M, Self>, right: Key<'a, M, Self>) -> Chain<M> {
+        left.cmp_sequence::<T>(&right, |value| value.as_slice())
+    }
 }
 
 impl<T: ArchivedOrd> ArchivedOrd for Vec<T> {
-    fn cmp_archived_field(
-        a: &::rkyv::Archived<Self>,
-        b: &::rkyv::Archived<Self>,
-    ) -> ::core::cmp::Ordering {
-        let (mut ai, mut bi) = (a.as_slice().iter(), b.as_slice().iter());
-        loop {
-            match (ai.next(), bi.next()) {
-                (Some(x), Some(y)) => match <T as ArchivedOrd>::cmp_archived_field(x, y) {
-                    ::core::cmp::Ordering::Equal => {}
-                    ord => return ord,
-                },
-                (None, None) => return ::core::cmp::Ordering::Equal,
-                (None, Some(_)) => return ::core::cmp::Ordering::Less,
-                (Some(_), None) => return ::core::cmp::Ordering::Greater,
-            }
-        }
+    fn compare_probe<'a>(value: &'a ::rkyv::Archived<Self>) -> Key<'a, Compare, Self> {
+        Whole::from_archived(value)
     }
 }
 
@@ -576,20 +588,117 @@ unsafe impl<T: RkyvAdmitted> RkyvAdmitted for Option<T> {
 
 const _: () = assert_admitted::<Option<u8>>();
 
-impl<T: Orderable> Orderable for Option<T> {
-    const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Optional(T::ORDER_SCHEMA);
+impl<T: ArchivedOrd> OrderShape for Option<T> {
+    type Probe<'a, M: Mode>
+        = Whole<'a, M, Self>
+    where
+        Self: 'a;
+
+    const DECLARED: Declared = Declared::Optional;
+
+    fn record_probe(side: ProbeSide) -> Key<'static, Record, Self> {
+        Whole::from_side(side)
+    }
+}
+
+impl<T: ArchivedOrd> Orderable for Option<T> {
+    fn cmp<'a, M: Mode>(left: Key<'a, M, Self>, right: Key<'a, M, Self>) -> Chain<M> {
+        left.cmp_optional::<T>(&right, |value| value.as_ref())
+    }
 }
 
 impl<T: ArchivedOrd> ArchivedOrd for Option<T> {
-    fn cmp_archived_field(
-        a: &::rkyv::Archived<Self>,
-        b: &::rkyv::Archived<Self>,
-    ) -> ::core::cmp::Ordering {
-        match (a.as_ref(), b.as_ref()) {
-            (None, None) => ::core::cmp::Ordering::Equal,
-            (None, Some(_)) => ::core::cmp::Ordering::Less,
-            (Some(_), None) => ::core::cmp::Ordering::Greater,
-            (Some(x), Some(y)) => <T as ArchivedOrd>::cmp_archived_field(x, y),
-        }
+    fn compare_probe<'a>(value: &'a ::rkyv::Archived<Self>) -> Key<'a, Compare, Self> {
+        Whole::from_archived(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_order_recording_preserves_existing_identity_grammar() {
+        assert_eq!(
+            crate::logical::order::record_order::<u8>()
+                .unwrap()
+                .render(),
+            "u8"
+        );
+        assert_eq!(
+            crate::logical::order::record_order::<String>()
+                .unwrap()
+                .render(),
+            "str"
+        );
+        assert_eq!(
+            crate::logical::order::record_order::<str>()
+                .unwrap()
+                .render(),
+            "str"
+        );
+        assert_eq!(
+            crate::logical::order::record_order::<()>()
+                .unwrap()
+                .render(),
+            "unit"
+        );
+        assert_eq!(
+            crate::logical::order::record_order::<Vec<u8>>()
+                .unwrap()
+                .render(),
+            "(u8)"
+        );
+        assert_eq!(
+            crate::logical::order::record_order::<[u8; 4]>()
+                .unwrap()
+                .render(),
+            "(u8)"
+        );
+        assert_eq!(
+            crate::logical::order::record_order::<Option<u8>>()
+                .unwrap()
+                .render(),
+            "?(u8)"
+        );
+        assert_eq!(
+            crate::logical::order::record_order::<(u8,)>()
+                .unwrap()
+                .render(),
+            "(u8,)"
+        );
+        assert_eq!(
+            crate::logical::order::record_order::<(
+                u8,
+                u16,
+                u32,
+                u64,
+                u128,
+                i8,
+                i16,
+                i32,
+                i64,
+                i128,
+                bool,
+                char,
+            )>()
+            .unwrap()
+            .render(),
+            "(u8,u16,u32,u64,u128,i8,i16,i32,i64,i128,bool,char)"
+        );
+    }
+
+    #[test]
+    fn sequence_and_one_tuple_remain_distinct() {
+        let sequence = crate::logical::order::record_order::<Vec<u8>>()
+            .unwrap()
+            .render();
+        let one_tuple = crate::logical::order::record_order::<(u8,)>()
+            .unwrap()
+            .render();
+
+        assert_eq!(sequence, "(u8)");
+        assert_eq!(one_tuple, "(u8,)");
+        assert_ne!(sequence, one_tuple);
     }
 }

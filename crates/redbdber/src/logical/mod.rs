@@ -5,6 +5,7 @@
 //! to adapt logical values to redb.
 
 pub mod native;
+pub mod order;
 pub mod orderable;
 pub mod storable;
 pub mod table;

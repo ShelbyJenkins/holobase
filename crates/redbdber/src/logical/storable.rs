@@ -258,8 +258,8 @@ pub enum StorageSchema {
 impl StorageSchema {
     /// Persistent format. Every composite construct renders as one balanced
     /// delimited group. Terminals are non-empty and contain no grammar
-    /// characters. The payload grammar reserves `!`, `(`, `)`, `?`, `;`, `,`,
-    /// `:`, `<`, `>`, `[`, `]`, and `|`; the ID envelope additionally reserves
+    /// characters. The payload grammar reserves `!`, `~`, `(`, `)`, `?`, `;`,
+    /// `,`, `:`, `<`, `>`, `[`, `]`, and `|`; the ID envelope additionally reserves
     /// `{` and `}`.
     pub fn render(&self) -> String {
         match self {
