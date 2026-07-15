@@ -8,8 +8,9 @@
 //! `STORAGE_ID` even though its bytes, view, owned conversion, and fixed width
 //! are delegated to the inner root.
 //!
-//! `#[redbdber::key]` derives storage, a persistent recursive ordering schema,
-//! archived comparison, and root key comparison. Fields compare ascending in
+//! `#[redbdber::key]` derives independent storage and ordering projections in
+//! the shared `Schema` vocabulary, archived comparison, and root key
+//! comparison. Fields compare ascending in
 //! declaration order unless annotated with a local numeric position, `desc`,
 //! or `payload`. Enum variants accept numeric positions only. Once one
 //! participating child in a sibling group has a position, every participating
@@ -578,10 +579,10 @@ impl ResolvedGroup {
 
         match fields {
             Fields::Unit if unit_variant => quote! {
-                &::redbdber::__private::OrderSchema::Leaf("unit")
+                &::redbdber::__private::Schema::Leaf("unit")
             },
             Fields::Unit => quote! {
-                &::redbdber::__private::OrderSchema::Fields(&[])
+                &::redbdber::__private::Schema::Fields(&[])
             },
             Fields::Named(named) => {
                 let entries = self.comparison_order.iter().map(|&declaration_index| {
@@ -593,14 +594,14 @@ impl ResolvedGroup {
                         .to_string();
                     let schema = self.child_schema(declaration_index, &aliases[declaration_index]);
                     quote! {
-                        ::redbdber::__private::OrderField {
+                        ::redbdber::__private::SchemaEntry {
                             name: #name,
                             schema: #schema,
                         }
                     }
                 });
                 quote! {
-                    &::redbdber::__private::OrderSchema::Fields(&[ #( #entries ),* ])
+                    &::redbdber::__private::Schema::Fields(&[ #( #entries ),* ])
                 }
             }
             Fields::Unnamed(unnamed) => {
@@ -617,21 +618,21 @@ impl ResolvedGroup {
                         self.child_schema(declaration_index, &aliases[declaration_index])
                     });
                     quote! {
-                        &::redbdber::__private::OrderSchema::Tuple(&[ #( #schemas ),* ])
+                        &::redbdber::__private::Schema::Tuple(&[ #( #schemas ),* ])
                     }
                 } else {
                     let fields = self.comparison_order.iter().map(|&declaration_index| {
                         let schema =
                             self.child_schema(declaration_index, &aliases[declaration_index]);
                         quote! {
-                            ::redbdber::__private::OrderTupleField {
+                            ::redbdber::__private::SchemaIndex {
                                 index: #declaration_index,
                                 schema: #schema,
                             }
                         }
                     });
                     quote! {
-                        &::redbdber::__private::OrderSchema::IndexedTuple(&[ #( #fields ),* ])
+                        &::redbdber::__private::Schema::IndexedTuple(&[ #( #fields ),* ])
                     }
                 }
             }
@@ -645,7 +646,7 @@ impl ResolvedGroup {
 
         if self.children[declaration_index].desc.is_some() {
             quote! {
-                &::redbdber::__private::OrderSchema::Desc(#schema)
+                &::redbdber::__private::Schema::Desc(#schema)
             }
         } else {
             schema
@@ -987,7 +988,7 @@ fn expand_admission_items(input: &DeriveInput) -> Result<TokenStream2, Error> {
 
     Ok(quote! {
         unsafe impl ::redbdber::logical::RkyvAdmitted for #name {
-            const SCHEMA: &'static ::redbdber::logical::StorageSchema = #schema;
+            const SCHEMA: &'static ::redbdber::__private::Schema = #schema;
 
             const STRUCTURE_CHECK: () = #structure_check;
         }
@@ -1024,12 +1025,12 @@ fn storage_schema_tokens(data: &Data) -> Result<TokenStream2, Error> {
                 let name = variant.ident.to_string();
                 let payload = variant_storage_schema(&variant.fields);
                 quote! {
-                    ::redbdber::logical::StorageVariant { name: #name, schema: #payload }
+                    ::redbdber::__private::SchemaEntry { name: #name, schema: #payload }
                 }
             });
 
             Ok(quote! {
-                &::redbdber::logical::StorageSchema::Variants(&[ #( #variants ),* ])
+                &::redbdber::__private::Schema::Variants(&[ #( #variants ),* ])
             })
         }
         Data::Union(_) => Err(Error::new(
@@ -1050,14 +1051,14 @@ fn struct_storage_schema(fields: &Fields) -> TokenStream2 {
                     .to_string();
                 let ty = &field.ty;
                 quote! {
-                    ::redbdber::logical::StorageField {
+                    ::redbdber::__private::SchemaEntry {
                         name: #name,
                         schema: <#ty as ::redbdber::logical::RkyvAdmitted>::SCHEMA,
                     }
                 }
             });
             quote! {
-                &::redbdber::logical::StorageSchema::Fields(&[ #( #entries ),* ])
+                &::redbdber::__private::Schema::Fields(&[ #( #entries ),* ])
             }
         }
         Fields::Unnamed(unnamed) => {
@@ -1068,11 +1069,11 @@ fn struct_storage_schema(fields: &Fields) -> TokenStream2 {
                 }
             });
             quote! {
-                &::redbdber::logical::StorageSchema::Tuple(&[ #( #entries ),* ])
+                &::redbdber::__private::Schema::Tuple(&[ #( #entries ),* ])
             }
         }
         Fields::Unit => quote! {
-            &::redbdber::logical::StorageSchema::Fields(&[])
+            &::redbdber::__private::Schema::Fields(&[])
         },
     }
 }
@@ -1080,7 +1081,7 @@ fn struct_storage_schema(fields: &Fields) -> TokenStream2 {
 fn variant_storage_schema(fields: &Fields) -> TokenStream2 {
     match fields {
         Fields::Unit => quote! {
-            &::redbdber::logical::StorageSchema::Leaf("unit")
+            &::redbdber::__private::Schema::Leaf("unit")
         },
         _ => struct_storage_schema(fields),
     }
@@ -1096,7 +1097,7 @@ fn expand_storable_impl(input: &DeriveInput) -> TokenStream2 {
 
     quote! {
         impl ::redbdber::logical::Storable for #name {
-            const STORAGE_SCHEMA: &'static ::redbdber::logical::StorageSchema =
+            const STORAGE_SCHEMA: &'static ::redbdber::__private::Schema =
                 <#name as ::redbdber::logical::RkyvAdmitted>::SCHEMA;
 
             type Input = #name;
@@ -1155,8 +1156,8 @@ fn expand_newtype_storable_impl(input: &DeriveInput) -> Result<TokenStream2, Err
         where
             #inner: ::redbdber::logical::Storable<Input = #inner, Owned = #inner>,
         {
-            const STORAGE_SCHEMA: &'static ::redbdber::logical::StorageSchema =
-                &::redbdber::logical::StorageSchema::Newtype(
+            const STORAGE_SCHEMA: &'static ::redbdber::__private::Schema =
+                &::redbdber::__private::Schema::Newtype(
                     #storage_name,
                     <#inner as ::redbdber::logical::Storable>::STORAGE_SCHEMA,
                 );
@@ -1253,7 +1254,7 @@ fn expand_newtype_ordering_impls(input: &DeriveInput) -> Result<TokenStream2, Er
         where
             #inner: ::redbdber::logical::Orderable,
         {
-            const ORDER_SCHEMA: &'static ::redbdber::__private::OrderSchema =
+            const ORDER_SCHEMA: &'static ::redbdber::__private::Schema =
                 <#inner as ::redbdber::logical::Orderable>::ORDER_SCHEMA;
         }
 
@@ -1335,7 +1336,7 @@ fn expand_struct_ordering(
         impl ::redbdber::logical::Orderable for super::#name
         #schema_bounds
         {
-            const ORDER_SCHEMA: &'static ::redbdber::__private::OrderSchema = #order_schema;
+            const ORDER_SCHEMA: &'static ::redbdber::__private::Schema = #order_schema;
         }
     };
 
@@ -1454,14 +1455,14 @@ fn expand_enum_ordering(
             true,
         );
         quote! {
-            ::redbdber::__private::OrderVariant {
+            ::redbdber::__private::SchemaEntry {
                 name: #variant_name,
                 schema: #payload_schema,
             }
         }
     });
     let order_schema = quote! {
-        &::redbdber::__private::OrderSchema::Variants(&[ #( #schema_variants ),* ])
+        &::redbdber::__private::Schema::Variants(&[ #( #schema_variants ),* ])
     };
 
     let mut rank_by_declaration_index = vec![0usize; data.variants.len()];
@@ -1537,7 +1538,7 @@ fn expand_enum_ordering(
         impl ::redbdber::logical::Orderable for super::#name
         #schema_bounds
         {
-            const ORDER_SCHEMA: &'static ::redbdber::__private::OrderSchema = #order_schema;
+            const ORDER_SCHEMA: &'static ::redbdber::__private::Schema = #order_schema;
         }
     };
 

@@ -9,8 +9,10 @@
 //!
 //! The division of responsibility is explicit:
 //!
-//! - This module owns the marker, compile-time gates, schema grammar, root
-//!   storage contract, and redb adapter.
+//! - [`schema`] owns the persistent schema vocabulary and
+//!   renderer.
+//! - This module owns the marker, compile-time gates, storage projection
+//!   consumers, root storage contract, and redb adapter.
 //! - [`native`](super::native) owns the audited floor of foreign types.
 //! - `#[redbdber::value]` and `#[derive(RkyvAdmitted)]` inspect user structs and
 //!   enums. Their admission impls place span-preserving
@@ -66,7 +68,7 @@ impl CodecErr {
 /// `#[redbdber::value]` attribute emits this impl for archived user roots, and
 /// the trait remains deliberately unsealed for downstream manual codecs.
 pub trait Storable: 'static {
-    const STORAGE_SCHEMA: &'static StorageSchema;
+    const STORAGE_SCHEMA: &'static Schema;
 
     /// Caller-facing payload: what `insert`/`get` traffic in. With no codec
     /// wrapper in the design this is always `Self` today; it stays an
@@ -135,7 +137,7 @@ pub unsafe trait RkyvAdmitted: ::rkyv::Archive<Archived: Sized> + Sized {
     /// Persistent storage shape.
     ///
     /// A wrong schema is a compatibility bug, not UB.
-    const SCHEMA: &'static StorageSchema;
+    const SCHEMA: &'static Schema;
 
     /// Admits the types reachable from this type's archived form.
     ///
@@ -236,99 +238,6 @@ impl<S: Storable + ?Sized> ::redb::Value for ValueBytes<S> {
 
     fn type_name() -> ::redb::TypeName {
         ::redb::TypeName::new(&StorageId::new(S::STORAGE_SCHEMA.render()).encoded())
-    }
-}
-
-pub enum StorageSchema {
-    /// A nominal root wrapper. It reuses the inner codec and byte layout while
-    /// keeping a distinct storage identity under the wrapper's declared name.
-    Newtype(&'static str, &'static StorageSchema),
-    Leaf(&'static str),
-    List(&'static StorageSchema),
-    Optional(&'static StorageSchema),
-    Array(u64, &'static StorageSchema),
-    /// A positional declaration shape. Actual Rust tuples are admitted only in
-    /// nested archived positions at arities one through twelve, including
-    /// `(T,)`; tuple structs may still be derived storage roots. An empty tuple
-    /// shape renders as `()`.
-    Tuple(&'static [&'static StorageSchema]),
-    /// Named fields in declaration order, rendered as one `<...>` group. A
-    /// fieldless struct uses `Fields(&[])` and renders as `<>`, distinct from
-    /// `Leaf("unit")` as `unit`, `Tuple(&[])` as `()`, and `Variants(&[])` as
-    /// `[]`.
-    Fields(&'static [StorageField]),
-    Variants(&'static [StorageVariant]),
-}
-
-impl StorageSchema {
-    /// Persistent format. Every composite construct renders as one balanced
-    /// delimited group. Terminals are non-empty and contain no grammar
-    /// characters. The payload grammar reserves `!`, `~`, `(`, `)`, `?`, `;`,
-    /// `,`, `:`, `<`, `>`, `[`, `]`, and `|`; the ID envelope additionally reserves
-    /// `{` and `}`.
-    pub fn render(&self) -> String {
-        match self {
-            StorageSchema::Newtype(name, inner) => {
-                format!("!{name}({})", inner.render())
-            }
-            StorageSchema::Leaf(tok) => tok.to_string(),
-            StorageSchema::List(inner) => format!("({})", inner.render()),
-            StorageSchema::Optional(inner) => format!("?({})", inner.render()),
-            StorageSchema::Array(n, inner) => format!("({};{})", inner.render(), n),
-            StorageSchema::Tuple(elems) => {
-                let inner = elems
-                    .iter()
-                    .map(|e| e.render())
-                    .collect::<Vec<_>>()
-                    .join(",");
-                if elems.len() == 1 {
-                    format!("({inner},)")
-                } else {
-                    format!("({inner})")
-                }
-            }
-            StorageSchema::Fields(fields) => format!(
-                "<{}>",
-                fields
-                    .iter()
-                    .map(|f| f.render())
-                    .collect::<Vec<_>>()
-                    .join(",")
-            ),
-            StorageSchema::Variants(variants) => format!(
-                "[{}]",
-                variants
-                    .iter()
-                    .map(|v| v.render())
-                    .collect::<Vec<_>>()
-                    .join("|")
-            ),
-        }
-    }
-}
-
-pub struct StorageField {
-    pub name: &'static str,
-    pub schema: &'static StorageSchema,
-}
-
-impl StorageField {
-    pub fn render(&self) -> String {
-        format!("({}:{})", self.name, self.schema.render())
-    }
-}
-
-pub struct StorageVariant {
-    pub name: &'static str,
-    /// Payload shape. The derive maps unit variants to
-    /// `StorageSchema::Leaf("unit")`, tuple variants to `StorageSchema::Tuple`,
-    /// and struct variants to `StorageSchema::Fields`.
-    pub schema: &'static StorageSchema,
-}
-
-impl StorageVariant {
-    pub fn render(&self) -> String {
-        format!("{}:{}", self.name, self.schema.render())
     }
 }
 

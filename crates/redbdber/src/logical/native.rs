@@ -11,7 +11,7 @@ macro_rules! native_scalar_storage {
     ($($t:ty),* $(,)?) => {
         $(
             impl Storable for $t {
-                const STORAGE_SCHEMA: &'static StorageSchema = <Self as RkyvAdmitted>::SCHEMA;
+                const STORAGE_SCHEMA: &'static Schema = <Self as RkyvAdmitted>::SCHEMA;
                 type Input = $t;
                 type Owned = $t;
                 type View<'a> = $t;
@@ -50,8 +50,8 @@ macro_rules! native_scalar_storage {
             }
 
             unsafe impl RkyvAdmitted for $t {
-                const SCHEMA: &'static StorageSchema =
-                    &StorageSchema::Leaf(stringify!($t));
+                const SCHEMA: &'static Schema =
+                    &Schema::Leaf(stringify!($t));
 
                 const STRUCTURE_CHECK: () = {};
             }
@@ -64,7 +64,7 @@ macro_rules! native_scalar_storage {
 macro_rules! native_leaf_order {
     ($t:ty, $token:expr, $compare:expr) => {
         impl Orderable for $t {
-            const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Leaf($token);
+            const ORDER_SCHEMA: &'static Schema = &Schema::Leaf($token);
         }
 
         impl ArchivedOrd for $t {
@@ -111,7 +111,7 @@ native_scalar_storage!(f32, f64);
 
 // String
 impl Storable for String {
-    const STORAGE_SCHEMA: &'static StorageSchema = <str as Storable>::STORAGE_SCHEMA;
+    const STORAGE_SCHEMA: &'static Schema = <str as Storable>::STORAGE_SCHEMA;
     type Input = String;
     type Owned = String;
     type View<'a> = &'a str;
@@ -131,7 +131,7 @@ impl Storable for String {
 }
 
 unsafe impl RkyvAdmitted for String {
-    const SCHEMA: &'static StorageSchema = &StorageSchema::Leaf("string");
+    const SCHEMA: &'static Schema = &Schema::Leaf("string");
 
     const STRUCTURE_CHECK: () = {};
 }
@@ -150,7 +150,7 @@ impl KeyOrd for String {
 
 // Str
 impl Storable for str {
-    const STORAGE_SCHEMA: &'static StorageSchema = <String as RkyvAdmitted>::SCHEMA;
+    const STORAGE_SCHEMA: &'static Schema = <String as RkyvAdmitted>::SCHEMA;
     type Input = str;
     type Owned = String;
     type View<'a> = &'a str;
@@ -171,7 +171,7 @@ impl Storable for str {
 }
 
 impl Orderable for str {
-    const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Leaf("str");
+    const ORDER_SCHEMA: &'static Schema = &Schema::Leaf("str");
 }
 
 impl KeyOrd for str {
@@ -182,7 +182,7 @@ impl KeyOrd for str {
 
 // Bool
 impl Storable for bool {
-    const STORAGE_SCHEMA: &'static StorageSchema = <bool as RkyvAdmitted>::SCHEMA;
+    const STORAGE_SCHEMA: &'static Schema = <bool as RkyvAdmitted>::SCHEMA;
     type Input = bool;
     type Owned = bool;
     type View<'a> = bool;
@@ -213,7 +213,7 @@ impl Storable for bool {
 }
 
 unsafe impl RkyvAdmitted for bool {
-    const SCHEMA: &'static StorageSchema = &StorageSchema::Leaf("bool");
+    const SCHEMA: &'static Schema = &Schema::Leaf("bool");
 
     const STRUCTURE_CHECK: () = {};
 }
@@ -230,7 +230,7 @@ impl KeyOrd for bool {
 
 // Char
 impl Storable for char {
-    const STORAGE_SCHEMA: &'static StorageSchema = <char as RkyvAdmitted>::SCHEMA;
+    const STORAGE_SCHEMA: &'static Schema = <char as RkyvAdmitted>::SCHEMA;
     type Input = char;
     type Owned = char;
     type View<'a> = char;
@@ -269,7 +269,7 @@ impl Storable for char {
 }
 
 unsafe impl RkyvAdmitted for char {
-    const SCHEMA: &'static StorageSchema = &StorageSchema::Leaf("char");
+    const SCHEMA: &'static Schema = &Schema::Leaf("char");
 
     const STRUCTURE_CHECK: () = {};
 }
@@ -286,7 +286,7 @@ impl KeyOrd for char {
 
 // Unit
 impl Storable for () {
-    const STORAGE_SCHEMA: &'static StorageSchema = <() as RkyvAdmitted>::SCHEMA;
+    const STORAGE_SCHEMA: &'static Schema = <() as RkyvAdmitted>::SCHEMA;
     type Input = ();
     type Owned = ();
     type View<'a> = ();
@@ -317,7 +317,7 @@ impl Storable for () {
 }
 
 unsafe impl RkyvAdmitted for () {
-    const SCHEMA: &'static StorageSchema = &StorageSchema::Leaf("unit");
+    const SCHEMA: &'static Schema = &Schema::Leaf("unit");
 
     const STRUCTURE_CHECK: () = {};
 }
@@ -334,7 +334,7 @@ impl KeyOrd for () {
 
 // Fixed-width array
 impl<const N: usize> Storable for [u8; N] {
-    const STORAGE_SCHEMA: &'static StorageSchema = <Self as RkyvAdmitted>::SCHEMA;
+    const STORAGE_SCHEMA: &'static Schema = <Self as RkyvAdmitted>::SCHEMA;
     type Input = [u8; N];
     type Owned = [u8; N];
     type View<'a> = &'a [u8; N];
@@ -365,7 +365,7 @@ impl<const N: usize> Storable for [u8; N] {
 // No eager witness is useful for arrays: archived alignment is inherited
 // from the inline element, which each admitted element checks for itself.
 unsafe impl<T: RkyvAdmitted, const N: usize> RkyvAdmitted for [T; N] {
-    const SCHEMA: &'static StorageSchema = &StorageSchema::Array(N as u64, T::SCHEMA);
+    const SCHEMA: &'static Schema = &Schema::Array(N as u64, T::SCHEMA);
 
     const STRUCTURE_CHECK: () = {
         assert_admitted::<T>();
@@ -373,7 +373,7 @@ unsafe impl<T: RkyvAdmitted, const N: usize> RkyvAdmitted for [T; N] {
 }
 
 impl<T: Orderable, const N: usize> Orderable for [T; N] {
-    const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Seq(T::ORDER_SCHEMA);
+    const ORDER_SCHEMA: &'static Schema = &Schema::Sequence(T::ORDER_SCHEMA);
 }
 
 impl<T: ArchivedOrd, const N: usize> ArchivedOrd for [T; N] {
@@ -406,7 +406,7 @@ macro_rules! native_tuple_floor {
             unsafe impl<$($element: RkyvAdmitted),+> RkyvAdmitted
                 for ($($element,)+)
             {
-                const SCHEMA: &'static StorageSchema = &StorageSchema::Tuple(&[
+                const SCHEMA: &'static Schema = &Schema::Tuple(&[
                     $(<$element as RkyvAdmitted>::SCHEMA),+
                 ]);
 
@@ -416,7 +416,7 @@ macro_rules! native_tuple_floor {
             }
 
             impl<$($element: Orderable),+> Orderable for ($($element,)+) {
-                const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Tuple(&[
+                const ORDER_SCHEMA: &'static Schema = &Schema::Tuple(&[
                     $(<$element as Orderable>::ORDER_SCHEMA),+
                 ]);
             }
@@ -487,7 +487,7 @@ native_tuple_floor!(
 
 // T is erased on purpose — a marker's identity must not leak into storage id.
 unsafe impl<T: ?Sized + 'static> RkyvAdmitted for PhantomData<T> {
-    const SCHEMA: &'static StorageSchema = &StorageSchema::Leaf("phantom");
+    const SCHEMA: &'static Schema = &Schema::Leaf("phantom");
 
     const STRUCTURE_CHECK: () = ();
 }
@@ -499,7 +499,7 @@ const _: () = assert_admitted::<PhantomData<()>>();
 
 // Vec
 unsafe impl<T: RkyvAdmitted> RkyvAdmitted for Vec<T> {
-    const SCHEMA: &'static StorageSchema = &StorageSchema::List(T::SCHEMA);
+    const SCHEMA: &'static Schema = &Schema::Sequence(T::SCHEMA);
 
     const STRUCTURE_CHECK: () = {
         assert_admitted::<T>();
@@ -509,7 +509,7 @@ unsafe impl<T: RkyvAdmitted> RkyvAdmitted for Vec<T> {
 const _: () = assert_admitted::<Vec<u8>>();
 
 impl<T: Orderable> Orderable for Vec<T> {
-    const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Seq(T::ORDER_SCHEMA);
+    const ORDER_SCHEMA: &'static Schema = &Schema::Sequence(T::ORDER_SCHEMA);
 }
 
 impl<T: ArchivedOrd> ArchivedOrd for Vec<T> {
@@ -538,7 +538,7 @@ impl<T: ArchivedOrd> ArchivedOrd for Vec<T> {
 
 // Option
 unsafe impl<T: RkyvAdmitted> RkyvAdmitted for Option<T> {
-    const SCHEMA: &'static StorageSchema = &StorageSchema::Optional(T::SCHEMA);
+    const SCHEMA: &'static Schema = &Schema::Optional(T::SCHEMA);
 
     const STRUCTURE_CHECK: () = {
         assert_admitted::<T>();
@@ -548,7 +548,7 @@ unsafe impl<T: RkyvAdmitted> RkyvAdmitted for Option<T> {
 const _: () = assert_admitted::<Option<u8>>();
 
 impl<T: Orderable> Orderable for Option<T> {
-    const ORDER_SCHEMA: &'static OrderSchema = &OrderSchema::Optional(T::ORDER_SCHEMA);
+    const ORDER_SCHEMA: &'static Schema = &Schema::Optional(T::ORDER_SCHEMA);
 }
 
 impl<T: ArchivedOrd> ArchivedOrd for Option<T> {

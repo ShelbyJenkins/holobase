@@ -9,6 +9,6 @@ pub mod logical;
 /// Re-exports for macro-emitted code. Not public API.
 #[doc(hidden)]
 pub mod __private {
-    pub use crate::logical::{ArchivedOrd, OrderField, OrderSchema, OrderTupleField, OrderVariant};
+    pub use crate::logical::{ArchivedOrd, Schema, SchemaEntry, SchemaIndex};
     pub use ::rkyv;
 }

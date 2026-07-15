@@ -6,8 +6,8 @@
 #![allow(dead_code)]
 
 use redbdber::logical::{
-    KeyBytes, OrderId, OrderSchema, Orderable, RkyvAdmitted, Storable, StorageId, StorageSchema,
-    ValueBytes,
+    KeyBytes, OrderId, Orderable, RkyvAdmitted, Schema, SchemaEntry, SchemaIndex, Storable,
+    StorageId, ValueBytes,
     table::{TableDefinition, TableIdentity},
 };
 
@@ -80,6 +80,116 @@ const RECORDS: TableDefinition<Composite, ValueId> =
     TableDefinition::new(TableIdentity::new("records", 3));
 
 #[test]
+fn schema_constants_share_one_concrete_type() {
+    let _: &'static Schema = <u8 as Storable>::STORAGE_SCHEMA;
+    let _: &'static Schema = <u8 as Orderable>::ORDER_SCHEMA;
+    let _: &'static Schema = <Vec<u8> as RkyvAdmitted>::SCHEMA;
+}
+
+#[test]
+fn shared_schema_renderer_owns_the_persistent_grammar() {
+    let cases = [
+        (Schema::Leaf("unit"), "unit"),
+        (Schema::Leaf("u8"), "u8"),
+        (Schema::Sequence(&Schema::Leaf("u8")), "(u8)"),
+        (Schema::Optional(&Schema::Leaf("u8")), "?(u8)"),
+        (Schema::Array(4, &Schema::Leaf("u8")), "(u8;4)"),
+        (
+            Schema::Newtype("UserId", &Schema::Leaf("u64")),
+            "!UserId(u64)",
+        ),
+        (Schema::Desc(&Schema::Leaf("u64")), "~(u64)"),
+        (Schema::Tuple(&[]), "()"),
+        (Schema::Tuple(&[&Schema::Leaf("u8")]), "(u8,)"),
+        (
+            Schema::Tuple(&[&Schema::Leaf("u8"), &Schema::Leaf("string")]),
+            "(u8,string)",
+        ),
+        (Schema::IndexedTuple(&[]), "()"),
+        (
+            Schema::IndexedTuple(&[SchemaIndex {
+                index: 0,
+                schema: &Schema::Leaf("u8"),
+            }]),
+            "(0:u8,)",
+        ),
+        (
+            Schema::IndexedTuple(&[
+                SchemaIndex {
+                    index: 1,
+                    schema: &Schema::Leaf("string"),
+                },
+                SchemaIndex {
+                    index: 0,
+                    schema: &Schema::Leaf("u8"),
+                },
+            ]),
+            "(1:string,0:u8)",
+        ),
+        (Schema::Fields(&[]), "<>"),
+        (
+            Schema::Fields(&[SchemaEntry {
+                name: "id",
+                schema: &Schema::Leaf("u64"),
+            }]),
+            "<(id:u64)>",
+        ),
+        (
+            Schema::Fields(&[
+                SchemaEntry {
+                    name: "id",
+                    schema: &Schema::Leaf("u64"),
+                },
+                SchemaEntry {
+                    name: "name",
+                    schema: &Schema::Leaf("string"),
+                },
+            ]),
+            "<(id:u64),(name:string)>",
+        ),
+        (Schema::Variants(&[]), "[]"),
+        (
+            Schema::Variants(&[SchemaEntry {
+                name: "None",
+                schema: &Schema::Leaf("unit"),
+            }]),
+            "[None:unit]",
+        ),
+        (
+            Schema::Variants(&[
+                SchemaEntry {
+                    name: "None",
+                    schema: &Schema::Leaf("unit"),
+                },
+                SchemaEntry {
+                    name: "Some",
+                    schema: &Schema::Tuple(&[&Schema::Leaf("u8")]),
+                },
+            ]),
+            "[None:unit|Some:(u8,)]",
+        ),
+        (
+            Schema::Optional(&Schema::Sequence(&Schema::Desc(&Schema::Leaf("u64")))),
+            "?((~(u64)))",
+        ),
+        (
+            Schema::Tuple(&[
+                &Schema::Fields(&[SchemaEntry {
+                    name: "id",
+                    schema: &Schema::Leaf("u64"),
+                }]),
+                &Schema::Leaf("unit"),
+            ]),
+            "(<(id:u64)>,unit)",
+        ),
+    ];
+
+    for (schema, expected) in cases {
+        assert_eq!(schema.render(), expected);
+    }
+}
+
+#[test]
 fn native_and_container_identities_use_the_persistent_grammar() {
     for (actual, expected) in [
         (<u8 as Storable>::STORAGE_SCHEMA.render(), "u8"),
@@ -148,12 +258,12 @@ fn derived_shapes_have_exact_storage_and_ordering_identities() {
 
     assert_eq!(PayloadOnlyNamed::ORDER_SCHEMA.render(), "<>");
     assert_eq!(PayloadOnlyTuple::ORDER_SCHEMA.render(), "()");
-    assert_eq!(OrderSchema::Variants(&[]).render(), "[]");
+    assert_eq!(Schema::Variants(&[]).render(), "[]");
 
     let distinct_empty_forms = [
         PayloadOnlyNamed::ORDER_SCHEMA.render(),
         PayloadOnlyTuple::ORDER_SCHEMA.render(),
-        OrderSchema::Variants(&[]).render(),
+        Schema::Variants(&[]).render(),
         <() as Orderable>::ORDER_SCHEMA.render(),
     ];
 
@@ -278,5 +388,5 @@ fn id_envelopes_accept_complete_names_and_reject_invalid_framing() {
             .is_err()
     );
 
-    assert_eq!(StorageSchema::Variants(&[]).render(), "[]");
+    assert_eq!(Schema::Variants(&[]).render(), "[]");
 }
