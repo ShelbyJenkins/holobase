@@ -1,29 +1,17 @@
-//! Admission and root storage for the direct redb-backed rkyv path.
+//! RedbDber - Root storage and archived comparison
+//! ===================================================
 //!
-//! [`Storable`] says how a root is encoded and read. [`RkyvAdmitted`] answers a
-//! different question about every type reachable from that root through the
-//! archived graph: does its archived form require only byte alignment? Roots
-//! and reachable types are different sets, so admission lives on its own
-//! marker. A nested type such as `String` already has a native `Storable`
-//! meaning that is independent of its archived shape.
+//! Defines root encoding, decoding, reconstruction, comparison, and persistent
+//! logical schema identity. [`RkyvAdmitted`] separately establishes that an
+//! archived type and everything reachable from it require only byte alignment.
 //!
-//! The division of responsibility is explicit:
+//! [`schema`] owns the schema vocabulary, this module owns root storage and
+//! admission contracts, and [`native`](super::native) owns the audited
+//! foreign-type floor. `#[redbdber]` emits the structural contracts;
+//! `#[derive(RkyvAdmitted)]` emits admission only.
 //!
-//! - [`schema`] owns the persistent schema vocabulary and
-//!   renderer.
-//! - This module owns the marker, compile-time gates, storage projection
-//!   consumers, root storage contract, and redb adapter.
-//! - [`native`](super::native) owns the audited floor of foreign types.
-//! - `#[redbdber::value]` and `#[derive(RkyvAdmitted)]` inspect user structs and
-//!   enums. Their admission impls place span-preserving
-//!   `assert_admitted::<member>()` calls in `STRUCTURE_CHECK`, then emit the
-//!   eager root witness and, for structs, the size-sum cross-check.
-//!   `#[redbdber::value]` also emits the root [`Storable`] impl.
-//!
-//! Structurally derived roots omit their Rust type name from `STORAGE_ID`.
-//! Newtype-mode roots are the deliberate exception: the wrapper identifier is
-//! part of nominal storage identity even though the encoded bytes are exactly
-//! the inner root bytes.
+//! Structural roots omit their Rust type name from [`SchemaId`]. Newtype roots
+//! include the wrapper name while encoding exactly the inner root bytes.
 
 use super::*;
 
@@ -60,15 +48,14 @@ impl CodecErr {
     }
 }
 
-/// What a table column is parameterised over: how one payload type is stored
-/// as opaque bytes and read back — fallibly — as a borrowed view or an owned
-/// value.
+/// How one table-column root is stored, read, reconstructed, and compared.
 ///
 /// Native roots are implemented in [`native`](super::native). The
-/// `#[redbdber::value]` attribute emits this impl for archived user roots, and
-/// the trait remains deliberately unsealed for downstream manual codecs.
+/// `#[redbdber]` attribute emits this impl for archived user roots. The trait
+/// remains deliberately unsealed; manual implementations must keep their schema,
+/// codecs, and comparators consistent.
 pub trait Storable: 'static {
-    const STORAGE_SCHEMA: &'static Schema;
+    const SCHEMA: &'static Schema;
 
     /// Caller-facing payload: what `insert`/`get` traffic in. With no codec
     /// wrapper in the design this is always `Self` today; it stays an
@@ -83,6 +70,13 @@ pub trait Storable: 'static {
     type Bytes<'a>: AsRef<[u8]> + 'a
     where
         Self: 'a;
+
+    /// Compares two decoded standalone roots.
+    ///
+    /// The comparison must be deterministic, total, antisymmetric, and
+    /// transitive. When `Self` also implements [`ArchivedOrd`], root and
+    /// archived comparison must agree.
+    fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering;
 
     fn fixed_width() -> Option<usize> {
         None
@@ -119,6 +113,20 @@ pub trait Storable: 'static {
     }
 }
 
+/// Archived-position capability for logical comparison.
+#[doc(hidden)]
+pub trait ArchivedOrd: RkyvAdmitted {
+    /// Compares two archived field values.
+    ///
+    /// `Equal` means logical comparison equality, not archived-byte equality.
+    /// Implementations must be deterministic, total, antisymmetric, and
+    /// transitive.
+    fn cmp_archived_field(
+        left: &::rkyv::Archived<Self>,
+        right: &::rkyv::Archived<Self>,
+    ) -> core::cmp::Ordering;
+}
+
 /// Marks a type as safe for the direct redb-backed rkyv path.
 ///
 /// # Safety
@@ -134,7 +142,7 @@ pub trait Storable: 'static {
 /// must audit the archived shape and admit every reachable field, element, or
 /// payload type through `STRUCTURE_CHECK`.
 pub unsafe trait RkyvAdmitted: ::rkyv::Archive<Archived: Sized> + Sized {
-    /// Persistent storage shape.
+    /// Persistent logical shape.
     ///
     /// A wrong schema is a compatibility bug, not UB.
     const SCHEMA: &'static Schema;
@@ -194,6 +202,11 @@ pub const fn assert_archived_size_sum<T: RkyvAdmitted>(field_size_sum: usize) {
 /// redb sees every storable column as opaque bytes; the [`Storable`] impl
 /// does the rest.
 ///
+/// Its redb type name contains one [`SchemaId`] for every column role. Payload
+/// markers and non-default ordering metadata participate in that identity,
+/// while payload values remain ordinary encoded record data and are skipped
+/// only by generated comparison.
+///
 /// This wrapper exists because a `Storable` type cannot implement
 /// `redb::Value` directly (foreign trait, bare type parameter — orphan rule;
 /// and redb already implements `Value` for the native types). It also keeps
@@ -237,26 +250,30 @@ impl<S: Storable + ?Sized> ::redb::Value for ValueBytes<S> {
     }
 
     fn type_name() -> ::redb::TypeName {
-        ::redb::TypeName::new(&StorageId::new(S::STORAGE_SCHEMA.render()).encoded())
+        ::redb::TypeName::new(&SchemaId::new(S::SCHEMA.render()).encoded())
+    }
+}
+
+impl<S: Storable + ?Sized> ::redb::Key for ValueBytes<S> {
+    fn compare(left: &[u8], right: &[u8]) -> ::core::cmp::Ordering {
+        S::cmp_view(&S::view_or_panic(left), &S::view_or_panic(right))
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StorageId(String);
+pub struct SchemaId(String);
 
-impl StorageId {
-    pub const KEY: &'static str = "STORAGE_ID:";
+impl SchemaId {
+    pub const KEY: &'static str = "SCHEMA_ID:";
 
-    /// Constructs an ID from a rendered storage schema.
+    /// Constructs an ID from a rendered logical schema.
     ///
-    /// The payload may contain `STORAGE_ID:` because braces, not key text,
-    /// delimit the envelope. Empty payloads are not identities, and braces are
-    /// reserved for framing; either condition panics.
+    /// Empty payloads are not identities, and braces are reserved for framing.
     #[track_caller]
     pub fn new(id: String) -> Self {
         assert!(
             !id.is_empty() && !id.contains('{') && !id.contains('}'),
-            "storage id payload must be non-empty and must not contain '{{' or '}}'"
+            "schema id payload must be non-empty and must not contain '{{' or '}}'"
         );
         Self(id)
     }
@@ -265,84 +282,49 @@ impl StorageId {
         let encoded = format!("{{{}{}}}", Self::KEY, &self.0);
 
         debug_assert_eq!(
-            Self::extract_id_segment(&encoded, Self::KEY),
-            Some(self.0.as_str()),
-            "freshly encoded storage id must round-trip through the shared id-envelope parser"
+            Self::try_from_encoded(&encoded).as_ref(),
+            Some(self),
+            "freshly encoded schema id must round-trip through the canonical envelope parser"
         );
 
         encoded
     }
 
-    /// Extracts a `StorageId` from a trusted RedbDber type name.
+    /// Extracts a [`SchemaId`] from one canonical identity envelope.
     ///
-    /// The input must consist entirely of one or more `{KEY:payload}` segments
-    /// with non-empty keys and payloads. A well-formed type name with no
-    /// storage segment returns `None`. Malformed framing or more than one
-    /// storage segment is an internal or on-disk invariant violation and
-    /// intentionally panics rather than producing a recoverable parse error.
+    /// A syntactically valid envelope with another key returns `None`. Empty or
+    /// malformed input, surrounding data, nested braces, and additional
+    /// segments are invariant violations and panic.
     #[track_caller]
     pub fn try_from_encoded(type_name: &str) -> Option<Self> {
-        Self::extract_id_segment(type_name, Self::KEY).map(|id| Self::new(id.to_owned()))
-    }
-
-    /// Parses the shared RedbDber ID envelope and returns the payload for
-    /// `key`. Other well-formed keys are validated and ignored so additional
-    /// ID segments using the same framing remain forward-compatible.
-    #[track_caller]
-    pub(super) fn extract_id_segment<'a>(type_name: &'a str, key: &str) -> Option<&'a str> {
         if type_name.is_empty() {
-            panic!("type name contains no id segments");
+            panic!("type name contains no id segment");
         }
 
-        let Some(key_name) = key.strip_suffix(':') else {
-            panic!("id keys must end with ':'");
+        let Some(segment) = type_name.strip_prefix('{') else {
+            panic!("type name contains data outside its id segment");
         };
-        if key_name.is_empty()
-            || key_name.contains(':')
-            || key_name.contains('{')
-            || key_name.contains('}')
-        {
-            panic!("id keys must be a non-empty unbraced name without ':'");
+        let Some(segment) = segment.strip_suffix('}') else {
+            panic!("type name contains an unclosed id segment or trailing data");
+        };
+        if segment.contains('{') || segment.contains('}') {
+            panic!("type name contains nested or additional id segments");
         }
 
-        let mut id = None;
-        let mut rest = type_name;
-
-        while !rest.is_empty() {
-            let Some(segment) = rest.strip_prefix('{') else {
-                panic!("type name contains data outside an id segment");
-            };
-            let Some(end) = segment.find('}') else {
-                panic!("type name contains an unclosed id segment");
-            };
-
-            let value = &segment[..end];
-            rest = &segment[end + 1..];
-
-            if value.contains('{') {
-                panic!("type name contains a nested id segment");
-            }
-
-            let Some((segment_key, segment_payload)) = value.split_once(':') else {
-                panic!("type name contains an id segment without a ':' delimiter");
-            };
-            if segment_key.is_empty() {
-                panic!("type name contains an id segment with an empty key");
-            }
-            if segment_payload.is_empty() {
-                panic!("type name contains an id segment with an empty payload");
-            }
-
-            if segment_key != key_name {
-                continue;
-            }
-            if id.is_some() {
-                panic!("type name contains more than one `{key}` segment");
-            }
-
-            id = Some(segment_payload);
+        let Some((key, payload)) = segment.split_once(':') else {
+            panic!("type name contains an id segment without a ':' delimiter");
+        };
+        if key.is_empty() {
+            panic!("type name contains an id segment with an empty key");
+        }
+        if payload.is_empty() {
+            panic!("type name contains an id segment with an empty payload");
         }
 
-        id
+        if key != Self::KEY.trim_end_matches(':') {
+            return None;
+        }
+
+        Some(Self::new(payload.to_owned()))
     }
 }

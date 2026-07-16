@@ -1,130 +1,307 @@
-//! RedbDber Contracts - Persistent identity
-//! ===========================================
+//! RedbDber Contracts - Persistent logical schema identity
+//! ========================================================
 //!
-//! Pins exact storage, ordering, and physical table identities.
+//! Pins exact logical schemas and schema identities.
 
 #![allow(dead_code)]
 
-use redbdber::logical::{
-    KeyBytes, OrderId, Orderable, RkyvAdmitted, Schema, SchemaEntry, SchemaIndex, Storable,
-    StorageId, ValueBytes,
-    table::{TableDefinition, TableIdentity},
+use core::{
+    marker::PhantomData,
+    num::{
+        NonZeroI8, NonZeroI16, NonZeroI32, NonZeroI64, NonZeroI128, NonZeroU8, NonZeroU16,
+        NonZeroU32, NonZeroU64, NonZeroU128,
+    },
+};
+use redbdber::{
+    logical::{RkyvAdmitted, Schema, SchemaEntry, SchemaId, Storable, ValueBytes},
+    redbdber,
 };
 
-#[redbdber::key]
+#[redbdber]
 struct EmptyUnit;
 
-#[redbdber::key]
+#[redbdber]
 struct EmptyNamed {}
 
-#[redbdber::key]
+#[redbdber]
 struct EmptyTuple();
 
-#[redbdber::key]
+#[redbdber]
 struct Positional(u8, String);
 
-#[redbdber::key]
+#[redbdber]
 struct Composite {
-    #[redbdber(2)]
     id: u64,
     #[redbdber(payload)]
     cached_score: f32,
-    #[redbdber(0, desc)]
     path: String,
-    #[redbdber(1)]
     pair: (u8,),
 }
 
-#[redbdber::key]
-enum Ranked {
-    #[redbdber(2)]
-    Low,
-    #[redbdber(0)]
-    Critical(
-        #[redbdber(1)] u64,
-        #[redbdber(0, desc)] String,
-        #[redbdber(payload)] f32,
-    ),
+#[redbdber]
+struct ReorderedEvent {
     #[redbdber(1)]
+    id: u64,
+    #[redbdber(payload)]
+    cached_display: String,
+    #[redbdber(0)]
+    created_at: u64,
+}
+
+#[redbdber]
+struct ReorderedTuple(
+    #[redbdber(1)] u64,
+    #[redbdber(payload)] Vec<u8>,
+    #[redbdber(0)] String,
+);
+
+#[redbdber]
+struct FixedPointOrder {
+    #[redbdber(0)]
+    first: u64,
+    #[redbdber(2)]
+    second: u64,
+    #[redbdber(1)]
+    third: u64,
+}
+
+#[redbdber]
+enum Declared {
+    Low,
+    Critical(u64, String, #[redbdber(payload)] f32),
     High {
-        #[redbdber(1)]
         tenant: u64,
-        #[redbdber(0, desc)]
         deadline: u64,
         #[redbdber(payload)]
         data: Vec<u8>,
     },
 }
 
-#[redbdber::key]
+#[redbdber]
+enum RankedState {
+    #[redbdber(2)]
+    Low,
+    #[redbdber(0)]
+    Critical(
+        #[redbdber(1)] u64,
+        #[redbdber(0)] String,
+        #[redbdber(payload)] f32,
+    ),
+    #[redbdber(1)]
+    High {
+        #[redbdber(1)]
+        tenant: u64,
+        #[redbdber(0)]
+        deadline: u64,
+        #[redbdber(payload)]
+        data: Vec<u8>,
+    },
+}
+
+#[redbdber]
+struct DefaultOrder {
+    first: u64,
+    second: String,
+}
+
+#[redbdber]
+struct ExplicitDefaultOrder {
+    #[redbdber(0)]
+    first: u64,
+    #[redbdber(1)]
+    second: String,
+}
+
+#[redbdber]
+struct NonDefaultOrder {
+    #[redbdber(1)]
+    first: u64,
+    #[redbdber(0)]
+    second: String,
+}
+
+#[redbdber]
+enum DefaultVariantOrder {
+    Low,
+    High,
+}
+
+#[redbdber]
+enum ExplicitVariantOrder {
+    #[redbdber(0)]
+    Low,
+    #[redbdber(1)]
+    High,
+}
+
+#[redbdber]
+enum DefaultVariantFieldOrder {
+    Entry { first: u64, second: String },
+}
+
+#[redbdber]
+enum ExplicitVariantFieldOrder {
+    Entry {
+        #[redbdber(0)]
+        first: u64,
+        #[redbdber(1)]
+        second: String,
+    },
+}
+
+#[redbdber]
+struct DecimalOrder {
+    #[redbdber(1)]
+    first: u64,
+    #[redbdber(0)]
+    second: String,
+}
+
+#[redbdber]
+struct HexadecimalOrder {
+    #[redbdber(0x1)]
+    first: u64,
+    #[redbdber(0x0)]
+    second: String,
+}
+
+#[redbdber]
+struct OctalOrder {
+    #[redbdber(0o1)]
+    first: u64,
+    #[redbdber(0o0)]
+    second: String,
+}
+
+#[redbdber]
+struct BinaryOrder {
+    #[redbdber(0b1)]
+    first: u64,
+    #[redbdber(0b0)]
+    second: String,
+}
+
+#[redbdber]
+struct OrderedChild {
+    #[redbdber(1)]
+    first: u64,
+    #[redbdber(0)]
+    second: u64,
+}
+
+#[redbdber]
+struct PayloadParent {
+    #[redbdber(payload)]
+    child: OrderedChild,
+}
+
+#[redbdber]
 struct PayloadOnlyNamed {
     #[redbdber(payload)]
     value: f32,
 }
 
-#[redbdber::key]
+#[redbdber]
+struct ComparedOnlyNamed {
+    value: f32,
+}
+
+#[redbdber]
 struct PayloadOnlyTuple(#[redbdber(payload)] f32);
 
-#[redbdber::key(newtype)]
+#[redbdber(newtype)]
 struct UserId(u64);
 
-#[redbdber::key(newtype)]
+#[redbdber(newtype)]
 struct ExternalUserId(UserId);
 
-#[redbdber::value(newtype)]
+#[redbdber(newtype)]
 struct ValueId {
     value: u64,
 }
 
-const RECORDS: TableDefinition<Composite, ValueId> =
-    TableDefinition::new(TableIdentity::new("records", 3));
+struct UnrelatedMarkerA;
+struct UnrelatedMarkerB;
+
+#[redbdber]
+struct MarkerIdentityA {
+    value: u8,
+    marker: PhantomData<UnrelatedMarkerA>,
+}
+
+#[redbdber]
+struct MarkerIdentityB {
+    value: u8,
+    marker: PhantomData<UnrelatedMarkerB>,
+}
+
+#[redbdber]
+struct InlineU8 {
+    value: u8,
+}
+
+#[redbdber]
+struct BoxedU8 {
+    value: Box<u8>,
+}
+
+fn schema_id_of<T: Storable + ?Sized>() -> SchemaId {
+    let type_name = <ValueBytes<T> as redb::Value>::type_name();
+    SchemaId::try_from_encoded(type_name.name()).expect("ValueBytes uses a schema identity")
+}
 
 #[test]
-fn schema_constants_share_one_concrete_type() {
-    let _: &'static Schema = <u8 as Storable>::STORAGE_SCHEMA;
-    let _: &'static Schema = <u8 as Orderable>::ORDER_SCHEMA;
+fn standalone_and_archived_schemas_share_one_concrete_type() {
+    let _: &'static Schema = <u8 as Storable>::SCHEMA;
     let _: &'static Schema = <Vec<u8> as RkyvAdmitted>::SCHEMA;
 }
 
 #[test]
-fn shared_schema_renderer_owns_the_persistent_grammar() {
+fn logical_schema_renderer_owns_the_persistent_grammar() {
     let cases = [
         (Schema::Leaf("unit"), "unit"),
         (Schema::Leaf("u8"), "u8"),
         (Schema::Sequence(&Schema::Leaf("u8")), "(u8)"),
         (Schema::Optional(&Schema::Leaf("u8")), "?(u8)"),
         (Schema::Array(4, &Schema::Leaf("u8")), "(u8;4)"),
+        (Schema::Boxed(&Schema::Leaf("u8")), "box(u8)"),
         (
             Schema::Newtype("UserId", &Schema::Leaf("u64")),
             "!UserId(u64)",
         ),
-        (Schema::Desc(&Schema::Leaf("u64")), "~(u64)"),
+        (
+            Schema::Payload(&Schema::Sequence(&Schema::Leaf("u8"))),
+            "payload((u8))",
+        ),
+        (Schema::Order(0, &Schema::Leaf("u64")), "order(0,u64)"),
+        (
+            Schema::Order(
+                1,
+                &Schema::Fields(&[SchemaEntry {
+                    name: "id",
+                    schema: &Schema::Leaf("u64"),
+                }]),
+            ),
+            "order(1,<(id:u64)>)",
+        ),
+        (
+            Schema::Order(
+                2,
+                &Schema::Tuple(&[
+                    &Schema::Leaf("u8"),
+                    &Schema::Payload(&Schema::Leaf("string")),
+                ]),
+            ),
+            "order(2,(u8,payload(string)))",
+        ),
         (Schema::Tuple(&[]), "()"),
         (Schema::Tuple(&[&Schema::Leaf("u8")]), "(u8,)"),
         (
-            Schema::Tuple(&[&Schema::Leaf("u8"), &Schema::Leaf("string")]),
-            "(u8,string)",
-        ),
-        (Schema::IndexedTuple(&[]), "()"),
-        (
-            Schema::IndexedTuple(&[SchemaIndex {
-                index: 0,
-                schema: &Schema::Leaf("u8"),
-            }]),
-            "(0:u8,)",
-        ),
-        (
-            Schema::IndexedTuple(&[
-                SchemaIndex {
-                    index: 1,
-                    schema: &Schema::Leaf("string"),
-                },
-                SchemaIndex {
-                    index: 0,
-                    schema: &Schema::Leaf("u8"),
-                },
+            Schema::Tuple(&[
+                &Schema::Leaf("u8"),
+                &Schema::Payload(&Schema::Leaf("string")),
             ]),
-            "(1:string,0:u8)",
+            "(u8,payload(string))",
         ),
         (Schema::Fields(&[]), "<>"),
         (
@@ -141,11 +318,11 @@ fn shared_schema_renderer_owns_the_persistent_grammar() {
                     schema: &Schema::Leaf("u64"),
                 },
                 SchemaEntry {
-                    name: "name",
-                    schema: &Schema::Leaf("string"),
+                    name: "cache",
+                    schema: &Schema::Payload(&Schema::Leaf("string")),
                 },
             ]),
-            "<(id:u64),(name:string)>",
+            "<(id:u64),(cache:payload(string))>",
         ),
         (Schema::Variants(&[]), "[]"),
         (
@@ -168,20 +345,6 @@ fn shared_schema_renderer_owns_the_persistent_grammar() {
             ]),
             "[None:unit|Some:(u8,)]",
         ),
-        (
-            Schema::Optional(&Schema::Sequence(&Schema::Desc(&Schema::Leaf("u64")))),
-            "?((~(u64)))",
-        ),
-        (
-            Schema::Tuple(&[
-                &Schema::Fields(&[SchemaEntry {
-                    name: "id",
-                    schema: &Schema::Leaf("u64"),
-                }]),
-                &Schema::Leaf("unit"),
-            ]),
-            "(<(id:u64)>,unit)",
-        ),
     ];
 
     for (schema, expected) in cases {
@@ -190,168 +353,263 @@ fn shared_schema_renderer_owns_the_persistent_grammar() {
 }
 
 #[test]
-fn native_and_container_identities_use_the_persistent_grammar() {
+fn native_and_container_schemas_use_the_persistent_grammar() {
     for (actual, expected) in [
-        (<u8 as Storable>::STORAGE_SCHEMA.render(), "u8"),
-        (<String as Storable>::STORAGE_SCHEMA.render(), "string"),
+        (<u8 as Storable>::SCHEMA.render(), "u8"),
+        (<String as Storable>::SCHEMA.render(), "string"),
+        (<[u8] as Storable>::SCHEMA.render(), "bytes"),
+        (<Vec<u8> as Storable>::SCHEMA.render(), "bytes"),
         (<Vec<u8> as RkyvAdmitted>::SCHEMA.render(), "(u8)"),
         (<Option<u8> as RkyvAdmitted>::SCHEMA.render(), "?(u8)"),
-        (<[u8; 4] as Storable>::STORAGE_SCHEMA.render(), "(u8;4)"),
-        (<() as Storable>::STORAGE_SCHEMA.render(), "unit"),
-        (<u8 as Orderable>::ORDER_SCHEMA.render(), "u8"),
-        (<String as Orderable>::ORDER_SCHEMA.render(), "str"),
-        (<Vec<u8> as Orderable>::ORDER_SCHEMA.render(), "(u8)"),
-        (<Option<u8> as Orderable>::ORDER_SCHEMA.render(), "?(u8)"),
-        (<[u8; 4] as Orderable>::ORDER_SCHEMA.render(), "(u8)"),
-        (<() as Orderable>::ORDER_SCHEMA.render(), "unit"),
+        (<[u8; 4] as Storable>::SCHEMA.render(), "(u8;4)"),
+        (<() as Storable>::SCHEMA.render(), "unit"),
+        (<f32 as Storable>::SCHEMA.render(), "f32"),
+        (<f64 as Storable>::SCHEMA.render(), "f64"),
+        (
+            <PhantomData<u8> as RkyvAdmitted>::SCHEMA.render(),
+            "phantom",
+        ),
+        (<NonZeroU8 as Storable>::SCHEMA.render(), "nonzero_u8"),
+        (<NonZeroU16 as Storable>::SCHEMA.render(), "nonzero_u16"),
+        (<NonZeroU32 as Storable>::SCHEMA.render(), "nonzero_u32"),
+        (<NonZeroU64 as Storable>::SCHEMA.render(), "nonzero_u64"),
+        (<NonZeroU128 as Storable>::SCHEMA.render(), "nonzero_u128"),
+        (<NonZeroI8 as Storable>::SCHEMA.render(), "nonzero_i8"),
+        (<NonZeroI16 as Storable>::SCHEMA.render(), "nonzero_i16"),
+        (<NonZeroI32 as Storable>::SCHEMA.render(), "nonzero_i32"),
+        (<NonZeroI64 as Storable>::SCHEMA.render(), "nonzero_i64"),
+        (<NonZeroI128 as Storable>::SCHEMA.render(), "nonzero_i128"),
+        (
+            <Result<u8, i16> as RkyvAdmitted>::SCHEMA.render(),
+            "[Ok:(u8,)|Err:(i16,)]",
+        ),
+        (<Box<u8> as RkyvAdmitted>::SCHEMA.render(), "box(u8)"),
     ] {
         assert_eq!(actual, expected);
     }
 
     assert_eq!(<(u8,) as RkyvAdmitted>::SCHEMA.render(), "(u8,)");
-    assert_eq!(<(u8,) as Orderable>::ORDER_SCHEMA.render(), "(u8,)");
+    assert_eq!(schema_id_of::<[u8]>(), schema_id_of::<Vec<u8>>());
+    assert_ne!(schema_id_of::<[u8]>(), schema_id_of::<[u8; 4]>());
 }
 
 #[test]
-fn derived_shapes_have_exact_storage_and_ordering_identities() {
-    for (storage, order, expected_storage, expected_order) in [
+fn phantom_parameters_are_erased_from_schema_identity() {
+    assert_eq!(
+        <PhantomData<UnrelatedMarkerA> as RkyvAdmitted>::SCHEMA.render(),
+        "phantom"
+    );
+    assert_eq!(
+        <PhantomData<UnrelatedMarkerB> as RkyvAdmitted>::SCHEMA.render(),
+        "phantom"
+    );
+    assert_eq!(
+        <MarkerIdentityA as Storable>::SCHEMA.render(),
+        "<(value:u8),(marker:phantom)>"
+    );
+    assert_eq!(
+        <MarkerIdentityA as Storable>::SCHEMA.render(),
+        <MarkerIdentityB as Storable>::SCHEMA.render()
+    );
+    assert_eq!(
+        schema_id_of::<MarkerIdentityA>(),
+        schema_id_of::<MarkerIdentityB>()
+    );
+}
+
+#[test]
+fn boxed_occurrences_are_distinct_from_inline_and_nominal_wrappers() {
+    assert_eq!(<InlineU8 as Storable>::SCHEMA.render(), "<(value:u8)>");
+    assert_eq!(<BoxedU8 as Storable>::SCHEMA.render(), "<(value:box(u8))>");
+    assert_ne!(schema_id_of::<InlineU8>(), schema_id_of::<BoxedU8>());
+    assert_ne!(
+        Schema::Boxed(&Schema::Leaf("u8")).render(),
+        Schema::Newtype("Boxed", &Schema::Leaf("u8")).render()
+    );
+}
+
+#[test]
+fn derived_shapes_have_exact_logical_schemas() {
+    for (actual, expected) in [
+        (<EmptyUnit as Storable>::SCHEMA.render(), "<>"),
+        (<EmptyNamed as Storable>::SCHEMA.render(), "<>"),
+        (<EmptyTuple as Storable>::SCHEMA.render(), "()"),
+        (<Positional as Storable>::SCHEMA.render(), "(u8,string)"),
         (
-            EmptyUnit::STORAGE_SCHEMA.render(),
-            EmptyUnit::ORDER_SCHEMA.render(),
-            "<>",
-            "<>",
+            <Composite as Storable>::SCHEMA.render(),
+            "<(id:u64),(cached_score:payload(f32)),(path:string),(pair:(u8,))>",
         ),
         (
-            EmptyNamed::STORAGE_SCHEMA.render(),
-            EmptyNamed::ORDER_SCHEMA.render(),
-            "<>",
-            "<>",
+            <ReorderedEvent as Storable>::SCHEMA.render(),
+            concat!(
+                "<(id:order(1,u64)),(cached_display:payload(string)),",
+                "(created_at:order(0,u64))>"
+            ),
         ),
         (
-            EmptyTuple::STORAGE_SCHEMA.render(),
-            EmptyTuple::ORDER_SCHEMA.render(),
-            "()",
-            "()",
+            <ReorderedTuple as Storable>::SCHEMA.render(),
+            "(order(1,u64),payload((u8)),order(0,string))",
         ),
         (
-            Positional::STORAGE_SCHEMA.render(),
-            Positional::ORDER_SCHEMA.render(),
-            "(u8,string)",
-            "(u8,str)",
+            <FixedPointOrder as Storable>::SCHEMA.render(),
+            concat!(
+                "<(first:order(0,u64)),(second:order(2,u64)),",
+                "(third:order(1,u64))>"
+            ),
         ),
         (
-            Composite::STORAGE_SCHEMA.render(),
-            Composite::ORDER_SCHEMA.render(),
-            "<(id:u64),(cached_score:f32),(path:string),(pair:(u8,))>",
-            "<(path:~(str)),(pair:(u8,)),(id:u64)>",
+            <Declared as Storable>::SCHEMA.render(),
+            concat!(
+                "[Low:unit|Critical:(u64,string,payload(f32))|",
+                "High:<(tenant:u64),(deadline:u64),(data:payload((u8)))>]"
+            ),
         ),
         (
-            Ranked::STORAGE_SCHEMA.render(),
-            Ranked::ORDER_SCHEMA.render(),
-            "[Low:unit|Critical:(u64,string,f32)|High:<(tenant:u64),(deadline:u64),(data:(u8))>]",
-            "[Critical:(1:~(str),0:u64)|High:<(deadline:~(u64)),(tenant:u64)>|Low:unit]",
+            <RankedState as Storable>::SCHEMA.render(),
+            concat!(
+                "[Low:order(2,unit)|Critical:order(0,(order(1,u64),",
+                "order(0,string),payload(f32)))|High:order(1,<(tenant:order(1,u64)),",
+                "(deadline:order(0,u64)),(data:payload((u8)))>)]"
+            ),
+        ),
+        (
+            <OrderedChild as Storable>::SCHEMA.render(),
+            "<(first:order(1,u64)),(second:order(0,u64))>",
+        ),
+        (
+            <PayloadParent as Storable>::SCHEMA.render(),
+            concat!(
+                "<(child:payload(<(first:order(1,u64)),",
+                "(second:order(0,u64))>))>"
+            ),
+        ),
+        (
+            <PayloadOnlyNamed as Storable>::SCHEMA.render(),
+            "<(value:payload(f32))>",
+        ),
+        (
+            <PayloadOnlyTuple as Storable>::SCHEMA.render(),
+            "(payload(f32),)",
         ),
     ] {
-        assert_eq!(storage, expected_storage);
-        assert_eq!(order, expected_order);
-    }
-
-    assert_eq!(PayloadOnlyNamed::ORDER_SCHEMA.render(), "<>");
-    assert_eq!(PayloadOnlyTuple::ORDER_SCHEMA.render(), "()");
-    assert_eq!(Schema::Variants(&[]).render(), "[]");
-
-    let distinct_empty_forms = [
-        PayloadOnlyNamed::ORDER_SCHEMA.render(),
-        PayloadOnlyTuple::ORDER_SCHEMA.render(),
-        Schema::Variants(&[]).render(),
-        <() as Orderable>::ORDER_SCHEMA.render(),
-    ];
-
-    for (index, left) in distinct_empty_forms.iter().enumerate() {
-        for right in &distinct_empty_forms[index + 1..] {
-            assert_ne!(left, right);
-        }
+        assert_eq!(actual, expected);
     }
 }
 
 #[test]
-fn newtypes_are_nominal_for_storage_and_delegate_ordering() {
-    assert_eq!(UserId::STORAGE_SCHEMA.render(), "!UserId(u64)");
+fn explicit_default_positions_are_canonical_and_custom_positions_are_not() {
     assert_eq!(
-        ExternalUserId::STORAGE_SCHEMA.render(),
+        <DefaultOrder as Storable>::SCHEMA.render(),
+        <ExplicitDefaultOrder as Storable>::SCHEMA.render()
+    );
+    assert_eq!(
+        schema_id_of::<DefaultOrder>(),
+        schema_id_of::<ExplicitDefaultOrder>()
+    );
+
+    assert_ne!(
+        <DefaultOrder as Storable>::SCHEMA.render(),
+        <NonDefaultOrder as Storable>::SCHEMA.render()
+    );
+    assert_ne!(
+        schema_id_of::<DefaultOrder>(),
+        schema_id_of::<NonDefaultOrder>()
+    );
+
+    assert_ne!(
+        <ComparedOnlyNamed as Storable>::SCHEMA.render(),
+        <PayloadOnlyNamed as Storable>::SCHEMA.render()
+    );
+    assert_eq!(
+        <ComparedOnlyNamed as Storable>::SCHEMA.render(),
+        "<(value:f32)>"
+    );
+    assert_eq!(
+        <PayloadOnlyNamed as Storable>::SCHEMA.render(),
+        "<(value:payload(f32))>"
+    );
+}
+
+#[test]
+fn enum_variant_and_field_groups_canonicalize_independently() {
+    assert_eq!(
+        <DefaultVariantOrder as Storable>::SCHEMA.render(),
+        <ExplicitVariantOrder as Storable>::SCHEMA.render()
+    );
+    assert_eq!(
+        schema_id_of::<DefaultVariantOrder>(),
+        schema_id_of::<ExplicitVariantOrder>()
+    );
+
+    assert_eq!(
+        <DefaultVariantFieldOrder as Storable>::SCHEMA.render(),
+        <ExplicitVariantFieldOrder as Storable>::SCHEMA.render()
+    );
+    assert_eq!(
+        schema_id_of::<DefaultVariantFieldOrder>(),
+        schema_id_of::<ExplicitVariantFieldOrder>()
+    );
+}
+
+#[test]
+fn position_radices_canonicalize_to_decimal_ranks() {
+    let expected = "<(first:order(1,u64)),(second:order(0,string))>";
+
+    for actual in [
+        <DecimalOrder as Storable>::SCHEMA.render(),
+        <HexadecimalOrder as Storable>::SCHEMA.render(),
+        <OctalOrder as Storable>::SCHEMA.render(),
+        <BinaryOrder as Storable>::SCHEMA.render(),
+    ] {
+        assert_eq!(actual, expected);
+    }
+
+    let decimal = schema_id_of::<DecimalOrder>();
+    assert_eq!(decimal, schema_id_of::<HexadecimalOrder>());
+    assert_eq!(decimal, schema_id_of::<OctalOrder>());
+    assert_eq!(decimal, schema_id_of::<BinaryOrder>());
+}
+
+#[test]
+fn newtypes_are_nominal_in_the_unified_schema() {
+    assert_eq!(<UserId as Storable>::SCHEMA.render(), "!UserId(u64)");
+    assert_eq!(
+        <ExternalUserId as Storable>::SCHEMA.render(),
         "!ExternalUserId(!UserId(u64))"
     );
-    assert_eq!(ValueId::STORAGE_SCHEMA.render(), "!ValueId(u64)");
-    assert_eq!(UserId::ORDER_SCHEMA.render(), "u64");
-    assert_eq!(ExternalUserId::ORDER_SCHEMA.render(), "u64");
+    assert_eq!(<ValueId as Storable>::SCHEMA.render(), "!ValueId(u64)");
 }
 
 #[test]
-fn redb_type_names_combine_the_authoritative_identity_segments() {
+fn value_bytes_uses_the_schema_identity() {
+    let composite = concat!(
+        "{SCHEMA_ID:<(id:u64),(cached_score:payload(f32)),",
+        "(path:string),(pair:(u8,))>}"
+    );
+
     assert_eq!(
-        <KeyBytes<Composite> as redb::Value>::type_name().name(),
-        concat!(
-            "{STORAGE_ID:<(id:u64),(cached_score:f32),(path:string),(pair:(u8,))>}",
-            "{ORDER_ID:<(path:~(str)),(pair:(u8,)),(id:u64)>}"
-        )
+        <ValueBytes<Composite> as redb::Value>::type_name().name(),
+        composite
     );
     assert_eq!(
         <ValueBytes<ValueId> as redb::Value>::type_name().name(),
-        "{STORAGE_ID:!ValueId(u64)}"
+        "{SCHEMA_ID:!ValueId(u64)}"
     );
-    assert_eq!(
-        RECORDS.key_type_name(),
-        concat!(
-            "{STORAGE_ID:<(id:u64),(cached_score:f32),(path:string),(pair:(u8,))>}",
-            "{ORDER_ID:<(path:~(str)),(pair:(u8,)),(id:u64)>}"
-        )
-    );
-    assert_eq!(RECORDS.value_type_name(), "{STORAGE_ID:!ValueId(u64)}");
 }
 
 #[test]
-fn table_identity_exposes_stable_logical_and_physical_names() {
-    let identity = TableIdentity::new("events", u64::MAX);
+fn schema_id_requires_one_canonical_envelope() {
+    let schema = SchemaId::new("logical:shape".to_owned());
 
-    assert_eq!(identity.name(), "events");
-    assert_eq!(identity.version(), u64::MAX);
-    assert_eq!(identity.physical_name(), "events:v18446744073709551615");
-}
-
-#[test]
-fn id_envelopes_accept_complete_names_and_reject_invalid_framing() {
-    let storage = StorageId::new("storage-shape".to_owned());
-    let order = OrderId::new("order-shape".to_owned());
-
-    assert_eq!(storage.encoded(), "{STORAGE_ID:storage-shape}");
-    assert_eq!(order.encoded(), "{ORDER_ID:order-shape}");
-
-    for type_name in [
-        "{STORAGE_ID:storage-shape}{ORDER_ID:order-shape}",
-        "{ORDER_ID:order-shape}{STORAGE_ID:storage-shape}",
-        concat!(
-            "{FUTURE_ID:alpha}",
-            "{STORAGE_ID:storage-shape}",
-            "{AUXILIARY_ID:beta:gamma}",
-            "{ORDER_ID:order-shape}",
-        ),
-    ] {
-        assert_eq!(
-            StorageId::try_from_encoded(type_name),
-            Some(storage.clone())
-        );
-        assert_eq!(OrderId::try_from_encoded(type_name), Some(order.clone()));
-    }
-
-    assert_eq!(StorageId::try_from_encoded("{ORDER_ID:order-shape}"), None);
+    assert_eq!(schema.encoded(), "{SCHEMA_ID:logical:shape}");
     assert_eq!(
-        OrderId::try_from_encoded("{STORAGE_ID:storage-shape}"),
-        None
+        SchemaId::try_from_encoded("{SCHEMA_ID:logical:shape}"),
+        Some(schema.clone())
     );
+    assert_eq!(SchemaId::try_from_encoded("{LEGACY_ID:legacy}"), None);
 
     for payload in ["", "{", "}", "before{after", "before}after"] {
-        assert!(std::panic::catch_unwind(|| StorageId::new(payload.to_owned())).is_err());
-        assert!(std::panic::catch_unwind(|| OrderId::new(payload.to_owned())).is_err());
+        assert!(std::panic::catch_unwind(|| SchemaId::new(payload.to_owned())).is_err());
     }
 
     for type_name in [
@@ -361,32 +619,16 @@ fn id_envelopes_accept_complete_names_and_reject_invalid_framing() {
         "{:payload}",
         "{MISSING_DELIMITER}",
         "{EMPTY_PAYLOAD:}",
-        "prefix{STORAGE_ID:u8}",
-        "{STORAGE_ID:u8}suffix",
-        "{STORAGE_ID:u8",
-        "{{STORAGE_ID:u8}}",
-        "{STORAGE_ID:u8}{ORDER_ID:}",
+        "prefix{SCHEMA_ID:u8}",
+        "{SCHEMA_ID:u8}suffix",
+        "{SCHEMA_ID:u8",
+        "{{SCHEMA_ID:u8}}",
+        "{SCHEMA_ID:u8}{SCHEMA_ID:string}",
+        "{SCHEMA_ID:u8}{FUTURE_ID:value}",
     ] {
         assert!(
-            std::panic::catch_unwind(|| StorageId::try_from_encoded(type_name)).is_err(),
-            "StorageId accepted malformed type name {type_name:?}"
-        );
-        assert!(
-            std::panic::catch_unwind(|| OrderId::try_from_encoded(type_name)).is_err(),
-            "OrderId accepted malformed type name {type_name:?}"
+            std::panic::catch_unwind(|| SchemaId::try_from_encoded(type_name)).is_err(),
+            "SchemaId accepted malformed type name {type_name:?}"
         );
     }
-
-    assert!(
-        std::panic::catch_unwind(|| {
-            StorageId::try_from_encoded("{STORAGE_ID:u8}{STORAGE_ID:string}")
-        })
-        .is_err()
-    );
-    assert!(
-        std::panic::catch_unwind(|| { OrderId::try_from_encoded("{ORDER_ID:u8}{ORDER_ID:str}") })
-            .is_err()
-    );
-
-    assert_eq!(Schema::Variants(&[]).render(), "[]");
 }

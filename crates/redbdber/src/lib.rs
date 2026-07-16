@@ -2,13 +2,13 @@
 // (e.g. in tests), not only in downstream crates.
 extern crate self as redbdber;
 
-pub use redbdber_derive::{RkyvAdmitted, key, value};
+pub use redbdber_derive::{RkyvAdmitted, redbdber};
 
 pub mod logical;
 
 /// Re-exports for macro-emitted code. Not public API.
 #[doc(hidden)]
 pub mod __private {
-    pub use crate::logical::{ArchivedOrd, Schema, SchemaEntry, SchemaIndex};
+    pub use crate::logical::{ArchivedOrd, Schema, SchemaEntry};
     pub use ::rkyv;
 }

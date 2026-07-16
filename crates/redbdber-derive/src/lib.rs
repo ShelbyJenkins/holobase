@@ -1,44 +1,21 @@
-//! redbdber-derive - storage and key derivation macros
-//! ====================================================
+//! redbdber-derive - storage and structural ordering macros
+//! =========================================================
 //!
-//! `#[redbdber::value]` derives rkyv storage, admission, and `Storable` for a
-//! logical root. `#[redbdber::value(newtype)]` defines a nominal transparent
-//! storage wrapper around one existing owned `Storable` root. Newtype mode does
-//! not use rkyv for the wrapper, and its wrapper identifier is part of
-//! `STORAGE_ID` even though its bytes, view, owned conversion, and fixed width
-//! are delegated to the inner root.
+//! `#[redbdber]` derives rkyv storage, admission, `Storable`, and archived-field
+//! comparison for a logical root. Fields and enum variants compare ascending in
+//! resolved local order, defaulting to declaration order. A
+//! `#[redbdber(<position>)]` helper selects one position in an exhaustive local
+//! permutation.
 //!
-//! `#[redbdber::key]` derives independent storage and ordering projections in
-//! the shared `Schema` vocabulary, archived comparison, and root key
-//! comparison. Fields compare ascending in
-//! declaration order unless annotated with a local numeric position, `desc`,
-//! or `payload`. Enum variants accept numeric positions only. Once one
-//! participating child in a sibling group has a position, every participating
-//! child in that group must have a unique position covering the complete local
-//! range. The key macro consumes these helpers before emitting rkyv derives.
-//! `#[redbdber::key(newtype)]` applies the same nominal transparent storage and
-//! delegates `ORDER_ID` and root comparison to the inner key. It does not
-//! archive the wrapper or make it a recursively participating archived field.
+//! `#[redbdber(payload)]` keeps a field in storage and admission while omitting
+//! it from comparison. The logical schema retains the field and marks its
+//! occurrence as payload. A payload field does not need to participate in
+//! recursive ordering. The macro consumes both helper forms before emitting
+//! rkyv derives.
 //!
-//! `STORAGE_ID` encodes exactly what is stored. `ORDER_ID` encodes exactly what
-//! is compared. They intentionally diverge when stored fields are excluded
-//! with `payload` or when comparison order differs from declaration order.
-//! Payload fields remain in `STORAGE_ID` but are absent from `ORDER_ID`, while
-//! a permutation leaves declaration order in `STORAGE_ID` and records resolved
-//! comparison order in `ORDER_ID`. Persistent compatibility requires both
-//! identities.
-//!
-//! Fields marked `#[redbdber(payload)]` are serialized but excluded from
-//! ordering. Values that differ only in payload fields compare equal and are
-//! the same logical key or multimap member. Payload fields are primarily useful
-//! for storing non-identity data on multimap members, which have no separate
-//! value column. Ordinary tables should place non-identifying data in the value
-//! column when possible because key payload read-back is indeterminate.
-//!
-//! Ordinary `#[redbdber::key]` accepts ordering helpers. Newtype mode requires
-//! exactly one owned root field and does not accept ordering helpers.
-//! `#[redbdber::value]`, `#[redbdber::value(newtype)]`, and `RkyvAdmitted`
-//! reject ordering helpers as well.
+//! `#[redbdber(newtype)]` defines a nominal transparent storage wrapper around
+//! one existing owned `Storable` root. Its schema includes the wrapper name,
+//! while encoding and root comparison delegate to the inner root.
 
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
@@ -49,105 +26,29 @@ use syn::{
 };
 
 #[proc_macro_attribute]
-pub fn value(args: TokenStream, item: TokenStream) -> TokenStream {
-    let input = parse_macro_input!(item as DeriveInput);
-    if let Err(error) =
-        ResolvedOrdering::reject_helpers(&input, "ordering helpers require #[redbdber::key]")
-    {
-        return error.into_compile_error().into();
-    }
-
-    let newtype = match parse_newtype_mode(args.into(), "value") {
-        Ok(newtype) => newtype,
-        Err(error) => return error.into_compile_error().into(),
-    };
-
-    let expansion = if newtype {
-        expand_newtype_value(&input)
-    } else {
-        expand_value(&input)
-    };
-
-    expansion.unwrap_or_else(Error::into_compile_error).into()
-}
-
-/// Derives storage and structural ordering for a redb key or multimap member.
-///
-/// Fields compare ascending in declaration order by default. Use
-/// `#[redbdber(N)]` for local precedence, `#[redbdber(desc)]` to reverse one
-/// complete child order, and `#[redbdber(payload)]` to store a field without
-/// including it in logical identity. Enum variants accept only numeric
-/// precedence. Numeric positions are exhaustive within their immediate group
-/// of participating fields or variants.
-///
-/// Fields marked `payload` are serialized but excluded from ordering. Values
-/// that differ only in payload fields compare equal and are the same logical
-/// key or multimap member, so adding `payload` changes logical identity.
-/// Payload is primarily useful for multimap members because a member has no
-/// separate value column for non-identifying data. Ordinary tables should put
-/// non-identifying data in the value column when possible; key payload read-back
-/// is indeterminate.
-///
-/// `STORAGE_ID` encodes exactly what is stored. `ORDER_ID` encodes exactly what
-/// is compared. A payload field remains in `STORAGE_ID` and is absent from
-/// `ORDER_ID`. A comparison permutation leaves declaration order in
-/// `STORAGE_ID` and records resolved comparison order in `ORDER_ID`. Persistent
-/// compatibility requires both identities.
-///
-/// Ordering helpers are accepted only by ordinary `#[redbdber::key]` and are
-/// rejected by newtype mode, `#[redbdber::value]`, and `RkyvAdmitted`.
-///
-/// ```ignore
-/// #[redbdber::key]
-/// struct EventKey {
-///     #[redbdber(1)]
-///     id: u64,
-///
-///     #[redbdber(0, desc)]
-///     created_at: u64,
-///
-///     #[redbdber(payload)]
-///     cached_display: String,
-/// }
-/// ```
-///
-/// This key compares `created_at` descending, then `id` ascending.
-/// `cached_display` remains stored, but differences in that field do not create
-/// distinct logical keys.
-///
-/// `#[redbdber::key(newtype)]` instead defines a nominal transparent root
-/// wrapper around exactly one owned key field. It delegates storage encoding
-/// and root comparison to that field. The wrapper identifier remains part of
-/// `STORAGE_ID`, while `ORDER_ID` is the inner key's identity because the
-/// wrapper does not alter comparison. The wrapper is not archived and does not
-/// implement archived-field comparison, so it cannot participate recursively
-/// inside an ordinary archived key. Newtype mode does not accept ordering
-/// helper attributes.
-#[proc_macro_attribute]
-pub fn key(args: TokenStream, item: TokenStream) -> TokenStream {
-    let newtype = match parse_newtype_mode(args.into(), "key") {
+pub fn redbdber(args: TokenStream, item: TokenStream) -> TokenStream {
+    let newtype = match parse_newtype_mode(args.into()) {
         Ok(newtype) => newtype,
         Err(error) => return error.into_compile_error().into(),
     };
 
     let mut input = parse_macro_input!(item as DeriveInput);
     let expansion = if newtype {
-        if let Err(error) = ResolvedOrdering::reject_helpers(
+        if let Err(error) = reject_helpers(
             &input,
-            "`#[redbdber::key(newtype)]` delegates ordering and does not accept ordering helper \
-             attributes",
+            "`#[redbdber(newtype)]` delegates schema and ordering and does not accept helpers",
         ) {
             return error.into_compile_error().into();
         }
 
-        expand_newtype_key(&input)
+        expand_newtype(&input)
     } else {
         let ordering = match ResolvedOrdering::take(&mut input) {
             Ok(ordering) => ordering,
             Err(error) => return error.into_compile_error().into(),
         };
 
-        expand_key(&input, &ordering)
+        expand_structural(&input, &ordering)
     };
 
     expansion.unwrap_or_else(Error::into_compile_error).into()
@@ -156,9 +57,10 @@ pub fn key(args: TokenStream, item: TokenStream) -> TokenStream {
 #[proc_macro_derive(RkyvAdmitted, attributes(rkyv, redbdber))]
 pub fn derive_rkyv_admitted(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
-    if let Err(error) =
-        ResolvedOrdering::reject_helpers(&input, "ordering helpers require #[redbdber::key]")
-    {
+    if let Err(error) = reject_helpers(
+        &input,
+        "`#[redbdber(...)]` helpers are interpreted only by `#[redbdber]`",
+    ) {
         return error.into_compile_error().into();
     }
 
@@ -167,7 +69,7 @@ pub fn derive_rkyv_admitted(input: TokenStream) -> TokenStream {
         .into()
 }
 
-fn parse_newtype_mode(args: TokenStream2, attribute: &'static str) -> Result<bool, Error> {
+fn parse_newtype_mode(args: TokenStream2) -> Result<bool, Error> {
     let parser = Punctuated::<Ident, Token![,]>::parse_terminated;
     let arguments = parser.parse2(args)?;
     let mut newtype = false;
@@ -184,7 +86,7 @@ fn parse_newtype_mode(args: TokenStream2, attribute: &'static str) -> Result<boo
             _ => {
                 return Err(Error::new_spanned(
                     argument,
-                    format!("`#[redbdber::{attribute}]` accepts no argument or `newtype`"),
+                    "`#[redbdber]` accepts no argument or `newtype`",
                 ));
             }
         }
@@ -193,50 +95,75 @@ fn parse_newtype_mode(args: TokenStream2, attribute: &'static str) -> Result<boo
     Ok(newtype)
 }
 
+#[derive(Clone, Copy)]
+enum HelperKind {
+    Payload,
+    Position,
+    Unknown,
+}
+
+fn helper_kind(attribute: &syn::Attribute) -> HelperKind {
+    let Ok(arguments) =
+        attribute.parse_args_with(Punctuated::<syn::Expr, Token![,]>::parse_terminated)
+    else {
+        return HelperKind::Unknown;
+    };
+    if arguments.len() != 1 || arguments.trailing_punct() {
+        return HelperKind::Unknown;
+    }
+
+    match arguments.first() {
+        Some(syn::Expr::Path(path)) if path.qself.is_none() && path.path.is_ident("payload") => {
+            HelperKind::Payload
+        }
+        Some(syn::Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Int(literal),
+            ..
+        })) if literal.suffix().is_empty() && literal.base10_parse::<u64>().is_ok() => {
+            HelperKind::Position
+        }
+        _ => HelperKind::Unknown,
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ChildKind {
+    Field,
+    Variant,
+}
+
 struct ResolvedChild {
     declaration_index: usize,
-    position: Option<(usize, proc_macro2::Span)>,
-    desc: Option<proc_macro2::Span>,
+    position: Option<(u64, proc_macro2::Span)>,
     payload: Option<proc_macro2::Span>,
     span: proc_macro2::Span,
-}
-
-struct ResolvedGroup {
-    children: Vec<ResolvedChild>,
-    comparison_order: Vec<usize>,
-}
-
-enum ResolvedOrdering {
-    Struct(ResolvedGroup),
-    Enum {
-        variants: ResolvedGroup,
-        payloads: Vec<ResolvedGroup>,
-    },
-    Union,
 }
 
 impl ResolvedChild {
     fn take_field(declaration_index: usize, field: &mut syn::Field) -> Result<Self, Error> {
         let span = field.span();
-        Self::take(&mut field.attrs, declaration_index, span, true, true)
+        Self::take(&mut field.attrs, declaration_index, span, ChildKind::Field)
     }
 
     fn take_variant(declaration_index: usize, variant: &mut syn::Variant) -> Result<Self, Error> {
         let span = variant.span();
-        Self::take(&mut variant.attrs, declaration_index, span, false, false)
+        Self::take(
+            &mut variant.attrs,
+            declaration_index,
+            span,
+            ChildKind::Variant,
+        )
     }
 
     fn take(
         attributes: &mut Vec<syn::Attribute>,
         declaration_index: usize,
         span: proc_macro2::Span,
-        desc_permitted: bool,
-        payload_permitted: bool,
+        kind: ChildKind,
     ) -> Result<Self, Error> {
         let mut child = Self {
             declaration_index,
             position: None,
-            desc: None,
             payload: None,
             span,
         };
@@ -248,21 +175,24 @@ impl ResolvedChild {
                 continue;
             }
 
+            let syntax_message = match kind {
+                ChildKind::Field => {
+                    "field helper must be `#[redbdber(payload)]` or `#[redbdber(<position>)]`"
+                }
+                ChildKind::Variant => "enum variant helper must be `#[redbdber(<position>)]`",
+            };
             if !matches!(&attribute.meta, syn::Meta::List(_)) {
-                return Err(Error::new_spanned(
-                    attribute,
-                    "`#[redbdber(...)]` requires a position, `desc`, or `payload`",
-                ));
+                return Err(Error::new_spanned(attribute, syntax_message));
             }
 
-            let arguments =
-                attribute.parse_args_with(Punctuated::<syn::Expr, Token![,]>::parse_terminated)?;
-
-            if arguments.is_empty() {
-                return Err(Error::new_spanned(
-                    attribute,
-                    "`#[redbdber(...)]` requires a position, `desc`, or `payload`",
-                ));
+            let arguments = match attribute
+                .parse_args_with(Punctuated::<syn::Expr, Token![,]>::parse_terminated)
+            {
+                Ok(arguments) => arguments,
+                Err(_) => return Err(Error::new_spanned(attribute, syntax_message)),
+            };
+            if arguments.is_empty() || arguments.trailing_punct() {
+                return Err(Error::new_spanned(attribute, syntax_message));
             }
 
             for argument in arguments {
@@ -272,7 +202,7 @@ impl ResolvedChild {
                         ..
                     }) => {
                         let position = if literal.suffix().is_empty() {
-                            literal.base10_parse::<usize>().ok()
+                            literal.base10_parse::<u64>().ok()
                         } else {
                             None
                         };
@@ -280,7 +210,7 @@ impl ResolvedChild {
                             return Err(Error::new(
                                 literal.span(),
                                 "ordering positions must be unsuffixed nonnegative integer \
-                                 literals representable as `usize`",
+                                 literals representable as `u64`",
                             ));
                         };
 
@@ -298,39 +228,18 @@ impl ResolvedChild {
 
                         child.position = Some((position, literal.span()));
                     }
-                    syn::Expr::Path(path) if path.qself.is_none() && path.path.is_ident("desc") => {
-                        if !desc_permitted {
-                            return Err(Error::new_spanned(
-                                argument,
-                                "`desc` applies to fields, not enum variants",
-                            ));
-                        }
-
-                        if let Some(first_span) = child.desc {
-                            let mut error =
-                                Error::new_spanned(&argument, "duplicate `desc` on this child");
-                            error.combine(Error::new(
-                                first_span,
-                                "the first `desc` was specified here",
-                            ));
-                            return Err(error);
-                        }
-
-                        child.desc = Some(argument.span());
-                    }
                     syn::Expr::Path(path)
                         if path.qself.is_none() && path.path.is_ident("payload") =>
                     {
-                        if !payload_permitted {
+                        if matches!(kind, ChildKind::Variant) {
                             return Err(Error::new_spanned(
                                 argument,
                                 "`payload` applies to fields, not enum variants",
                             ));
                         }
-
                         if let Some(first_span) = child.payload {
                             let mut error =
-                                Error::new_spanned(&argument, "duplicate `payload` on this child");
+                                Error::new_spanned(&argument, "duplicate `payload` on this field");
                             error.combine(Error::new(
                                 first_span,
                                 "the first `payload` was specified here",
@@ -347,14 +256,17 @@ impl ResolvedChild {
                         return Err(Error::new_spanned(
                             argument,
                             "ordering positions must be unsuffixed nonnegative integer literals \
-                             representable as `usize`",
+                             representable as `u64`",
                         ));
                     }
                     _ => {
-                        let message = if desc_permitted || payload_permitted {
-                            "ordering helpers accept an integer position, `desc`, or `payload`"
-                        } else {
-                            "enum variant ordering helpers accept only an integer position"
+                        let message = match kind {
+                            ChildKind::Field => {
+                                "field helpers accept `payload` or an integer position"
+                            }
+                            ChildKind::Variant => {
+                                "enum variant helpers accept only an integer position"
+                            }
                         };
                         return Err(Error::new_spanned(argument, message));
                     }
@@ -377,46 +289,32 @@ impl ResolvedChild {
             return Err(error);
         }
 
-        if let (Some(desc_span), Some(payload_span)) = (child.desc, child.payload) {
-            let mut error = Error::new(
-                payload_span,
-                "`payload` fields are stored but are not part of ordering and cannot also be \
-                 descending",
-            );
-            error.combine(Error::new(desc_span, "`desc` was specified here"));
-            return Err(error);
-        }
-
         debug_assert!(
             attributes
                 .iter()
                 .all(|attribute| !attribute.path().is_ident("redbdber")),
-            "resolved child attributes must not retain #[redbdber(...)] ordering helpers"
+            "resolved children must not retain #[redbdber(...)] helpers"
         );
 
         Ok(child)
     }
 }
 
+struct ResolvedGroup {
+    children: Vec<ResolvedChild>,
+    comparison_order: Vec<usize>,
+    position_by_declaration: Option<Vec<Option<u64>>>,
+    has_non_default_order: bool,
+}
+
 impl ResolvedGroup {
     fn fields(fields: &mut Fields) -> Result<Self, Error> {
-        let children = match fields {
-            Fields::Named(fields) => fields
-                .named
-                .iter_mut()
-                .enumerate()
-                .map(|(index, field)| ResolvedChild::take_field(index, field))
-                .collect::<Result<Vec<_>, _>>()?,
-            Fields::Unnamed(fields) => fields
-                .unnamed
-                .iter_mut()
-                .enumerate()
-                .map(|(index, field)| ResolvedChild::take_field(index, field))
-                .collect::<Result<Vec<_>, _>>()?,
-            Fields::Unit => Vec::new(),
-        };
-
-        Self::resolve(children, false)
+        let children = fields
+            .iter_mut()
+            .enumerate()
+            .map(|(index, field)| ResolvedChild::take_field(index, field))
+            .collect::<Result<Vec<_>, _>>()?;
+        Self::resolve(children, ChildKind::Field)
     }
 
     fn variants(variants: &mut Punctuated<syn::Variant, Token![,]>) -> Result<Self, Error> {
@@ -425,48 +323,54 @@ impl ResolvedGroup {
             .enumerate()
             .map(|(index, variant)| ResolvedChild::take_variant(index, variant))
             .collect::<Result<Vec<_>, _>>()?;
-
-        Self::resolve(children, true)
+        Self::resolve(children, ChildKind::Variant)
     }
 
-    fn resolve(children: Vec<ResolvedChild>, variants: bool) -> Result<Self, Error> {
-        let participating_count = children
+    fn resolve(children: Vec<ResolvedChild>, kind: ChildKind) -> Result<Self, Error> {
+        let default_order = children
             .iter()
             .filter(|child| child.payload.is_none())
-            .count();
-        let ranked = children
+            .map(|child| child.declaration_index)
+            .collect::<Vec<_>>();
+        let explicit = children
             .iter()
             .filter(|child| child.payload.is_none())
             .any(|child| child.position.is_some());
 
-        let comparison_order = if ranked {
+        let comparison_order = if explicit {
             if let Some(child) = children
                 .iter()
                 .find(|child| child.payload.is_none() && child.position.is_none())
             {
-                let message = if variants {
-                    "once one variant has a position, every variant must have one"
-                } else {
-                    "once one field in this group has a position, every ordering field must have \
-                     one"
+                let message = match kind {
+                    ChildKind::Field => {
+                        "once one field in this group has a position, every ordering field must \
+                         have one"
+                    }
+                    ChildKind::Variant => {
+                        "once one variant has a position, every variant must have one"
+                    }
                 };
                 return Err(Error::new(child.span, message));
             }
 
+            let participating_count = default_order.len();
+            let participating_count_u64 = u64::try_from(participating_count)
+                .expect("a Rust source item cannot contain more than u64::MAX children");
             let mut positions = vec![None; participating_count];
             for child in children.iter().filter(|child| child.payload.is_none()) {
                 let (position, position_span) = child
                     .position
-                    .expect("ranked participating child has a position");
-
-                if position >= participating_count {
+                    .expect("explicit participating children have a position");
+                if position >= participating_count_u64 {
                     return Err(Error::new(
                         position_span,
                         "ordering positions must be a unique permutation of 0..N",
                     ));
                 }
-
-                if let Some((_, first_span)) = positions[position] {
+                let position_index = usize::try_from(position)
+                    .expect("a validated local position is representable as usize");
+                if let Some((_, first_span)) = positions[position_index] {
                     let mut error = Error::new(
                         position_span,
                         format!(
@@ -480,8 +384,7 @@ impl ResolvedGroup {
                     ));
                     return Err(error);
                 }
-
-                positions[position] = Some((child.declaration_index, position_span));
+                positions[position_index] = Some((child.declaration_index, position_span));
             }
 
             positions
@@ -493,420 +396,193 @@ impl ResolvedGroup {
                 })
                 .collect()
         } else {
-            children
-                .iter()
-                .filter(|child| child.payload.is_none())
-                .map(|child| child.declaration_index)
-                .collect()
+            default_order.clone()
         };
 
+        let has_non_default_order = comparison_order != default_order;
+        let position_by_declaration = has_non_default_order.then(|| {
+            let mut positions = vec![None; children.len()];
+            for (position, declaration_index) in comparison_order.iter().copied().enumerate() {
+                positions[declaration_index] = Some(
+                    u64::try_from(position)
+                        .expect("a Rust source item cannot contain more than u64::MAX children"),
+                );
+            }
+            positions
+        });
         let group = Self {
             children,
             comparison_order,
+            position_by_declaration,
+            has_non_default_order,
         };
-
-        #[cfg(debug_assertions)]
-        group.debug_assert_resolved(ranked);
-
+        group.debug_assert_resolved();
         Ok(group)
     }
 
-    #[cfg(debug_assertions)]
-    fn debug_assert_resolved(&self, ranked: bool) {
+    fn is_payload(&self, declaration_index: usize) -> bool {
+        self.children[declaration_index].payload.is_some()
+    }
+
+    fn position(&self, declaration_index: usize) -> Option<u64> {
+        self.position_by_declaration
+            .as_ref()
+            .and_then(|positions| positions[declaration_index])
+    }
+
+    fn debug_assert_resolved(&self) {
         debug_assert!(
             self.children
                 .iter()
                 .enumerate()
-                .all(|(declaration_index, child)| { child.declaration_index == declaration_index }),
-            "resolved children must remain in declaration order; only comparison_order may \
-             permute them"
+                .all(|(index, child)| child.declaration_index == index)
         );
 
-        let participating = self
+        let default_order = self
             .children
             .iter()
             .filter(|child| child.payload.is_none())
             .map(|child| child.declaration_index)
             .collect::<Vec<_>>();
-
         debug_assert_eq!(
-            self.comparison_order.len(),
-            participating.len(),
-            "resolved comparison order must contain every non-payload child exactly once"
+            self.has_non_default_order,
+            self.comparison_order != default_order
         );
+        let participating_count = u64::try_from(default_order.len()).unwrap_or(u64::MAX);
 
         let mut seen = vec![false; self.children.len()];
-
-        for &declaration_index in &self.comparison_order {
-            debug_assert!(
-                declaration_index < self.children.len(),
-                "resolved comparison order must contain only in-range declaration indices"
-            );
-            debug_assert!(
-                !seen[declaration_index],
-                "resolved comparison order must not contain duplicate declaration indices"
-            );
-
-            seen[declaration_index] = true;
-
-            debug_assert!(
-                self.children[declaration_index].payload.is_none(),
-                "resolved comparison order must exclude payload children"
-            );
+        for declaration_index in &self.comparison_order {
+            debug_assert!(*declaration_index < self.children.len());
+            debug_assert!(self.children[*declaration_index].payload.is_none());
+            debug_assert!(!seen[*declaration_index]);
+            seen[*declaration_index] = true;
         }
-
-        if ranked {
-            for (position, &declaration_index) in self.comparison_order.iter().enumerate() {
-                debug_assert_eq!(
-                    self.children[declaration_index]
-                        .position
-                        .map(|(position, _)| position),
-                    Some(position),
-                    "ranked comparison order must place each child at its declared position"
-                );
-            }
-        } else {
-            debug_assert_eq!(
-                self.comparison_order, participating,
-                "unranked comparison order must preserve declaration order for non-payload \
-                 children"
-            );
-        }
-    }
-
-    fn schema(&self, fields: &Fields, aliases: &[Ident], unit_variant: bool) -> TokenStream2 {
-        debug_assert_eq!(fields.len(), aliases.len());
-
-        match fields {
-            Fields::Unit if unit_variant => quote! {
-                &::redbdber::__private::Schema::Leaf("unit")
-            },
-            Fields::Unit => quote! {
-                &::redbdber::__private::Schema::Fields(&[])
-            },
-            Fields::Named(named) => {
-                let entries = self.comparison_order.iter().map(|&declaration_index| {
-                    let field = &named.named[declaration_index];
-                    let name = field
-                        .ident
-                        .as_ref()
-                        .expect("named field has an ident")
-                        .to_string();
-                    let schema = self.child_schema(declaration_index, &aliases[declaration_index]);
-                    quote! {
-                        ::redbdber::__private::SchemaEntry {
-                            name: #name,
-                            schema: #schema,
-                        }
-                    }
-                });
-                quote! {
-                    &::redbdber::__private::Schema::Fields(&[ #( #entries ),* ])
-                }
-            }
-            Fields::Unnamed(unnamed) => {
-                let complete_declaration_order = self.comparison_order.len()
-                    == unnamed.unnamed.len()
-                    && self
-                        .comparison_order
-                        .iter()
-                        .enumerate()
-                        .all(|(index, &declaration_index)| index == declaration_index);
-
-                if complete_declaration_order {
-                    let schemas = self.comparison_order.iter().map(|&declaration_index| {
-                        self.child_schema(declaration_index, &aliases[declaration_index])
-                    });
-                    quote! {
-                        &::redbdber::__private::Schema::Tuple(&[ #( #schemas ),* ])
-                    }
-                } else {
-                    let fields = self.comparison_order.iter().map(|&declaration_index| {
-                        let schema =
-                            self.child_schema(declaration_index, &aliases[declaration_index]);
-                        quote! {
-                            ::redbdber::__private::SchemaIndex {
-                                index: #declaration_index,
-                                schema: #schema,
-                            }
-                        }
-                    });
-                    quote! {
-                        &::redbdber::__private::Schema::IndexedTuple(&[ #( #fields ),* ])
-                    }
-                }
+        debug_assert!(
+            self.children
+                .iter()
+                .enumerate()
+                .all(|(index, child)| seen[index] == child.payload.is_none())
+        );
+        for child in &self.children {
+            debug_assert!(child.payload.is_none() || child.position.is_none());
+            if let Some((position, _)) = child.position {
+                debug_assert!(position < participating_count);
             }
         }
-    }
+        debug_assert_eq!(
+            self.has_non_default_order,
+            self.position_by_declaration.is_some()
+        );
 
-    fn child_schema(&self, declaration_index: usize, alias: &Ident) -> TokenStream2 {
-        let schema = quote! {
-            <super::#alias as ::redbdber::logical::Orderable>::ORDER_SCHEMA
-        };
-
-        if self.children[declaration_index].desc.is_some() {
-            quote! {
-                &::redbdber::__private::Schema::Desc(#schema)
+        if let Some(positions) = &self.position_by_declaration {
+            debug_assert_eq!(positions.len(), self.children.len());
+            for (rank, declaration_index) in self.comparison_order.iter().copied().enumerate() {
+                debug_assert_eq!(positions[declaration_index], u64::try_from(rank).ok());
             }
-        } else {
-            schema
-        }
-    }
-
-    fn ordered_aliases(&self, aliases: &[Ident]) -> Vec<Ident> {
-        self.comparison_order
-            .iter()
-            .map(|&declaration_index| aliases[declaration_index].clone())
-            .collect()
-    }
-
-    fn archived_member_chain(
-        &self,
-        fields: &Fields,
-        aliases: &[Ident],
-        left: TokenStream2,
-        right: TokenStream2,
-    ) -> TokenStream2 {
-        let comparisons = self.comparison_order.iter().map(|&declaration_index| {
-            let member = Self::member(fields, declaration_index);
-            let alias = &aliases[declaration_index];
-            let comparison = quote! {
-                <super::#alias as ::redbdber::__private::ArchivedOrd>::cmp_archived_field(
-                    &#left.#member,
-                    &#right.#member,
-                )
-            };
-            let comparison = if self.children[declaration_index].desc.is_some() {
-                quote! { #comparison.reverse() }
-            } else {
-                comparison
-            };
-
-            quote! {
-                match #comparison {
-                    ::core::cmp::Ordering::Equal => {}
-                    ordering => return ordering,
-                }
+            for (index, child) in self.children.iter().enumerate() {
+                debug_assert_eq!(positions[index].is_none(), child.payload.is_some());
             }
-        });
-
-        quote! {
-            #( #comparisons )*
-            ::core::cmp::Ordering::Equal
-        }
-    }
-
-    fn archived_binding_chain(
-        &self,
-        aliases: &[Ident],
-        left: &[Ident],
-        right: &[Ident],
-    ) -> TokenStream2 {
-        let comparisons = self.comparison_order.iter().map(|&declaration_index| {
-            let alias = &aliases[declaration_index];
-            let left = &left[declaration_index];
-            let right = &right[declaration_index];
-            let comparison = quote! {
-                <super::#alias as ::redbdber::__private::ArchivedOrd>::cmp_archived_field(
-                    #left,
-                    #right,
-                )
-            };
-            let comparison = if self.children[declaration_index].desc.is_some() {
-                quote! { #comparison.reverse() }
-            } else {
-                comparison
-            };
-
-            quote! {
-                match #comparison {
-                    ::core::cmp::Ordering::Equal => {}
-                    ordering => return ordering,
-                }
-            }
-        });
-
-        quote! {
-            #( #comparisons )*
-            ::core::cmp::Ordering::Equal
-        }
-    }
-
-    fn archived_variant_arm(&self, variant: &syn::Variant, aliases: &[Ident]) -> TokenStream2 {
-        let variant_name = &variant.ident;
-
-        match &variant.fields {
-            Fields::Unit => quote! {
-                (Archived::#variant_name, Archived::#variant_name) => {
-                    ::core::cmp::Ordering::Equal
-                }
-            },
-            Fields::Unnamed(fields) => {
-                let left = (0..fields.unnamed.len())
-                    .map(|index| format_ident!("__redbdber_left_{index}"))
-                    .collect::<Vec<_>>();
-                let right = (0..fields.unnamed.len())
-                    .map(|index| format_ident!("__redbdber_right_{index}"))
-                    .collect::<Vec<_>>();
-                let left_pattern = left.iter().enumerate().map(|(index, binding)| {
-                    if self.children[index].payload.is_some() {
-                        quote! { _ }
-                    } else {
-                        quote! { #binding }
-                    }
-                });
-                let right_pattern = right.iter().enumerate().map(|(index, binding)| {
-                    if self.children[index].payload.is_some() {
-                        quote! { _ }
-                    } else {
-                        quote! { #binding }
-                    }
-                });
-                let comparison = self.archived_binding_chain(aliases, &left, &right);
-
-                quote! {
-                    (
-                        Archived::#variant_name( #( #left_pattern ),* ),
-                        Archived::#variant_name( #( #right_pattern ),* ),
-                    ) => {
-                        #comparison
-                    }
-                }
-            }
-            Fields::Named(fields) => {
-                let left = (0..fields.named.len())
-                    .map(|index| format_ident!("__redbdber_left_{index}"))
-                    .collect::<Vec<_>>();
-                let right = (0..fields.named.len())
-                    .map(|index| format_ident!("__redbdber_right_{index}"))
-                    .collect::<Vec<_>>();
-                let left_pattern = self.comparison_order.iter().map(|&declaration_index| {
-                    let field_name = fields.named[declaration_index]
-                        .ident
-                        .as_ref()
-                        .expect("named field has an ident");
-                    let binding = &left[declaration_index];
-                    quote! { #field_name: #binding }
-                });
-                let right_pattern = self.comparison_order.iter().map(|&declaration_index| {
-                    let field_name = fields.named[declaration_index]
-                        .ident
-                        .as_ref()
-                        .expect("named field has an ident");
-                    let binding = &right[declaration_index];
-                    quote! { #field_name: #binding }
-                });
-                let omitted_fields = self.comparison_order.len() < fields.named.len();
-                let left_rest = omitted_fields.then(|| quote! { .. });
-                let right_rest = omitted_fields.then(|| quote! { .. });
-                let comparison = self.archived_binding_chain(aliases, &left, &right);
-
-                quote! {
-                    (
-                        Archived::#variant_name { #( #left_pattern, )* #left_rest },
-                        Archived::#variant_name { #( #right_pattern, )* #right_rest },
-                    ) => {
-                        #comparison
-                    }
-                }
-            }
-        }
-    }
-
-    fn member(fields: &Fields, declaration_index: usize) -> syn::Member {
-        let field = fields
-            .iter()
-            .nth(declaration_index)
-            .expect("resolved declaration index is in range");
-        match &field.ident {
-            Some(name) => syn::Member::Named(name.clone()),
-            None => syn::Member::Unnamed(syn::Index {
-                index: declaration_index as u32,
-                span: field.span(),
-            }),
         }
     }
 }
 
+enum ResolvedOrdering {
+    Struct(ResolvedGroup),
+    Enum {
+        variants: ResolvedGroup,
+        fields: Vec<ResolvedGroup>,
+    },
+    Union,
+}
+
 impl ResolvedOrdering {
-    fn reject_helpers(input: &DeriveInput, message: &'static str) -> Result<(), Error> {
-        let reject = |attributes: &[syn::Attribute]| {
-            if let Some(attribute) = attributes
-                .iter()
-                .find(|attribute| attribute.path().is_ident("redbdber"))
-            {
-                return Err(Error::new_spanned(attribute, message));
-            }
-
-            Ok(())
-        };
-
-        reject(&input.attrs)?;
-
-        match &input.data {
-            Data::Struct(data) => {
-                for field in &data.fields {
-                    reject(&field.attrs)?;
-                }
-            }
-            Data::Enum(data) => {
-                for variant in &data.variants {
-                    reject(&variant.attrs)?;
-                    for field in &variant.fields {
-                        reject(&field.attrs)?;
-                    }
-                }
-            }
-            Data::Union(data) => {
-                for field in &data.fields.named {
-                    reject(&field.attrs)?;
-                }
-            }
-        }
-
-        Ok(())
-    }
-
     fn take(input: &mut DeriveInput) -> Result<Self, Error> {
         if let Some(attribute) = input
             .attrs
             .iter()
             .find(|attribute| attribute.path().is_ident("redbdber"))
         {
-            return Err(Error::new_spanned(
-                attribute,
-                "ordering helper attributes apply to fields and enum variants, not the key item",
-            ));
+            let message = match helper_kind(attribute) {
+                HelperKind::Payload => "`payload` applies to fields, not the item",
+                HelperKind::Position => {
+                    "ordering positions apply to fields and enum variants, not the item"
+                }
+                HelperKind::Unknown => {
+                    "helper attributes apply to fields and enum variants, not the item"
+                }
+            };
+            return Err(Error::new_spanned(attribute, message));
         }
 
         match &mut input.data {
             Data::Struct(data) => Ok(Self::Struct(ResolvedGroup::fields(&mut data.fields)?)),
             Data::Enum(data) => {
-                let mut payloads = Vec::with_capacity(data.variants.len());
-                for variant in &mut data.variants {
-                    payloads.push(ResolvedGroup::fields(&mut variant.fields)?);
-                }
-
                 let variants = ResolvedGroup::variants(&mut data.variants)?;
-                debug_assert_eq!(payloads.len(), variants.children.len());
-
-                Ok(Self::Enum { variants, payloads })
+                let fields = data
+                    .variants
+                    .iter_mut()
+                    .map(|variant| ResolvedGroup::fields(&mut variant.fields))
+                    .collect::<Result<Vec<_>, _>>()?;
+                debug_assert_eq!(fields.len(), variants.children.len());
+                Ok(Self::Enum { variants, fields })
             }
             Data::Union(_) => Ok(Self::Union),
         }
     }
 }
 
+fn reject_helpers(input: &DeriveInput, message: &'static str) -> Result<(), Error> {
+    let reject = |attributes: &[syn::Attribute]| {
+        if let Some(attribute) = attributes
+            .iter()
+            .find(|attribute| attribute.path().is_ident("redbdber"))
+        {
+            return Err(Error::new_spanned(attribute, message));
+        }
+
+        Ok(())
+    };
+
+    reject(&input.attrs)?;
+
+    match &input.data {
+        Data::Struct(data) => {
+            for field in &data.fields {
+                reject(&field.attrs)?;
+            }
+        }
+        Data::Enum(data) => {
+            for variant in &data.variants {
+                reject(&variant.attrs)?;
+                for field in &variant.fields {
+                    reject(&field.attrs)?;
+                }
+            }
+        }
+        Data::Union(data) => {
+            for field in &data.fields.named {
+                reject(&field.attrs)?;
+            }
+        }
+    }
+
+    Ok(())
+}
+
 // ------------------------------------------------------------------------- //
 // Top-level expansions
 // ------------------------------------------------------------------------- //
 
-fn expand_value(input: &DeriveInput) -> Result<TokenStream2, Error> {
+fn expand_structural(
+    input: &DeriveInput,
+    ordering: &ResolvedOrdering,
+) -> Result<TokenStream2, Error> {
     validate_admitted_shape(input)?;
 
     let item = input;
     let derive_rkyv = derive_rkyv_path();
-    let admission = expand_admission_items(input)?;
+    let admission = expand_admission_items(input, Some(ordering))?;
+    let archived_ord = expand_archived_ord_impl(input, ordering)?;
     let storable = expand_storable_impl(input);
 
     Ok(quote! {
@@ -916,22 +592,13 @@ fn expand_value(input: &DeriveInput) -> Result<TokenStream2, Error> {
 
         #admission
 
+        #archived_ord
+
         #storable
     })
 }
 
-fn expand_key(input: &DeriveInput, ordering: &ResolvedOrdering) -> Result<TokenStream2, Error> {
-    let value = expand_value(input)?;
-    let ordering = expand_ordering_impls(input, ordering)?;
-
-    Ok(quote! {
-        #value
-
-        #ordering
-    })
-}
-
-fn expand_newtype_value(input: &DeriveInput) -> Result<TokenStream2, Error> {
+fn expand_newtype(input: &DeriveInput) -> Result<TokenStream2, Error> {
     validate_newtype_shape(input)?;
 
     let item = input;
@@ -944,29 +611,21 @@ fn expand_newtype_value(input: &DeriveInput) -> Result<TokenStream2, Error> {
     })
 }
 
-fn expand_newtype_key(input: &DeriveInput) -> Result<TokenStream2, Error> {
-    let value = expand_newtype_value(input)?;
-    let ordering = expand_newtype_ordering_impls(input)?;
-
-    Ok(quote! {
-        #value
-
-        #ordering
-    })
-}
-
 fn expand_rkyv_admitted(input: &DeriveInput) -> Result<TokenStream2, Error> {
     validate_admitted_shape(input)?;
-    expand_admission_items(input)
+    expand_admission_items(input, None)
 }
 
 // ------------------------------------------------------------------------- //
 // Admission items: SCHEMA + STRUCTURE_CHECK + eager witnesses
 // ------------------------------------------------------------------------- //
 
-fn expand_admission_items(input: &DeriveInput) -> Result<TokenStream2, Error> {
+fn expand_admission_items(
+    input: &DeriveInput,
+    ordering: Option<&ResolvedOrdering>,
+) -> Result<TokenStream2, Error> {
     let name = &input.ident;
-    let schema = storage_schema_tokens(&input.data)?;
+    let schema = logical_schema_tokens(&input.data, ordering)?;
     let member_types = collect_member_types(input)?;
     let structure_check = structure_check_tokens(&member_types);
     let rkyv = rkyv_path();
@@ -1014,18 +673,45 @@ fn structure_check_tokens(member_types: &[Type]) -> TokenStream2 {
 }
 
 // ------------------------------------------------------------------------- //
-// Storage schema construction
+// Logical schema construction
 // ------------------------------------------------------------------------- //
 
-fn storage_schema_tokens(data: &Data) -> Result<TokenStream2, Error> {
+fn logical_schema_tokens(
+    data: &Data,
+    ordering: Option<&ResolvedOrdering>,
+) -> Result<TokenStream2, Error> {
     match data {
-        Data::Struct(data) => Ok(struct_storage_schema(&data.fields)),
+        Data::Struct(data) => {
+            let ordering = match ordering {
+                Some(ResolvedOrdering::Struct(ordering)) => Some(ordering),
+                None => None,
+                _ => unreachable!("resolved ordering shape matches the source item"),
+            };
+            Ok(struct_logical_schema(&data.fields, ordering))
+        }
         Data::Enum(data) => {
-            let variants = data.variants.iter().map(|variant| {
+            let (variant_ordering, field_ordering) = match ordering {
+                Some(ResolvedOrdering::Enum { variants, fields }) => {
+                    (Some(variants), Some(fields.as_slice()))
+                }
+                None => (None, None),
+                _ => unreachable!("resolved ordering shape matches the source item"),
+            };
+            let variants = data.variants.iter().enumerate().map(|(index, variant)| {
                 let name = variant.ident.to_string();
-                let payload = variant_storage_schema(&variant.fields);
+                let fields = field_ordering.and_then(|fields| fields.get(index));
+                let schema = variant_logical_schema(&variant.fields, fields);
+                let schema = if let Some(position) =
+                    variant_ordering.and_then(|ordering| ordering.position(index))
+                {
+                    quote! {
+                        &::redbdber::__private::Schema::Order(#position, #schema)
+                    }
+                } else {
+                    schema
+                };
                 quote! {
-                    ::redbdber::__private::SchemaEntry { name: #name, schema: #payload }
+                    ::redbdber::__private::SchemaEntry { name: #name, schema: #schema }
                 }
             });
 
@@ -1040,20 +726,24 @@ fn storage_schema_tokens(data: &Data) -> Result<TokenStream2, Error> {
     }
 }
 
-fn struct_storage_schema(fields: &Fields) -> TokenStream2 {
+fn struct_logical_schema(fields: &Fields, ordering: Option<&ResolvedGroup>) -> TokenStream2 {
+    debug_assert!(ordering.is_none_or(|ordering| ordering.children.len() == fields.len()));
+
     match fields {
         Fields::Named(named) => {
-            let entries = named.named.iter().map(|field| {
+            let entries = named.named.iter().enumerate().map(|(index, field)| {
                 let name = field
                     .ident
                     .as_ref()
                     .expect("named field has an ident")
                     .to_string();
-                let ty = &field.ty;
+                let payload = ordering.is_some_and(|ordering| ordering.is_payload(index));
+                let position = ordering.and_then(|ordering| ordering.position(index));
+                let schema = field_logical_schema(field, payload, position);
                 quote! {
                     ::redbdber::__private::SchemaEntry {
                         name: #name,
-                        schema: <#ty as ::redbdber::logical::RkyvAdmitted>::SCHEMA,
+                        schema: #schema,
                     }
                 }
             });
@@ -1062,11 +752,10 @@ fn struct_storage_schema(fields: &Fields) -> TokenStream2 {
             }
         }
         Fields::Unnamed(unnamed) => {
-            let entries = unnamed.unnamed.iter().map(|field| {
-                let ty = &field.ty;
-                quote! {
-                    <#ty as ::redbdber::logical::RkyvAdmitted>::SCHEMA
-                }
+            let entries = unnamed.unnamed.iter().enumerate().map(|(index, field)| {
+                let payload = ordering.is_some_and(|ordering| ordering.is_payload(index));
+                let position = ordering.and_then(|ordering| ordering.position(index));
+                field_logical_schema(field, payload, position)
             });
             quote! {
                 &::redbdber::__private::Schema::Tuple(&[ #( #entries ),* ])
@@ -1078,12 +767,32 @@ fn struct_storage_schema(fields: &Fields) -> TokenStream2 {
     }
 }
 
-fn variant_storage_schema(fields: &Fields) -> TokenStream2 {
+fn field_logical_schema(field: &syn::Field, payload: bool, position: Option<u64>) -> TokenStream2 {
+    debug_assert!(!payload || position.is_none());
+    let ty = &field.ty;
+    let schema = quote! {
+        <#ty as ::redbdber::logical::RkyvAdmitted>::SCHEMA
+    };
+
+    if payload {
+        quote! {
+            &::redbdber::__private::Schema::Payload(#schema)
+        }
+    } else if let Some(position) = position {
+        quote! {
+            &::redbdber::__private::Schema::Order(#position, #schema)
+        }
+    } else {
+        schema
+    }
+}
+
+fn variant_logical_schema(fields: &Fields, ordering: Option<&ResolvedGroup>) -> TokenStream2 {
     match fields {
         Fields::Unit => quote! {
             &::redbdber::__private::Schema::Leaf("unit")
         },
-        _ => struct_storage_schema(fields),
+        _ => struct_logical_schema(fields, ordering),
     }
 }
 
@@ -1096,14 +805,24 @@ fn expand_storable_impl(input: &DeriveInput) -> TokenStream2 {
     let rkyv = rkyv_path();
 
     quote! {
-        impl ::redbdber::logical::Storable for #name {
-            const STORAGE_SCHEMA: &'static ::redbdber::__private::Schema =
+        impl ::redbdber::logical::Storable for #name
+        where
+            #name: ::redbdber::__private::ArchivedOrd,
+        {
+            const SCHEMA: &'static ::redbdber::__private::Schema =
                 <#name as ::redbdber::logical::RkyvAdmitted>::SCHEMA;
 
             type Input = #name;
             type Owned = #name;
             type View<'a> = &'a <#name as #rkyv::Archive>::Archived;
             type Bytes<'a> = #rkyv::util::AlignedVec;
+
+            fn cmp_view(
+                left: &Self::View<'_>,
+                right: &Self::View<'_>,
+            ) -> ::core::cmp::Ordering {
+                <Self as ::redbdber::__private::ArchivedOrd>::cmp_archived_field(*left, *right)
+            }
 
             fn bytes(
                 value: &Self::Input,
@@ -1156,10 +875,10 @@ fn expand_newtype_storable_impl(input: &DeriveInput) -> Result<TokenStream2, Err
         where
             #inner: ::redbdber::logical::Storable<Input = #inner, Owned = #inner>,
         {
-            const STORAGE_SCHEMA: &'static ::redbdber::__private::Schema =
+            const SCHEMA: &'static ::redbdber::__private::Schema =
                 &::redbdber::__private::Schema::Newtype(
                     #storage_name,
-                    <#inner as ::redbdber::logical::Storable>::STORAGE_SCHEMA,
+                    <#inner as ::redbdber::logical::Storable>::SCHEMA,
                 );
 
             type Input = #name;
@@ -1169,6 +888,13 @@ fn expand_newtype_storable_impl(input: &DeriveInput) -> Result<TokenStream2, Err
 
             fn fixed_width() -> ::core::option::Option<usize> {
                 <#inner as ::redbdber::logical::Storable>::fixed_width()
+            }
+
+            fn cmp_view(
+                left: &Self::View<'_>,
+                right: &Self::View<'_>,
+            ) -> ::core::cmp::Ordering {
+                <#inner as ::redbdber::logical::Storable>::cmp_view(left, right)
             }
 
             fn bytes(
@@ -1242,47 +968,19 @@ fn collect_newtype_field(input: &DeriveInput) -> Result<(Type, syn::Member, Toke
 }
 
 // ------------------------------------------------------------------------- //
-// Declarative ordering implementations
+// Archived comparison implementations
 // ------------------------------------------------------------------------- //
 
-fn expand_newtype_ordering_impls(input: &DeriveInput) -> Result<TokenStream2, Error> {
-    let name = &input.ident;
-    let (inner, _, _) = collect_newtype_field(input)?;
-
-    Ok(quote! {
-        impl ::redbdber::logical::Orderable for #name
-        where
-            #inner: ::redbdber::logical::Orderable,
-        {
-            const ORDER_SCHEMA: &'static ::redbdber::__private::Schema =
-                <#inner as ::redbdber::logical::Orderable>::ORDER_SCHEMA;
-        }
-
-        impl ::redbdber::logical::KeyOrd for #name
-        where
-            #inner: ::redbdber::logical::KeyOrd
-                + ::redbdber::logical::Storable<Input = #inner, Owned = #inner>,
-        {
-            fn cmp_view(
-                left: &Self::View<'_>,
-                right: &Self::View<'_>,
-            ) -> ::core::cmp::Ordering {
-                <#inner as ::redbdber::logical::KeyOrd>::cmp_view(left, right)
-            }
-        }
-    })
-}
-
-fn expand_ordering_impls(
+fn expand_archived_ord_impl(
     input: &DeriveInput,
     ordering: &ResolvedOrdering,
 ) -> Result<TokenStream2, Error> {
     match (&input.data, ordering) {
-        (Data::Struct(data), ResolvedOrdering::Struct(group)) => {
-            expand_struct_ordering(input, data, group)
+        (Data::Struct(data), ResolvedOrdering::Struct(ordering)) => {
+            expand_struct_archived_ord(input, data, ordering)
         }
-        (Data::Enum(data), ResolvedOrdering::Enum { variants, payloads }) => {
-            expand_enum_ordering(input, data, variants, payloads)
+        (Data::Enum(data), ResolvedOrdering::Enum { variants, fields }) => {
+            expand_enum_archived_ord(input, data, variants, fields)
         }
         (Data::Union(_), ResolvedOrdering::Union) => Err(Error::new_spanned(
             &input.ident,
@@ -1292,32 +990,41 @@ fn expand_ordering_impls(
     }
 }
 
-fn expand_struct_ordering(
+fn expand_struct_archived_ord(
     input: &DeriveInput,
     data: &DataStruct,
     ordering: &ResolvedGroup,
 ) -> Result<TokenStream2, Error> {
     let name = &input.ident;
     let visibility = &input.vis;
-    let hidden = format_ident!("__redbdber_order_{}", name);
+    let hidden = format_ident!("__redbdber_archived_ord_{}", name);
     let fields = &data.fields;
     let types = fields
         .iter()
         .map(|field| field.ty.clone())
         .collect::<Vec<_>>();
-    // Resolve field types at the annotated item's scope before referring to
-    // them from the generated child module.
+    debug_assert_eq!(types.len(), ordering.children.len());
+
+    // Resolve compared field types at the annotated item's scope before
+    // referring to them from the generated child module.
     let aliases = types
         .iter()
         .enumerate()
         .map(|(index, ty)| {
-            format_ident!("__redbdber_order_{}_Field{}", name, index, span = ty.span())
+            format_ident!(
+                "__redbdber_archived_ord_{}_Field{}",
+                name,
+                index,
+                span = ty.span()
+            )
         })
         .collect::<Vec<_>>();
     let alias_items = types
         .iter()
         .zip(aliases.iter())
-        .map(|(ty, alias)| {
+        .enumerate()
+        .filter(|(index, _)| !ordering.is_payload(*index))
+        .map(|(_, (ty, alias))| {
             quote_spanned! {ty.span()=>
                 #[doc(hidden)]
                 #[allow(dead_code, non_camel_case_types, private_interfaces)]
@@ -1325,20 +1032,15 @@ fn expand_struct_ordering(
             }
         })
         .collect::<Vec<_>>();
-    let ordered_aliases = ordering.ordered_aliases(&aliases);
-    let schema_bounds = orderable_where(&ordered_aliases);
-    let cmp_bounds = archived_ord_where(&ordered_aliases);
-    let order_schema = ordering.schema(fields, &aliases, false);
+    let compared_aliases = aliases
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !ordering.is_payload(*index))
+        .map(|(_, alias)| alias.clone())
+        .collect::<Vec<_>>();
+    let cmp_bounds = archived_ord_where(&compared_aliases);
     let archived_cmp_body =
-        ordering.archived_member_chain(fields, &aliases, quote!(left), quote!(right));
-
-    let orderable = quote! {
-        impl ::redbdber::logical::Orderable for super::#name
-        #schema_bounds
-        {
-            const ORDER_SCHEMA: &'static ::redbdber::__private::Schema = #order_schema;
-        }
-    };
+        archived_member_chain(fields, ordering, &aliases, quote!(left), quote!(right));
 
     Ok(quote! {
         #( #alias_items )*
@@ -1352,8 +1054,6 @@ fn expand_struct_ordering(
             unreachable_patterns
         )]
         #visibility mod #hidden {
-            #orderable
-
             impl ::redbdber::__private::ArchivedOrd for super::#name
             #cmp_bounds
             {
@@ -1364,40 +1064,25 @@ fn expand_struct_ordering(
                     #archived_cmp_body
                 }
             }
-
-            impl ::redbdber::logical::KeyOrd for super::#name
-            where
-                super::#name: ::redbdber::__private::ArchivedOrd,
-            {
-                fn cmp_view(
-                    left: &Self::View<'_>,
-                    right: &Self::View<'_>,
-                ) -> ::core::cmp::Ordering {
-                    <Self as ::redbdber::__private::ArchivedOrd>::cmp_archived_field(
-                        *left,
-                        *right,
-                    )
-                }
-            }
         }
     })
 }
 
-fn expand_enum_ordering(
+fn expand_enum_archived_ord(
     input: &DeriveInput,
     data: &DataEnum,
-    variants: &ResolvedGroup,
-    payloads: &[ResolvedGroup],
+    variant_ordering: &ResolvedGroup,
+    field_ordering: &[ResolvedGroup],
 ) -> Result<TokenStream2, Error> {
-    debug_assert_eq!(data.variants.len(), variants.children.len());
-    debug_assert_eq!(data.variants.len(), payloads.len());
+    debug_assert_eq!(data.variants.len(), variant_ordering.children.len());
+    debug_assert_eq!(data.variants.len(), field_ordering.len());
 
     let name = &input.ident;
     let visibility = &input.vis;
-    let hidden = format_ident!("__redbdber_order_{}", name);
+    let hidden = format_ident!("__redbdber_archived_ord_{}", name);
     let rkyv = rkyv_path();
-    // Resolve payload types at the annotated item's scope before referring to
-    // them from the generated child module.
+    // Resolve compared field types at the annotated item's scope before
+    // referring to them from the generated child module.
     let variant_aliases = data
         .variants
         .iter()
@@ -1409,7 +1094,7 @@ fn expand_enum_ordering(
                 .enumerate()
                 .map(|(field_index, field)| {
                     format_ident!(
-                        "__redbdber_order_{}_Variant{}_Field{}",
+                        "__redbdber_archived_ord_{}_Variant{}_Field{}",
                         name,
                         variant_index,
                         field_index,
@@ -1419,75 +1104,49 @@ fn expand_enum_ordering(
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
-    let alias_items = data
+
+    let mut alias_items = Vec::new();
+    let mut compared_aliases = Vec::new();
+    for ((variant, aliases), ordering) in data
         .variants
         .iter()
         .zip(variant_aliases.iter())
-        .flat_map(|(variant, aliases)| {
-            variant
-                .fields
-                .iter()
-                .zip(aliases.iter())
-                .map(|(field, alias)| {
-                    let ty = &field.ty;
-                    quote_spanned! {ty.span()=>
-                        #[doc(hidden)]
-                        #[allow(dead_code, non_camel_case_types, private_interfaces)]
-                        #visibility type #alias = #ty;
-                    }
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    let ordered_aliases = payloads
-        .iter()
-        .zip(variant_aliases.iter())
-        .flat_map(|(payload, aliases)| payload.ordered_aliases(aliases))
-        .collect::<Vec<_>>();
-    let schema_bounds = orderable_where(&ordered_aliases);
-    let cmp_bounds = archived_ord_where(&ordered_aliases);
-    let schema_variants = variants.comparison_order.iter().map(|&declaration_index| {
-        let variant = &data.variants[declaration_index];
-        let variant_name = variant.ident.to_string();
-        let payload_schema = payloads[declaration_index].schema(
-            &variant.fields,
-            &variant_aliases[declaration_index],
-            true,
-        );
-        quote! {
-            ::redbdber::__private::SchemaEntry {
-                name: #variant_name,
-                schema: #payload_schema,
-            }
-        }
-    });
-    let order_schema = quote! {
-        &::redbdber::__private::Schema::Variants(&[ #( #schema_variants ),* ])
-    };
-
-    let mut rank_by_declaration_index = vec![0usize; data.variants.len()];
-    for (rank, &declaration_index) in variants.comparison_order.iter().enumerate() {
-        rank_by_declaration_index[declaration_index] = rank;
-    }
-
-    #[cfg(debug_assertions)]
+        .zip(field_ordering.iter())
     {
-        for (declaration_index, &rank) in rank_by_declaration_index.iter().enumerate() {
-            debug_assert_eq!(
-                variants.comparison_order.get(rank).copied(),
-                Some(declaration_index),
-                "enum declaration-to-rank map must be the exact inverse of resolved variant order"
-            );
+        debug_assert_eq!(variant.fields.len(), ordering.children.len());
+
+        for (index, (field, alias)) in variant.fields.iter().zip(aliases.iter()).enumerate() {
+            if ordering.is_payload(index) {
+                continue;
+            }
+
+            let ty = &field.ty;
+            alias_items.push(quote_spanned! {ty.span()=>
+                #[doc(hidden)]
+                #[allow(dead_code, non_camel_case_types, private_interfaces)]
+                #visibility type #alias = #ty;
+            });
+            compared_aliases.push(alias.clone());
         }
     }
 
+    let cmp_bounds = archived_ord_where(&compared_aliases);
+    let mut rank_by_declaration = vec![usize::MAX; data.variants.len()];
+    for (rank, declaration_index) in variant_ordering
+        .comparison_order
+        .iter()
+        .copied()
+        .enumerate()
+    {
+        rank_by_declaration[declaration_index] = rank;
+    }
+    debug_assert!(rank_by_declaration.iter().all(|rank| *rank != usize::MAX));
     let rank_arms = data
         .variants
         .iter()
-        .enumerate()
-        .map(|(declaration_index, variant)| {
+        .zip(rank_by_declaration)
+        .map(|(variant, rank)| {
             let variant_name = &variant.ident;
-            let rank = rank_by_declaration_index[declaration_index];
             match &variant.fields {
                 Fields::Unit => quote! { Archived::#variant_name => #rank, },
                 Fields::Unnamed(_) => quote! { Archived::#variant_name(..) => #rank, },
@@ -1500,11 +1159,9 @@ fn expand_enum_ordering(
     let same_variant_arms = data
         .variants
         .iter()
-        .enumerate()
-        .map(|(declaration_index, variant)| {
-            payloads[declaration_index]
-                .archived_variant_arm(variant, &variant_aliases[declaration_index])
-        })
+        .zip(field_ordering.iter())
+        .zip(variant_aliases.iter())
+        .map(|((variant, ordering), aliases)| archived_variant_arm(variant, ordering, aliases))
         .collect::<Vec<_>>();
     let archived_cmp_body = if data.variants.is_empty() {
         quote! {
@@ -1534,14 +1191,6 @@ fn expand_enum_ordering(
         }
     };
 
-    let orderable = quote! {
-        impl ::redbdber::logical::Orderable for super::#name
-        #schema_bounds
-        {
-            const ORDER_SCHEMA: &'static ::redbdber::__private::Schema = #order_schema;
-        }
-    };
-
     Ok(quote! {
         #( #alias_items )*
 
@@ -1554,8 +1203,6 @@ fn expand_enum_ordering(
             unreachable_patterns
         )]
         #visibility mod #hidden {
-            #orderable
-
             impl ::redbdber::__private::ArchivedOrd for super::#name
             #cmp_bounds
             {
@@ -1566,39 +1213,190 @@ fn expand_enum_ordering(
                     #archived_cmp_body
                 }
             }
-
-            impl ::redbdber::logical::KeyOrd for super::#name
-            where
-                super::#name: ::redbdber::__private::ArchivedOrd,
-            {
-                fn cmp_view(
-                    left: &Self::View<'_>,
-                    right: &Self::View<'_>,
-                ) -> ::core::cmp::Ordering {
-                    <Self as ::redbdber::__private::ArchivedOrd>::cmp_archived_field(
-                        *left,
-                        *right,
-                    )
-                }
-            }
         }
     })
 }
 
-fn orderable_where(aliases: &[Ident]) -> TokenStream2 {
-    if aliases.is_empty() {
-        return TokenStream2::new();
-    }
+fn archived_member_chain(
+    fields: &Fields,
+    ordering: &ResolvedGroup,
+    aliases: &[Ident],
+    left: TokenStream2,
+    right: TokenStream2,
+) -> TokenStream2 {
+    debug_assert_eq!(fields.len(), ordering.children.len());
+    debug_assert_eq!(fields.len(), aliases.len());
 
-    let predicates = aliases.iter().map(|alias| {
-        quote_spanned! {alias.span()=>
-            super::#alias: ::redbdber::logical::Orderable
-        }
-    });
+    let comparisons = ordering
+        .comparison_order
+        .iter()
+        .copied()
+        .map(|declaration_index| {
+            let member = member(fields, declaration_index);
+            let alias = &aliases[declaration_index];
+            quote! {
+                match <super::#alias as ::redbdber::__private::ArchivedOrd>::cmp_archived_field(
+                    &#left.#member,
+                    &#right.#member,
+                ) {
+                    ::core::cmp::Ordering::Equal => {}
+                    ordering => return ordering,
+                }
+            }
+        });
 
     quote! {
-        where
-            #( #predicates, )*
+        #( #comparisons )*
+        ::core::cmp::Ordering::Equal
+    }
+}
+
+fn archived_binding_chain(
+    ordering: &ResolvedGroup,
+    aliases: &[Ident],
+    left: &[Ident],
+    right: &[Ident],
+) -> TokenStream2 {
+    debug_assert_eq!(ordering.children.len(), aliases.len());
+    debug_assert_eq!(ordering.children.len(), left.len());
+    debug_assert_eq!(ordering.children.len(), right.len());
+
+    let comparisons = ordering
+        .comparison_order
+        .iter()
+        .copied()
+        .map(|declaration_index| {
+            let alias = &aliases[declaration_index];
+            let left = &left[declaration_index];
+            let right = &right[declaration_index];
+            quote! {
+                match <super::#alias as ::redbdber::__private::ArchivedOrd>::cmp_archived_field(
+                    #left,
+                    #right,
+                ) {
+                    ::core::cmp::Ordering::Equal => {}
+                    ordering => return ordering,
+                }
+            }
+        });
+
+    quote! {
+        #( #comparisons )*
+        ::core::cmp::Ordering::Equal
+    }
+}
+
+fn archived_variant_arm(
+    variant: &syn::Variant,
+    ordering: &ResolvedGroup,
+    aliases: &[Ident],
+) -> TokenStream2 {
+    let variant_name = &variant.ident;
+    debug_assert_eq!(variant.fields.len(), ordering.children.len());
+    debug_assert_eq!(variant.fields.len(), aliases.len());
+
+    match &variant.fields {
+        Fields::Unit => quote! {
+            (Archived::#variant_name, Archived::#variant_name) => {
+                ::core::cmp::Ordering::Equal
+            }
+        },
+        Fields::Unnamed(fields) => {
+            let left = (0..fields.unnamed.len())
+                .map(|index| format_ident!("__redbdber_left_{index}"))
+                .collect::<Vec<_>>();
+            let right = (0..fields.unnamed.len())
+                .map(|index| format_ident!("__redbdber_right_{index}"))
+                .collect::<Vec<_>>();
+            let left_pattern = left.iter().enumerate().map(|(index, binding)| {
+                if ordering.is_payload(index) {
+                    quote! { _ }
+                } else {
+                    quote! { #binding }
+                }
+            });
+            let right_pattern = right.iter().enumerate().map(|(index, binding)| {
+                if ordering.is_payload(index) {
+                    quote! { _ }
+                } else {
+                    quote! { #binding }
+                }
+            });
+            let comparison = archived_binding_chain(ordering, aliases, &left, &right);
+
+            quote! {
+                (
+                    Archived::#variant_name( #( #left_pattern ),* ),
+                    Archived::#variant_name( #( #right_pattern ),* ),
+                ) => {
+                    #comparison
+                }
+            }
+        }
+        Fields::Named(fields) => {
+            let left = (0..fields.named.len())
+                .map(|index| format_ident!("__redbdber_left_{index}"))
+                .collect::<Vec<_>>();
+            let right = (0..fields.named.len())
+                .map(|index| format_ident!("__redbdber_right_{index}"))
+                .collect::<Vec<_>>();
+            let left_pattern = fields
+                .named
+                .iter()
+                .enumerate()
+                .filter_map(|(index, field)| {
+                    if ordering.is_payload(index) {
+                        return None;
+                    }
+
+                    let field_name = field.ident.as_ref().expect("named field has an ident");
+                    let binding = &left[index];
+                    Some(quote! { #field_name: #binding })
+                });
+            let right_pattern = fields
+                .named
+                .iter()
+                .enumerate()
+                .filter_map(|(index, field)| {
+                    if ordering.is_payload(index) {
+                        return None;
+                    }
+
+                    let field_name = field.ident.as_ref().expect("named field has an ident");
+                    let binding = &right[index];
+                    Some(quote! { #field_name: #binding })
+                });
+            let omitted_fields = ordering
+                .children
+                .iter()
+                .any(|child| child.payload.is_some());
+            let left_rest = omitted_fields.then(|| quote! { .. });
+            let right_rest = omitted_fields.then(|| quote! { .. });
+            let comparison = archived_binding_chain(ordering, aliases, &left, &right);
+
+            quote! {
+                (
+                    Archived::#variant_name { #( #left_pattern, )* #left_rest },
+                    Archived::#variant_name { #( #right_pattern, )* #right_rest },
+                ) => {
+                    #comparison
+                }
+            }
+        }
+    }
+}
+
+fn member(fields: &Fields, declaration_index: usize) -> syn::Member {
+    let field = fields
+        .iter()
+        .nth(declaration_index)
+        .expect("declaration index is in range");
+    match &field.ident {
+        Some(name) => syn::Member::Named(name.clone()),
+        None => syn::Member::Unnamed(syn::Index {
+            index: declaration_index as u32,
+            span: field.span(),
+        }),
     }
 }
 

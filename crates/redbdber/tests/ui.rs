@@ -3,6 +3,33 @@ use std::process::{Command, Output};
 
 const FAIL_CASES: &[(&str, &[(&str, usize)])] = &[
     (
+        "fail_helper_syntax",
+        &[
+            ("duplicate `payload` on this field", 1),
+            ("the first `payload` was specified here", 1),
+            ("`payload` applies to fields, not enum variants", 1),
+            ("`payload` applies to fields, not the item", 1),
+            (
+                "field helper must be `#[redbdber(payload)]` or `#[redbdber(<position>)]`",
+                3,
+            ),
+            ("field helpers accept `payload` or an integer position", 3),
+        ],
+    ),
+    (
+        "fail_helper_ownership",
+        &[
+            (
+                "`#[redbdber(...)]` helpers are interpreted only by `#[redbdber]`",
+                3,
+            ),
+            (
+                "`#[redbdber(newtype)]` delegates schema and ordering and does not accept helpers",
+                2,
+            ),
+        ],
+    ),
+    (
         "fail_positions",
         &[
             (
@@ -13,56 +40,25 @@ const FAIL_CASES: &[(&str, &[(&str, usize)])] = &[
                 "once one variant has a position, every variant must have one",
                 1,
             ),
-            ("duplicate ordering position on this child", 1),
-            ("ordering positions must be a unique permutation of 0..N", 2),
-            ("is duplicated", 1),
+            ("duplicate ordering position on this child", 2),
+            ("the first ordering position was specified here", 3),
+            ("ordering positions must be a unique permutation of 0..N", 3),
+            ("position 0 is duplicated", 1),
             (
-                "ordering positions must be unsuffixed nonnegative integer literals representable as `usize`",
-                3,
+                "ordering positions must be unsuffixed nonnegative integer literals representable as `u64`",
+                4,
             ),
-        ],
-    ),
-    (
-        "fail_helper_syntax",
-        &[
-            ("duplicate `desc` on this child", 1),
-            ("the first `desc` was specified here", 1),
-            ("duplicate `payload` on this child", 1),
-            ("the first `payload` was specified here", 1),
             (
                 "`payload` fields are stored but are not part of ordering and cannot also be positioned",
-                1,
-            ),
-            (
-                "`payload` fields are stored but are not part of ordering and cannot also be descending",
-                1,
-            ),
-            ("`desc` applies to fields, not enum variants", 1),
-            ("`payload` applies to fields, not enum variants", 1),
-            (
-                "ordering helper attributes apply to fields and enum variants, not the key item",
-                1,
-            ),
-            (
-                "ordering helpers accept an integer position, `desc`, or `payload`",
                 2,
             ),
+            ("the ordering position was specified here", 2),
             (
-                "enum variant ordering helpers accept only an integer position",
+                "ordering positions apply to fields and enum variants, not the item",
                 1,
             ),
             (
-                "`#[redbdber(...)]` requires a position, `desc`, or `payload`",
-                1,
-            ),
-        ],
-    ),
-    (
-        "fail_helper_ownership",
-        &[
-            ("ordering helpers require #[redbdber::key]", 5),
-            (
-                "`#[redbdber::key(newtype)]` delegates ordering and does not accept ordering helper attributes",
+                "field helper must be `#[redbdber(payload)]` or `#[redbdber(<position>)]`",
                 1,
             ),
         ],
@@ -70,8 +66,7 @@ const FAIL_CASES: &[(&str, &[(&str, usize)])] = &[
     (
         "fail_macro_modes",
         &[
-            ("`#[redbdber::key]` accepts no argument or `newtype`", 1),
-            ("`#[redbdber::value]` accepts no argument or `newtype`", 1),
+            ("`#[redbdber]` accepts no argument or `newtype`", 1),
             ("duplicate `newtype` mode", 1),
         ],
     ),
@@ -105,11 +100,14 @@ const FAIL_CASES: &[(&str, &[(&str, usize)])] = &[
             ),
         ],
     ),
-    ("fail_orderability", &[("ArchivedOrd", 1), ("f32", 1)]),
+    (
+        "fail_orderability",
+        &[("ArchivedOrd", 1), ("AdmissionOnly", 1)],
+    ),
 ];
 
 #[test]
-fn ordering_annotation_compile_fail_ui() {
+fn redbdber_attribute_compile_fail_ui() {
     let package_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let fixture_manifest = package_dir.join("tests/ui/Cargo.toml");
     let workspace_dir = package_dir

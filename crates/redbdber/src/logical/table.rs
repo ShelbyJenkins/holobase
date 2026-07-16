@@ -1,33 +1,32 @@
 //! RedbDber - Logical table access
 //! =================================
 //!
-//! Adapts logical [`Storable`] and [`KeyOrd`] types to redb's ordinary and
-//! multimap table interfaces. Table identities are const-validated and encode
-//! the stable application name and explicit version into the physical redb
-//! table name. redb's typed open validates persisted column identities, and
-//! returned handles are checked for the requested physical name before they
-//! enter the logical API. Stored bytes remain behind typed access guards.
+//! Adapts logical [`Storable`] values to redb's ordinary and multimap table
+//! interfaces. Table identities encode a stable application name and explicit
+//! version into the physical redb table name. redb's typed open validates each
+//! column's logical schema identity, and returned handles are checked for the
+//! requested physical name before entering the logical API.
 //!
-//! Key and multimap-member equality follows the declared ordering projection,
-//! not byte equality. Fields marked `#[redbdber(payload)]` remain serialized,
-//! but values that differ only in those fields address the same ordinary-table
-//! entry or the same multimap member.
+//! Comparator equality, not byte equality, defines key and multimap-member
+//! identity. Comparison follows the logical structure in resolved local order.
+//! Fields marked `#[redbdber(payload)]` remain serialized but do not
+//! participate in comparison.
 //!
 //! For ordinary tables, non-identifying data should normally live in the value
-//! column. Inserting an ordering-equal key updates that value normally, but redb
+//! column. Inserting a comparator-equal key updates that value normally, but redb
 //! does not specify which equal key encoding remains stored. Key payload read-back
 //! is therefore indeterminate and is not an update channel.
 //!
 //! Payload fields are primarily useful for multimap members. A member has no
 //! separate value column, so payload stores data alongside the member without
 //! including that data in its logical identity. Member payload is effectively
-//! write-once: an ordering-equal insert is a no-op. Updating it requires removing
+//! write-once: a comparator-equal insert is a no-op. Updating it requires removing
 //! the logical member and inserting its replacement, preferably in one write
 //! transaction.
 //!
-//! A nominal newtype wrapper contributes its identifier to `STORAGE_ID`.
-//! Renaming one therefore causes typed table open to reject the changed storage
-//! identity even when its bytes and delegated `ORDER_ID` are unchanged.
+//! A nominal newtype wrapper contributes its identifier to its logical schema.
+//! Renaming one therefore changes its schema identity and causes typed table open
+//! to reject the incompatible column interpretation.
 
 use super::*;
 
@@ -75,7 +74,7 @@ pub enum TableErr {
 }
 
 impl TableErr {
-    fn backend(operation: &'static str, error: impl core::fmt::Display) -> Self {
+    pub(crate) fn backend(operation: &'static str, error: impl core::fmt::Display) -> Self {
         Self::Backend {
             operation,
             message: error.to_string(),
@@ -332,17 +331,17 @@ impl core::fmt::Display for TableIdentity {
 
 /// The persistent definition of an ordinary `K -> V` table.
 ///
-/// Keys equal under their ordering projection address one entry. A later
+/// Keys equal under their [`Storable`] comparator address one entry. A later
 /// insert with different key payload bytes updates the ordinary value at that
-/// logical key. Which ordering-equal key encoding remains stored is unspecified,
+/// logical key. Which comparator-equal key encoding remains stored is unspecified,
 /// so non-identifying data should live in `V` and key payload read-back must not
 /// be used as an update channel.
-pub struct TableDefinition<K: KeyOrd + ?Sized, V: Storable + ?Sized> {
+pub struct TableDefinition<K: Storable + ?Sized, V: Storable + ?Sized> {
     identity: TableIdentity,
     marker: PhantomData<fn() -> (*const K, *const V)>,
 }
 
-impl<K: KeyOrd + ?Sized, V: Storable + ?Sized> TableDefinition<K, V> {
+impl<K: Storable + ?Sized, V: Storable + ?Sized> TableDefinition<K, V> {
     pub const fn new(identity: TableIdentity) -> Self {
         Self {
             identity,
@@ -368,7 +367,7 @@ impl<K: KeyOrd + ?Sized, V: Storable + ?Sized> TableDefinition<K, V> {
 
     /// The persistent redb type name expected for the key column.
     pub fn key_type_name(&self) -> String {
-        <KeyBytes<K> as ::redb::Value>::type_name()
+        <ValueBytes<K> as ::redb::Value>::type_name()
             .name()
             .to_owned()
     }
@@ -396,13 +395,13 @@ impl<K: KeyOrd + ?Sized, V: Storable + ?Sized> TableDefinition<K, V> {
         Table::from_redb(*self, inner)
     }
 
-    fn redb_definition(&self) -> ::redb::TableDefinition<'_, KeyBytes<K>, ValueBytes<V>> {
+    fn redb_definition(&self) -> ::redb::TableDefinition<'_, ValueBytes<K>, ValueBytes<V>> {
         ::redb::TableDefinition::new(self.physical_name())
     }
 
     fn validate_redb_table(
         &self,
-        table: &::redb::Table<'_, KeyBytes<K>, ValueBytes<V>>,
+        table: &::redb::Table<'_, ValueBytes<K>, ValueBytes<V>>,
     ) -> Result<(), TableErr> {
         self.identity
             .validate_physical_name(::redb::TableHandle::name(table))
@@ -459,29 +458,29 @@ impl<K: KeyOrd + ?Sized, V: Storable + ?Sized> TableDefinition<K, V> {
     }
 }
 
-impl<K: KeyOrd + ?Sized, V: Storable + ?Sized> Clone for TableDefinition<K, V> {
+impl<K: Storable + ?Sized, V: Storable + ?Sized> Clone for TableDefinition<K, V> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<K: KeyOrd + ?Sized, V: Storable + ?Sized> Copy for TableDefinition<K, V> {}
+impl<K: Storable + ?Sized, V: Storable + ?Sized> Copy for TableDefinition<K, V> {}
 
 /// The persistent definition of a `K -> {V}` multimap table.
 ///
-/// Multimap values form an ordered set. Values that differ only in fields
-/// excluded from ordering are one logical member and cannot coexist under the
-/// same key. A payload field is the built-in way to store non-identifying data
-/// alongside a member because there is no separate value column. Member payload
-/// is effectively write-once: an ordering-equal insert does not replace the
+/// Multimap values form an ordered set. Comparator-equal values are one logical
+/// member and cannot coexist under the same key. A payload field is the built-in
+/// way to store non-identifying data alongside a member because it has no
+/// separate value column. Member payload is effectively write-once: a
+/// comparator-equal insert does not replace the
 /// stored member encoding. Update it by removing the logical member and inserting
 /// the replacement, preferably in one write transaction.
-pub struct MultimapTableDefinition<K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> {
+pub struct MultimapTableDefinition<K: Storable + ?Sized, V: Storable + ?Sized> {
     identity: TableIdentity,
     marker: PhantomData<fn() -> (*const K, *const V)>,
 }
 
-impl<K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> MultimapTableDefinition<K, V> {
+impl<K: Storable + ?Sized, V: Storable + ?Sized> MultimapTableDefinition<K, V> {
     pub const fn new(identity: TableIdentity) -> Self {
         Self {
             identity,
@@ -507,14 +506,14 @@ impl<K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> MultimapTableDefinition<K, V> {
 
     /// The persistent redb type name expected for the key column.
     pub fn key_type_name(&self) -> String {
-        <KeyBytes<K> as ::redb::Value>::type_name()
+        <ValueBytes<K> as ::redb::Value>::type_name()
             .name()
             .to_owned()
     }
 
     /// The persistent redb type name expected for the ordered value column.
     pub fn value_type_name(&self) -> String {
-        <KeyBytes<V> as ::redb::Value>::type_name()
+        <ValueBytes<V> as ::redb::Value>::type_name()
             .name()
             .to_owned()
     }
@@ -535,13 +534,13 @@ impl<K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> MultimapTableDefinition<K, V> {
         MultimapTable::from_redb(*self, inner)
     }
 
-    fn redb_definition(&self) -> ::redb::MultimapTableDefinition<'_, KeyBytes<K>, KeyBytes<V>> {
+    fn redb_definition(&self) -> ::redb::MultimapTableDefinition<'_, ValueBytes<K>, ValueBytes<V>> {
         ::redb::MultimapTableDefinition::new(self.physical_name())
     }
 
     fn validate_redb_table(
         &self,
-        table: &::redb::MultimapTable<'_, KeyBytes<K>, KeyBytes<V>>,
+        table: &::redb::MultimapTable<'_, ValueBytes<K>, ValueBytes<V>>,
     ) -> Result<(), TableErr> {
         self.identity
             .validate_physical_name(::redb::MultimapTableHandle::name(table))
@@ -598,15 +597,15 @@ impl<K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> MultimapTableDefinition<K, V> {
     }
 }
 
-impl<K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> Clone for MultimapTableDefinition<K, V> {
+impl<K: Storable + ?Sized, V: Storable + ?Sized> Clone for MultimapTableDefinition<K, V> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> Copy for MultimapTableDefinition<K, V> {}
+impl<K: Storable + ?Sized, V: Storable + ?Sized> Copy for MultimapTableDefinition<K, V> {}
 
-impl<S: KeyOrd + ?Sized> KeyBytes<S> {
+impl<S: Storable + ?Sized> ValueBytes<S> {
     fn encode_bounds<'a, Q, R>(
         range: &'a R,
     ) -> Result<
@@ -683,16 +682,16 @@ impl<'a, S: Storable + ?Sized> StorableAccess<'a, S> {
 /// Typed, lazy read access over one stored ordered key or multimap value.
 ///
 /// The guarded bytes are not a canonical representative of every source
-/// value that compares equal under the ordering projection. In particular,
-/// payload read from an ordinary-table key is indeterminate. For a multimap
+/// value that compares equal. In particular, payload read from an
+/// ordinary-table key is indeterminate. For a multimap
 /// member, payload changes only after removing the logical member and inserting
 /// its replacement.
-pub struct KeyAccess<'a, S: KeyOrd + ?Sized> {
-    guard: ::redb::AccessGuard<'a, KeyBytes<S>>,
+pub struct KeyAccess<'a, S: Storable + ?Sized> {
+    guard: ::redb::AccessGuard<'a, ValueBytes<S>>,
 }
 
-impl<'a, S: KeyOrd + ?Sized> KeyAccess<'a, S> {
-    pub(crate) fn new(guard: ::redb::AccessGuard<'a, KeyBytes<S>>) -> Self {
+impl<'a, S: Storable + ?Sized> KeyAccess<'a, S> {
+    pub(crate) fn new(guard: ::redb::AccessGuard<'a, ValueBytes<S>>) -> Self {
         Self { guard }
     }
 
@@ -716,17 +715,17 @@ impl<'a, S: KeyOrd + ?Sized> KeyAccess<'a, S> {
 }
 
 /// A lazy ordinary-table range or full-table iterator.
-pub struct TableRange<'a, K: KeyOrd + ?Sized, V: Storable + ?Sized> {
-    inner: ::redb::Range<'a, KeyBytes<K>, ValueBytes<V>>,
+pub struct TableRange<'a, K: Storable + ?Sized, V: Storable + ?Sized> {
+    inner: ::redb::Range<'a, ValueBytes<K>, ValueBytes<V>>,
 }
 
-impl<'a, K: KeyOrd + ?Sized, V: Storable + ?Sized> TableRange<'a, K, V> {
-    fn new(inner: ::redb::Range<'a, KeyBytes<K>, ValueBytes<V>>) -> Self {
+impl<'a, K: Storable + ?Sized, V: Storable + ?Sized> TableRange<'a, K, V> {
+    fn new(inner: ::redb::Range<'a, ValueBytes<K>, ValueBytes<V>>) -> Self {
         Self { inner }
     }
 }
 
-impl<'a, K: KeyOrd + ?Sized, V: Storable + ?Sized> Iterator for TableRange<'a, K, V> {
+impl<'a, K: Storable + ?Sized, V: Storable + ?Sized> Iterator for TableRange<'a, K, V> {
     type Item = Result<(KeyAccess<'a, K>, StorableAccess<'a, V>), TableErr>;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -738,7 +737,7 @@ impl<'a, K: KeyOrd + ?Sized, V: Storable + ?Sized> Iterator for TableRange<'a, K
     }
 }
 
-impl<'a, K: KeyOrd + ?Sized, V: Storable + ?Sized> DoubleEndedIterator for TableRange<'a, K, V> {
+impl<'a, K: Storable + ?Sized, V: Storable + ?Sized> DoubleEndedIterator for TableRange<'a, K, V> {
     fn next_back(&mut self) -> Option<Self::Item> {
         self.inner.next_back().map(|entry| {
             entry
@@ -749,17 +748,17 @@ impl<'a, K: KeyOrd + ?Sized, V: Storable + ?Sized> DoubleEndedIterator for Table
 }
 
 /// A lazy iterator over all ordered values stored for one multimap key.
-pub struct MultimapValues<'a, V: KeyOrd + ?Sized> {
-    inner: ::redb::MultimapValue<'a, KeyBytes<V>>,
+pub struct MultimapValues<'a, V: Storable + ?Sized> {
+    inner: ::redb::MultimapValue<'a, ValueBytes<V>>,
 }
 
-impl<'a, V: KeyOrd + ?Sized> MultimapValues<'a, V> {
-    fn new(inner: ::redb::MultimapValue<'a, KeyBytes<V>>) -> Self {
+impl<'a, V: Storable + ?Sized> MultimapValues<'a, V> {
+    fn new(inner: ::redb::MultimapValue<'a, ValueBytes<V>>) -> Self {
         Self { inner }
     }
 }
 
-impl<'a, V: KeyOrd + ?Sized> Iterator for MultimapValues<'a, V> {
+impl<'a, V: Storable + ?Sized> Iterator for MultimapValues<'a, V> {
     type Item = Result<KeyAccess<'a, V>, TableErr>;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -771,7 +770,7 @@ impl<'a, V: KeyOrd + ?Sized> Iterator for MultimapValues<'a, V> {
     }
 }
 
-impl<'a, V: KeyOrd + ?Sized> DoubleEndedIterator for MultimapValues<'a, V> {
+impl<'a, V: Storable + ?Sized> DoubleEndedIterator for MultimapValues<'a, V> {
     fn next_back(&mut self) -> Option<Self::Item> {
         self.inner.next_back().map(|value| {
             value
@@ -782,17 +781,17 @@ impl<'a, V: KeyOrd + ?Sized> DoubleEndedIterator for MultimapValues<'a, V> {
 }
 
 /// A lazy multimap range or full-table iterator.
-pub struct MultimapRange<'a, K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> {
-    inner: ::redb::MultimapRange<'a, KeyBytes<K>, KeyBytes<V>>,
+pub struct MultimapRange<'a, K: Storable + ?Sized, V: Storable + ?Sized> {
+    inner: ::redb::MultimapRange<'a, ValueBytes<K>, ValueBytes<V>>,
 }
 
-impl<'a, K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> MultimapRange<'a, K, V> {
-    fn new(inner: ::redb::MultimapRange<'a, KeyBytes<K>, KeyBytes<V>>) -> Self {
+impl<'a, K: Storable + ?Sized, V: Storable + ?Sized> MultimapRange<'a, K, V> {
+    fn new(inner: ::redb::MultimapRange<'a, ValueBytes<K>, ValueBytes<V>>) -> Self {
         Self { inner }
     }
 }
 
-impl<'a, K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> Iterator for MultimapRange<'a, K, V> {
+impl<'a, K: Storable + ?Sized, V: Storable + ?Sized> Iterator for MultimapRange<'a, K, V> {
     type Item = Result<(KeyAccess<'a, K>, MultimapValues<'a, V>), TableErr>;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -804,7 +803,9 @@ impl<'a, K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> Iterator for MultimapRange<'a, 
     }
 }
 
-impl<'a, K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> DoubleEndedIterator for MultimapRange<'a, K, V> {
+impl<'a, K: Storable + ?Sized, V: Storable + ?Sized> DoubleEndedIterator
+    for MultimapRange<'a, K, V>
+{
     fn next_back(&mut self) -> Option<Self::Item> {
         self.inner.next_back().map(|entry| {
             entry
@@ -815,14 +816,14 @@ impl<'a, K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> DoubleEndedIterator for Multima
 }
 
 /// Read and write access to an ordinary table in a write transaction.
-pub struct Table<'txn, K: KeyOrd + ?Sized, V: Storable + ?Sized> {
-    inner: ::redb::Table<'txn, KeyBytes<K>, ValueBytes<V>>,
+pub struct Table<'txn, K: Storable + ?Sized, V: Storable + ?Sized> {
+    inner: ::redb::Table<'txn, ValueBytes<K>, ValueBytes<V>>,
 }
 
-impl<'txn, K: KeyOrd + ?Sized, V: Storable + ?Sized> Table<'txn, K, V> {
+impl<'txn, K: Storable + ?Sized, V: Storable + ?Sized> Table<'txn, K, V> {
     fn from_redb(
         definition: TableDefinition<K, V>,
-        inner: ::redb::Table<'txn, KeyBytes<K>, ValueBytes<V>>,
+        inner: ::redb::Table<'txn, ValueBytes<K>, ValueBytes<V>>,
     ) -> Result<Self, TableErr> {
         definition.validate_redb_table(&inner)?;
         Ok(Self { inner })
@@ -841,11 +842,11 @@ impl<'txn, K: KeyOrd + ?Sized, V: Storable + ?Sized> Table<'txn, K, V> {
         Q: ?Sized + core::borrow::Borrow<K::Input>,
         R: core::ops::RangeBounds<Q>,
     {
-        let (start, end) = KeyBytes::<K>::encode_bounds::<Q, R>(&range)?;
-        let start = KeyBytes::<K>::byte_bound(&start);
-        let end = KeyBytes::<K>::byte_bound(&end);
-        let inner = ::redb::ReadableTable::<KeyBytes<K>, ValueBytes<V>>::range::<
-            <KeyBytes<K> as ::redb::Value>::SelfType<'_>,
+        let (start, end) = ValueBytes::<K>::encode_bounds::<Q, R>(&range)?;
+        let start = ValueBytes::<K>::byte_bound(&start);
+        let end = ValueBytes::<K>::byte_bound(&end);
+        let inner = ::redb::ReadableTable::<ValueBytes<K>, ValueBytes<V>>::range::<
+            <ValueBytes<K> as ::redb::Value>::SelfType<'_>,
         >(&self.inner, (start, end))
         .map_err(|error| TableErr::backend("range", error))?;
 
@@ -919,17 +920,17 @@ impl<'txn, K: KeyOrd + ?Sized, V: Storable + ?Sized> Table<'txn, K, V> {
 /// Read and write access to a multimap table in a write transaction.
 ///
 /// Payload fields are primarily useful on multimap members because a member has
-/// no separate value column. An ordering-equal insert does not replace stored
+/// no separate value column. A comparator-equal insert does not replace stored
 /// member payload. Remove the logical member and insert its replacement to update
 /// payload, preferably within the same transaction.
-pub struct MultimapTable<'txn, K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> {
-    inner: ::redb::MultimapTable<'txn, KeyBytes<K>, KeyBytes<V>>,
+pub struct MultimapTable<'txn, K: Storable + ?Sized, V: Storable + ?Sized> {
+    inner: ::redb::MultimapTable<'txn, ValueBytes<K>, ValueBytes<V>>,
 }
 
-impl<'txn, K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> MultimapTable<'txn, K, V> {
+impl<'txn, K: Storable + ?Sized, V: Storable + ?Sized> MultimapTable<'txn, K, V> {
     fn from_redb(
         definition: MultimapTableDefinition<K, V>,
-        inner: ::redb::MultimapTable<'txn, KeyBytes<K>, KeyBytes<V>>,
+        inner: ::redb::MultimapTable<'txn, ValueBytes<K>, ValueBytes<V>>,
     ) -> Result<Self, TableErr> {
         definition.validate_redb_table(&inner)?;
         Ok(Self { inner })
@@ -948,11 +949,11 @@ impl<'txn, K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> MultimapTable<'txn, K, V> {
         Q: ?Sized + core::borrow::Borrow<K::Input>,
         R: core::ops::RangeBounds<Q>,
     {
-        let (start, end) = KeyBytes::<K>::encode_bounds::<Q, R>(&range)?;
-        let start = KeyBytes::<K>::byte_bound(&start);
-        let end = KeyBytes::<K>::byte_bound(&end);
-        let inner = ::redb::ReadableMultimapTable::<KeyBytes<K>, KeyBytes<V>>::range::<
-            <KeyBytes<K> as ::redb::Value>::SelfType<'_>,
+        let (start, end) = ValueBytes::<K>::encode_bounds::<Q, R>(&range)?;
+        let start = ValueBytes::<K>::byte_bound(&start);
+        let end = ValueBytes::<K>::byte_bound(&end);
+        let inner = ::redb::ReadableMultimapTable::<ValueBytes<K>, ValueBytes<V>>::range::<
+            <ValueBytes<K> as ::redb::Value>::SelfType<'_>,
         >(&self.inner, (start, end))
         .map_err(|error| TableErr::backend("multimap range", error))?;
 
@@ -979,7 +980,7 @@ impl<'txn, K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> MultimapTable<'txn, K, V> {
     /// Inserts a logical member under `key`.
     ///
     /// Returns `false` when a new logical member is inserted. Returns `true` when
-    /// an ordering-equal member already exists; that case is a no-op and does not
+    /// a comparator-equal member already exists; that case is a no-op and does not
     /// replace its payload bytes.
     pub fn insert(&mut self, key: &K::Input, value: &V::Input) -> Result<bool, TableErr> {
         let key = K::bytes(key)?;
@@ -992,7 +993,7 @@ impl<'txn, K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> MultimapTable<'txn, K, V> {
 
     /// Removes the logical member identified by `value` under `key`.
     ///
-    /// An ordering-equal representation identifies the member even when its
+    /// A comparator-equal representation identifies the member even when its
     /// encoded payload bytes differ. Returns `true` when a member was removed and
     /// `false` when none was present. To update payload, remove and reinsert the
     /// replacement in the same write transaction.
@@ -1015,6 +1016,3 @@ impl<'txn, K: KeyOrd + ?Sized, V: KeyOrd + ?Sized> MultimapTable<'txn, K, V> {
         Ok(MultimapValues::new(values))
     }
 }
-
-#[cfg(test)]
-mod tests;

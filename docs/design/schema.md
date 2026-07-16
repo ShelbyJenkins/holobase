@@ -1,144 +1,116 @@
-RedbDber shared schema design
+RedbDber logical schema design
 
 # Purpose
 
-`Schema` is the single persistent language used to describe stored structure and
-comparison behavior. Storage and ordering construct separate schema values and
-render them with the same grammar implementation.
+`Schema` is the persistent language for a column's stored logical shape and
+comparison behavior. One rendered schema supplies one `SchemaId`; storage and
+ordering are not separate projections.
 
-Sharing the language does not merge the projections. A type may deliberately
-have different storage and ordering schemas, and each projection remains the
-input to a different persistent ID.
+Root and archived-occurrence schemas remain independent values.
+`Storable::SCHEMA` describes a standalone root, while
+`RkyvAdmitted::SCHEMA` describes that type when reached in an archive.
 
 # Vocabulary
 
-The schema language contains the union of nodes required by both projections.
-
 | Node | Meaning |
 | --- | --- |
-| `Newtype` | a nominal root wrapper |
+| `Newtype` | a nominal standalone root wrapper |
 | `Leaf` | a project-owned terminal token |
-| `Sequence` | a lexicographic or structurally repeated child |
+| `Boxed` | an out-of-line boxed child |
+| `Sequence` | a variable-length repeated child |
 | `Optional` | an optional child |
 | `Array` | a fixed-length repeated child |
-| `Tuple` | a positional group in declaration order |
-| `IndexedTuple` | a reordered or projected positional group retaining source indices |
-| `Fields` | a named field group |
-| `Variants` | a named variant group |
-| `Desc` | a child compared in descending direction |
+| `Tuple` | positional children in declaration order |
+| `Fields` | named fields in declaration order |
+| `Variants` | named variants in declaration order |
+| `Order` | a stored occurrence with a non-default local comparison rank |
+| `Payload` | a stored occurrence excluded from comparison |
 
-`SchemaEntry` is the one named-entry shape. `Fields` and `Variants` both use it;
-the enclosing node determines the punctuation and meaning of each entry.
+`SchemaEntry` carries one persistent name and child schema for `Fields` and
+`Variants`. The enclosing node determines the entry's punctuation and role.
 
-`SchemaIndex` is the indexed-entry shape. It retains the original source index
-and child schema for an `IndexedTuple` member.
-
-The schema value has no storage-or-ordering role flag. The associated constant
-that owns the value establishes its role, and each projection controls which
-nodes it emits.
+`Order` and `Payload` annotate occurrences rather than child types. A type
+can therefore participate normally in one field and be reordered or excluded
+in another.
 
 # Rendering grammar
 
-`Schema::render` is the sole renderer. It emits no whitespace and maps nodes to
-the following persistent text.
+`Schema::render` emits no whitespace.
 
 | Schema shape | Render |
 | --- | --- |
 | `Newtype(name, inner)` | `!name(inner)` |
 | `Leaf(token)` | `token` |
+| `Boxed(inner)` | `box(inner)` |
 | `Sequence(inner)` | `(inner)` |
 | `Optional(inner)` | `?(inner)` |
 | `Array(length, inner)` | `(inner;length)` |
 | empty `Tuple` | `()` |
 | one-element `Tuple` | `(inner,)` |
 | multi-element `Tuple` | `(a,b)` |
-| empty `IndexedTuple` | `()` |
-| one-element `IndexedTuple` | `(index:inner,)` |
-| multi-element `IndexedTuple` | `(first_index:a,second_index:b)` |
 | empty `Fields` | `<>` |
 | one-entry `Fields` | `<(name:schema)>` |
-| multi-entry `Fields` | `<(first_name:a),(second_name:b)>` |
+| multi-entry `Fields` | `<(first:a),(second:b)>` |
 | empty `Variants` | `[]` |
 | one-entry `Variants` | `[name:schema]` |
-| multi-entry `Variants` | `[first_name:a|second_name:b]` |
-| `Desc(inner)` | `~(inner)` |
+| multi-entry `Variants` | `[First:a|Second:b]` |
+| `Order(rank, inner)` | `order(rank,inner)` |
+| `Payload(inner)` | `payload(inner)` |
 
-Names such as `inner`, `name`, `first_index`, and `length` in the table are
-metavariables, not emitted text. Additional tuple and entry members repeat the
-separator shown for the multi-member form.
+Leaf tokens and persistent names are non-empty and contain no grammar
+characters. The grammar reserves `!`, `(`, `)`, `?`, `;`, `,`, `:`,
+`<`, `>`, `[`, `]`, and `|`. It also reserves the `box`, `order`,
+and `payload` tokens. The schema ID envelope reserves `{` and `}`.
 
-Leaf tokens, newtype names, field names, and variant names are non-empty and do
-not contain grammar characters. The grammar reserves `!`, `~`, `(`, `)`, `?`,
-`;`, `,`, `:`, `<`, `>`, `[`, `]`, and `|`. The ID envelope additionally
-reserves `{` and `}`. Array lengths and source indices render as unsigned
-decimal integers.
-
-Every composite child remains within its own balanced group. Rendering never
-flattens a nested field, tuple, or variant group.
+Every composite child remains inside a balanced group. A sequence `(x)` is
+distinct from a one-element tuple `(x,)`.
 
 # Structural distinctions
-
-The four empty forms carry different persistent meanings.
 
 | Meaning | Schema shape | Render |
 | --- | --- | --- |
 | empty named shape | `Fields(&[])` | `<>` |
-| empty positional shape | `Tuple(&[])` or `IndexedTuple(&[])` | `()` |
+| empty positional shape | `Tuple(&[])` | `()` |
 | empty enum | `Variants(&[])` | `[]` |
 | native unit or unit variant | `Leaf("unit")` | `unit` |
 
-A sequence containing `x` renders as `(x)`. A one-element positional group
-renders as `(x,)`; the trailing comma is required to keep those meanings
-distinct.
+Structural Rust type names are omitted. Field names, variant names, declaration
+shape, and declaration order remain persistent. Nominal newtypes deliberately
+include their wrapper name.
 
-# Storage projection
+Non-default local order is recorded without rearranging stored structure. Each
+participating occurrence receives its resolved rank through `Order`.
+`Payload` keeps an occurrence in the stored schema and admission graph while
+removing it from comparison.
 
-`Storable::STORAGE_SCHEMA` describes a standalone stored root.
-`RkyvAdmitted::SCHEMA` supplies the storage projection for recursively archived
-types. Storage recursion always follows storage schema constants.
+# Native and archived identities
 
-The storage projection includes every stored field, including fields marked as
-payload. It preserves field and variant declaration order, fixed-array length,
-and nominal root-newtype names. Comparison position and descending direction do
-not affect it.
+The fixed-width non-zero leaves are `nonzero_u8`, `nonzero_u16`,
+`nonzero_u32`, `nonzero_u64`, `nonzero_u128`, `nonzero_i8`,
+`nonzero_i16`, `nonzero_i32`, `nonzero_i64`, and `nonzero_i128`.
+Each is shared by its root and archived occurrence.
 
-Storage emits `Newtype` and `Array`, while ordering does not. It also
-uses the common `Leaf`, `Sequence`, `Optional`, `Tuple`, `Fields`, and `Variants`
-nodes. For example, `String` uses the storage leaf `string`, and `[T; N]` uses
-`Array` so `N` remains part of storage compatibility.
+Raw byte roots use the `bytes` leaf. Both `[u8]` and standalone `Vec<u8>`
+render as `bytes`. An archived `Vec<u8>` remains a generic sequence and
+renders as `(u8)`. A fixed `[u8; N]` root renders as `(u8;N)`.
 
-# Ordering projection
+`PhantomData<T>` renders as the parameter-erased `phantom` leaf.
 
-`Orderable::ORDER_SCHEMA` describes persistent comparison behavior. Ordering
-recursion always follows ordering schema constants.
+`Result<T, E>` is archived-only. Its variants are recorded as `Ok` followed
+by `Err`, each with a one-element tuple payload. For example,
+`Result<u8, i16>` renders as `[Ok:(u8,)|Err:(i16,)]`.
 
-The ordering projection omits payload fields, emits participating children in
-resolved comparison order, records enum variants in resolved rank order, and
-wraps descending children in `Desc`. An indexed positional group retains source
-indices when comparison order or participation differs from declaration shape.
+`Box<T>` is archived-only and renders as `box(inner)`. `Boxed(inner)` is
+distinct from inline `inner` and from the nominal root
+`Newtype(name, inner)`.
 
-Ordering emits `IndexedTuple` and `Desc`, while storage does not. It
-also uses the common `Leaf`, `Sequence`, `Optional`, `Tuple`, `Fields`, and
-`Variants` nodes. For example, `String` uses the ordering leaf `str`, and
-`[T; N]` uses `Sequence` because fixed length does not change lexicographic
-comparison semantics.
+# Persistent identity
 
-The ordering projection never emits `Newtype`. A root key newtype delegates its
-ordering schema to the inner key because the wrapper does not alter comparison.
+A rendered schema payload is wrapped as `{SCHEMA_ID:payload}` and used in the
+redb column type name. The schema is independent of Rust memory layout,
+compiler field offsets, allocation placement, and archive pointer values.
 
-# Persistent identities
-
-A schema value is not itself a storage or ordering identity. Rendering a
-storage projection supplies the payload for `StorageId`, encoded as
-`{STORAGE_ID:...}`. Rendering an ordering projection supplies the payload for
-`OrderId`, encoded as `{ORDER_ID:...}`.
-
-Stored value type names contain the storage segment. Key type names contain the
-storage segment followed by the ordering segment. The wrappers, constants, and
-segments remain separate so storage drift and ordering drift are validated as
-independent compatibility dimensions.
-
-Changing a rendered storage projection is a storage migration. Changing a
-rendered ordering projection is an ordering migration. A renderer or delimiter
-change affects every identity whose projection uses that grammar production and
-is therefore a persistent-format change.
+Changing a rendered schema is a persistent compatibility change. Adding a new
+supported type does not change existing renders; using it in a root or archived
+structure changes that column's schema naturally. Applications use their table
+identity version for migrations rather than a global database-format version.
