@@ -1,80 +1,116 @@
-RedbDber Table Design
+# RedbDber table design
 
-# redb tables
+## redb tables
 
-A redb table is a persistent B-tree identified by a name and table kind.
+A redb table is a persistent B-tree identified by a physical name and table kind.
 
 An ordinary table maps ordered keys to stored values:
 
 ```text
 K -> V
-````
+```
 
-A multimap table maps ordered keys to ordered sets of values:
+A multimap table maps ordered keys to ordered sets of members:
 
 ```text
 K -> {V}
 ```
 
-RedbDber adapts its logical traits to redb's table interfaces:
+RedbDber adapts both forms to one logical column contract. Every key, ordinary value, and multimap member implements `Storable`. `ValueBytes` supplies the same codec and the same `{SCHEMA_ID:...}` type name in every role.
 
-* ordinary keys implement `Storable` and `Orderable`;
-* ordinary values implement `Storable`;
-* multimap keys and values both implement `Storable` and `Orderable`.
+Column role controls whether redb invokes comparison:
 
-# Table identity: a persistent, manually created, name
+- an ordinary key is ordered;
+- an ordinary value is not ordered by the table;
+- a multimap key is ordered;
+- a multimap member is ordered within the set under its key.
 
-On-disk physical tables and their logical counterparts in Rust’s type system are distinct entities that cannot be reliably associated procedurally. A schema generated solely from Rust types cannot distinguish between an absent table and schema drift caused by a change in the underlying code. If the stored type changes, the generated schema also changes, and the connection to the existing physical table is lost.
+The role does not select a separate storage schema, ordering schema, or byte adapter.
 
-Therefore, to ensure that schema changes produce an error rather than silently creating a new table, *tables must be manually named.*
+## Logical identity
 
-# Versioning
+Comparator equality defines logical identity for ordinary keys and multimap members, even when encoded bytes differ. Payload fields can therefore vary without creating another logical ordered value.
 
-The physical table name combines the stable application name with an explicit version: The encoding of this name is persistent format and must be unambiguous.
+An ordinary table contains at most one value for each comparator-equivalent key. A multimap contains at most one comparator-equivalent member under each logical key.
+
+Payload remains part of the unified schema in every role. Marking or unmarking a field as payload changes the schema identity for an ordinary value column as well as for an ordered column, even though redb never compares ordinary values.
+
+The physical representation retained for comparator-equivalent key bytes is not an application update channel. Applications that need payload replacement must follow the explicit remove-and-insert behavior described in [orderable.md](orderable.md).
+
+## Table identity
+
+On-disk physical tables and typed Rust declarations are distinct entities. They cannot be associated safely by deriving a table name only from the current Rust types: after a type changes, the newly derived name could make an incompatible existing table look absent and silently create a replacement.
+
+Every table therefore has a stable, application-chosen name. The name is persistent identity and is global within one database.
+
+The physical table name combines that stable name with an explicit version:
 
 ```text
 {name}:v{version}
 ```
 
-This is strictly as a convenience. The version has no behavior beyond being part of the physical table name. RedbDber does not infer migrations, search for sibling versions, or treat the version as a migration state machine. Changing the version deliberately selects a different physical table.
+This encoding is persistent and must remain unambiguous.
 
-# Validation
+The version is a naming convenience, not a migration state machine. RedbDber does not infer migrations, search sibling versions, or choose a version automatically. Changing the version deliberately selects a different physical table.
 
-A tables definition includes:
+## Table definition
 
-* the physical table name
-* the table kind
-* the key's storage and ordering identities
-* the value's storage identity and, for multimaps, its ordering identity
+A typed table definition contains:
+
+- the physical table name, including its explicit version;
+- the table kind;
+- the unified logical schema identity for each column.
+
+For an ordinary table, the definition records one key identity and one value identity. For a multimap, it records one key identity and one member identity. The same `{SCHEMA_ID:...}` form is used for every column.
+
+The declaration also supplies the Rust types through which application code encodes inputs, receives views, reconstructs owned values, and compares ordered roots. Those types do not replace the persistent physical name.
+
+## Creation and validation
 
 A table is created only when no physical table with the requested name exists.
 
-A matching table name opens a table and the on disk key and values are compared with the defined key, value, ordering, or kind information, and differences create an error rather than a new table.
+When the physical name already exists, RedbDber opens it only after validating the table kind and every required column type name. Differences return a schema or kind error rather than creating a new table or reinterpreting its B-tree.
 
-Renaming a nominal newtype changes its `STORAGE_ID`, so opening an existing typed
-table through the renamed wrapper fails with a schema mismatch. Its bytes and,
-for a key newtype, its `ORDER_ID` may remain unchanged.
+Validation occurs before application records are accessed. Opening a table does not require scanning and decoding every row; individual records are validated when read.
 
-# Migrations
+The following changes therefore prevent an existing table from opening through the changed declaration:
 
-Users are responsible for migration between table versions.
+- a nominal newtype rename;
+- a field or variant rename;
+- a stored structural change;
+- a declaration reorder;
+- a payload marker change;
+- a non-default local precedence change;
+- a nested schema change;
+- changing between ordinary and multimap table kinds.
+
+Explicit positions that still resolve to declaration order do not change the canonical schema and therefore do not create a mismatch.
+
+A schema match does not authorize changing a global codec or comparator algorithm. Such changes require an explicit format migration even when structural text remains unchanged.
+
+## Iteration
+
+Forward iteration follows the table's persistent comparator. Structural keys and multimap members therefore iterate by resolved field, variant, and nested comparison order.
+
+Table iterators are double-ended. An application scans a complete table in reverse by consuming the back of the iterator rather than storing a descending comparator or maintaining a second table identity.
+
+Range boundaries and cursor movement use the same logical comparator equality as lookup, insertion, and removal. Payload differences do not create additional boundary points.
 
 ## Migrations
 
-Applications are responsible for migrations between table versions.
+Applications own migrations between table versions. RedbDber can detect an incompatible table definition, but it cannot infer how old data maps to a new logical schema or comparator.
 
-We can detect incompatible table definitions but not infer how old data maps to a new schema.
+A migration normally:
 
-A migration should consist of  opening the old version, using its old schema, opens the new version, using its new schema, transforms and copies the records, and removes the old table when migration is complete.
+1. opens the old physical version using the old Rust declaration and schema;
+2. creates the new physical version using the new declaration and schema;
+3. reads, transforms, and copies records in application-controlled batches;
+4. commits the new data successfully;
+5. removes the old physical table only after the application has established that the migration is complete.
 
-## Outstanding questions
+The version number itself performs none of these operations. It merely lets both physical tables coexist under stable, explicit names while application code carries out the migration.
 
-### Design decisions to make
-
-### Research questions to resolve
-
-* Establish redb's practical transaction-size limits so migrations can choose
-  evidence-based batch sizes.
+Batch size should be chosen from measured redb transaction behavior rather than an assumed universal limit. Establishing practical transaction-size guidance remains a research and benchmarking task.
 
 
  

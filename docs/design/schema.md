@@ -1,47 +1,51 @@
-RedbDber logical schema design
+# RedbDber logical schema design
 
-# Purpose
+## Purpose
 
-`Schema` is the persistent language for a column's stored logical shape and
-comparison behavior. One rendered schema supplies one `SchemaId`; storage and
-ordering are not separate projections.
+`Schema` is the single persistent language for a logical column type. One schema describes the complete stored structure and records the occurrence-level metadata needed to recover that type's structural comparison.
 
-Root and archived-occurrence schemas remain independent values.
-`Storable::SCHEMA` describes a standalone root, while
-`RkyvAdmitted::SCHEMA` describes that type when reached in an archive.
+Storage and ordering no longer construct separate schema projections. A standalone root exposes one value through `Storable::SCHEMA`, and recursively archived types contribute their complete shape through `RkyvAdmitted::SCHEMA`.
 
-# Vocabulary
+The distinction between storage and comparison still matters operationally:
+
+- every schema child remains part of the stored structure;
+- a payload marker excludes one occurrence from its enclosing comparison;
+- ordering metadata records non-default local precedence without changing declaration shape;
+- global codec and comparator algorithms remain persistent rules even when they are not represented by a separate schema node.
+
+This document is normative for schema vocabulary, rendering, canonicalization, and identity. The storage and ordering documents refer here rather than maintaining duplicate grammar sections.
+
+## Vocabulary
+
+The schema language contains the union of nodes needed to describe stored structure and comparison metadata.
 
 | Node | Meaning |
 | --- | --- |
-| `Newtype` | a nominal standalone root wrapper |
+| `Newtype` | a nominal standalone wrapper around another root contract |
 | `Leaf` | a project-owned terminal token |
-| `Boxed` | an out-of-line boxed child |
 | `Sequence` | a variable-length repeated child |
 | `Optional` | an optional child |
 | `Array` | a fixed-length repeated child |
 | `Tuple` | positional children in declaration order |
 | `Fields` | named fields in declaration order |
 | `Variants` | named variants in declaration order |
-| `Order` | a stored occurrence with a non-default local comparison rank |
-| `Payload` | a stored occurrence excluded from comparison |
+| `Order` | one participating child occurrence's resolved local comparison rank |
+| `Payload` | one stored child occurrence excluded from its enclosing comparison |
 
-`SchemaEntry` carries one persistent name and child schema for `Fields` and
-`Variants`. The enclosing node determines the entry's punctuation and role.
+`SchemaEntry` is the common named-entry shape used by `Fields` and `Variants`. The enclosing node determines the punctuation and whether an entry names a field or an enum variant.
 
-`Order` and `Payload` annotate occurrences rather than child types. A type
-can therefore participate normally in one field and be reordered or excluded
-in another.
+`Order` and `Payload` are edge markers around a child schema. They describe one occurrence in its parent rather than changing the child type everywhere that type appears. A single occurrence cannot be both ordered and payload because a payload child has no local comparison rank.
 
-# Rendering grammar
+The schema value has no column-role flag. Its associated constant establishes the owning type, while the table role determines whether redb uses the comparator.
 
-`Schema::render` emits no whitespace.
+## Rendering grammar
+
+`Schema::render` is the sole renderer. It emits no whitespace and maps schema values to the following persistent text.
 
 | Schema shape | Render |
 | --- | --- |
 | `Newtype(name, inner)` | `!name(inner)` |
 | `Leaf(token)` | `token` |
-| `Boxed(inner)` | `box(inner)` |
 | `Sequence(inner)` | `(inner)` |
 | `Optional(inner)` | `?(inner)` |
 | `Array(length, inner)` | `(inner;length)` |
@@ -53,64 +57,157 @@ in another.
 | multi-entry `Fields` | `<(first:a),(second:b)>` |
 | empty `Variants` | `[]` |
 | one-entry `Variants` | `[name:schema]` |
-| multi-entry `Variants` | `[First:a|Second:b]` |
-| `Order(rank, inner)` | `order(rank,inner)` |
+| multi-entry `Variants` | `[first:a|second:b]` |
+| `Order(position, inner)` | `order(position,inner)` |
 | `Payload(inner)` | `payload(inner)` |
 
-Leaf tokens and persistent names are non-empty and contain no grammar
-characters. The grammar reserves `!`, `(`, `)`, `?`, `;`, `,`, `:`,
-`<`, `>`, `[`, `]`, and `|`. It also reserves the `box`, `order`,
-and `payload` tokens. The schema ID envelope reserves `{` and `}`.
+Names such as `inner`, `position`, `first`, and `length` in the table are metavariables, not emitted literals. Additional members repeat the separator shown by the multi-member form. Positions, lengths, and other numeric operands render as unsigned decimal integers.
 
-Every composite child remains inside a balanced group. A sequence `(x)` is
-distinct from a one-element tuple `(x,)`.
+Leaf tokens, newtype names, field names, and variant names are non-empty. They do not contain the punctuation reserved by the grammar: `!`, `(`, `)`, `?`, `;`, `,`, `:`, `<`, `>`, `[`, `]`, or `|`. Identity envelopes additionally reserve `{` and `}`. The words `order` and `payload` are reserved schema operators and are not available as unescaped terminal tokens or identifiers.
 
-# Structural distinctions
+Every composite child remains within its own balanced group. Rendering never flattens a nested field, tuple, variant, payload, or ordering group. This makes the grammar stable and injective: two distinct schema trees do not intentionally share a rendering.
 
-| Meaning | Schema shape | Render |
+## Structural rules
+
+### Complete stored shape
+
+Every stored field and every enum variant payload remains in the schema. A payload wrapper changes comparison participation; it does not remove bytes, admission requirements, validation, source position, or reconstruction behavior.
+
+Named and positional children remain in declaration order. The schema never reorders stored shape merely because comparison uses another precedence.
+
+Field names, variant names, and declaration order are persistent. They preserve logical meaning when two components have the same child schema and ensure that a declaration reorder is not mistaken for an unchanged format.
+
+Structural root type names are not recorded. Renaming a structurally derived struct or enum without changing its declaration shape does not change identity. A nominal root newtype is the deliberate exception because `Newtype` records the wrapper's stable identifier.
+
+### Payload occurrences
+
+`Payload(inner)` marks one stored field occurrence that the enclosing structural comparator skips. The child schema remains complete inside the wrapper.
+
+A payload occurrence may therefore contain ordering or payload metadata of its own. That nested metadata remains part of the recursively stored type identity even though the parent occurrence does not consult the child while comparing the parent.
+
+Marking or unmarking a field as payload changes the schema identity in every column role, including ordinary values whose comparator redb never invokes. The schema describes one logical type, not one role-specific projection.
+
+### Local comparison precedence
+
+Comparison order is resolved independently for each sibling group:
+
+- the fields of one struct;
+- the variants of one enum;
+- the fields within one enum variant;
+- the elements of one positional declaration.
+
+Default precedence is declaration order after payload fields are excluded. A numeric position selects one rank in an exhaustive permutation of the participating children. If any participating child in a group is positioned, every participating child has a unique rank covering the complete local range. Position zero is the most significant child.
+
+Ordering wrappers appear only when the resolved precedence differs from the default. In a non-default group, every participating child receives `Order(rank, inner)`, including a child whose resolved rank happens to equal its declaration rank. This records one complete local permutation rather than a collection of partial hints.
+
+A canonical group has no `Order` wrappers. Explicit positions that reproduce declaration order therefore render exactly like an unannotated declaration and do not create a compatibility change.
+
+Ordering metadata does not alter archived layout, byte encoding, admission, or declaration order. It only determines the sequence in which the comparator consults participating children.
+
+### Structural distinctions
+
+The empty forms carry different persistent meanings.
+
+| Declared meaning | Schema shape | Render |
 | --- | --- | --- |
-| empty named shape | `Fields(&[])` | `<>` |
-| empty positional shape | `Tuple(&[])` | `()` |
-| empty enum | `Variants(&[])` | `[]` |
-| native unit or unit variant | `Leaf("unit")` | `unit` |
+| empty named struct, unit struct, or empty named variant payload | `Fields(&[])` | `<>` |
+| zero-field positional struct or variant payload | `Tuple(&[])` | `()` |
+| enum with no variants | `Variants(&[])` | `[]` |
+| native unit or a unit variant payload | `Leaf("unit")` | `unit` |
 
-Structural Rust type names are omitted. Field names, variant names, declaration
-shape, and declaration order remain persistent. Nominal newtypes deliberately
-include their wrapper name.
+A sequence containing `x` renders as `(x)`. A one-element positional group renders as `(x,)`; the trailing comma keeps those meanings distinct.
 
-Non-default local order is recorded without rearranging stored structure. Each
-participating occurrence receives its resolved rank through `Order`.
-`Payload` keeps an occurrence in the stored schema and admission graph while
-removing it from comparison.
+Fixed arrays use `Array` because length is part of stored compatibility. Variable sequences use `Sequence`. Their comparison may follow the same lexicographic rule, but their stored structures are not interchangeable.
 
-# Native and archived identities
+The tuple admission floor covers arities one through twelve in nested archived positions. Bare tuples do not thereby become standalone `Storable` roots. A derived tuple struct remains a supported structural root because its enclosing declaration supplies the root contract and schema.
 
-The fixed-width non-zero leaves are `nonzero_u8`, `nonzero_u16`,
-`nonzero_u32`, `nonzero_u64`, `nonzero_u128`, `nonzero_i8`,
-`nonzero_i16`, `nonzero_i32`, `nonzero_i64`, and `nonzero_i128`.
-Each is shared by its root and archived occurrence.
+## Examples
 
-Raw byte roots use the `bytes` leaf. Both `[u8]` and standalone `Vec<u8>`
-render as `bytes`. An archived `Vec<u8>` remains a generic sequence and
-renders as `(u8)`. A fixed `[u8; N]` root renders as `(u8;N)`.
+A structural value with declaration-order comparison has no ordering wrappers:
 
-`PhantomData<T>` renders as the parameter-erased `phantom` leaf.
+```rust
+#[redbdber]
+struct MyStruct {
+    time: u64,
+    other: String,
+}
+```
 
-`Result<T, E>` is archived-only. Its variants are recorded as `Ok` followed
-by `Err`, each with a one-element tuple payload. For example,
-`Result<u8, i16>` renders as `[Ok:(u8,)|Err:(i16,)]`.
+Its schema is:
 
-`Box<T>` is archived-only and renders as `box(inner)`. `Boxed(inner)` is
-distinct from inline `inner` and from the nominal root
-`Newtype(name, inner)`.
+```text
+<(time:u64),(other:string)>
+```
 
-# Persistent identity
+A nested value preserves its balanced child group:
 
-A rendered schema payload is wrapped as `{SCHEMA_ID:payload}` and used in the
-redb column type name. The schema is independent of Rust memory layout,
-compiler field offsets, allocation placement, and archive pointer values.
+```rust
+#[redbdber]
+struct Mine {
+    name: String,
+    my_struct: MyStruct,
+}
+```
 
-Changing a rendered schema is a persistent compatibility change. Adding a new
-supported type does not change existing renders; using it in a root or archived
-structure changes that column's schema naturally. Applications use their table
-identity version for migrations rather than a global database-format version.
+```text
+<(name:string),(my_struct:<(time:u64),(other:string)>)>
+```
+
+A non-default comparison order and a payload field remain attached to their declaration-order occurrences:
+
+```rust
+#[redbdber]
+struct DispatchKey {
+    #[redbdber(1)]
+    tenant: u64,
+    #[redbdber(0)]
+    sequence: u64,
+    #[redbdber(payload)]
+    annotation: String,
+}
+```
+
+```text
+<(tenant:order(1,u64)),(sequence:order(0,u64)),(annotation:payload(string))>
+```
+
+The first two fields stay in declaration order in the schema, while their wrappers record that `sequence` compares before `tenant`. The payload field remains stored and named but is skipped by the parent comparator.
+
+A transparent nominal wrapper records its own persistent name:
+
+```rust
+#[redbdber(newtype)]
+struct UserId(u64);
+```
+
+```text
+!UserId(u64)
+```
+
+The wrapper uses the inner root's bytes and comparison but remains a different logical column type.
+
+## Persistent identity
+
+A schema rendering is wrapped exactly once as:
+
+```text
+{SCHEMA_ID:rendered-schema}
+```
+
+That envelope is the redb type identity used for the logical column. The same type name is supplied when the column appears as an ordinary value, ordinary-table key, multimap key, or multimap member.
+
+Changing any of the following changes the schema identity:
+
+- stored structure or container kind;
+- field, variant, or nominal wrapper names;
+- declaration order;
+- fixed-array length;
+- a nested type's schema;
+- payload participation;
+- non-default resolved local precedence.
+
+Adding or removing explicit positions that still resolve to declaration order does not change identity because the canonical schema contains no redundant ordering wrappers.
+
+A schema value is not the whole persistent format. Leaf codecs, rkyv configuration, native comparison algorithms, sequence semantics, float `total_cmp`, and other global rules are part of the project-owned format contract. Changing such a rule can be incompatible even when the rendered schema is unchanged. Existing data must be migrated, and the database-format contract must be advanced explicitly, before such a change is used with an existing ordered table.
+
+A changed schema is likewise a migration boundary. RedbDber rejects the mismatch when opening an existing typed table; it does not infer how old bytes or ordering semantics map to the new declaration.

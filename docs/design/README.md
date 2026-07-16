@@ -2,90 +2,102 @@
 
 ## Purpose
 
-RedbDber is a typed persistence layer over redb. It gives an application a record API, explicit transactions, and project-owned compatibility checks without exposing redb types through the public API.
+RedbDber is a typed persistence layer over redb. It gives an application a record API, explicit transactions, project-owned codecs, structural comparison, and persistent compatibility checks without exposing redb types through the public API.
 
-The crate is not a relational database, object mapper, or query engine. redb remains
-the storage engine and provides the physical file format, B-tree storage, ACID
-transactions, crash recovery, and MVCC. RedbDber defines the logical database format
-used by this crate and the Rust API used by an embedding application.
+The crate is not a relational database, object mapper, or query engine. redb remains the storage engine and owns the physical file format, B-tree storage, ACID transactions, crash recovery, and MVCC. RedbDber defines the logical data model, the comparator contract, the persistent identities supplied to redb, and the Rust API used by an embedding application.
 
-The implementation baseline for this design in June 2026 is Rust 1.96.0 with the
-2024 edition and redb 4.1.0. No nightly-only behavior is part of the design.
+The implementation baseline recorded for this design is Rust 1.96.0 with the 2024 edition and redb 4.1.0. No nightly-only behavior is part of the design.
 
 ## Goals
 
-- redb types, guards, table definitions, lifetimes, and errors do not appear in the
-  public API.
-- By default and where possible the implementation is zero-copy.
-- Reads return referenced data that must be cloned or dropped before writes are possible.
-- Compile time safety for table, key, and value definitions.
-
+- redb types, guards, table definitions, lifetimes, and errors do not appear in the public API;
+- reads remain borrowed or by-value where the encoded representation permits it;
+- archived reads support validated, zero-copy, incremental access without reconstructing an owned value;
+- table, column, codec, and comparison contracts are checked before existing records are interpreted;
+- table and column definitions receive compile-time checking wherever Rust's type system can express the requirement.
 
 ## Authority model
 
-The redb file is authoritative for all records managed by RedbDber. There is no
-second project-owned journal or metadata file.
+The redb file is authoritative for every record managed by RedbDber. There is no second project-owned journal or external metadata file. redb owns physical recovery, while RedbDber owns the logical format layered on top of the file.
 
-redb owns its physical file format and recovery behavior.
+A valid redb file is not automatically a valid RedbDber file. An existing file that contains tables but lacks the RedbDber database marker is rejected rather than adopted or modified implicitly.
 
-A valid redb file is not automatically a valid RedbDber file. An existing redb file
-that contains tables but lacks the RedbDber marker is rejected rather than adopted or
-modified.
+## Logical model
 
+Every standalone column type implements `Storable`. That contract provides one logical schema, one deterministic codec, and one persistent total comparator.
 
-## Public data model
+The logical schema records complete stored structure together with occurrence-level comparison metadata. Comparison follows resolved local precedence, defaulting to declaration order, while fields marked as payload remain stored but do not participate in their enclosing comparison.
 
-Keys and values implement their respective traits.
+The rendered schema is wrapped once as `{SCHEMA_ID:...}`. The same identity and the same `ValueBytes` adapter are used for ordinary values, ordinary-table keys, multimap keys, and multimap members. A column's role determines whether redb invokes the comparator; it does not select another codec, schema, identity, or adapter.
 
-The table name is persistent identity, not a Rust implementation detail. Table names
-are global within one database.
+Structural root identities omit Rust type names. Nominal root newtypes deliberately include their stable wrapper name and delegate encoding and comparison to their inner root.
 
+Table names are persistent application identity, not Rust implementation detail. They are global within one database and include an explicit application-controlled version.
+
+The schema language and its compatibility rules are defined in [schema.md](schema.md). Storage, comparison, archived admission, and table behavior are defined in their corresponding documents rather than redefining that grammar.
 
 ## Database lifecycle
 
-`Db` opens or creates a database at a caller-provided path. Choosing a filename in
-the current working directory is application policy and is not part of the library
-API.
+`Db` opens or creates a database at a caller-provided path. Choosing a filename or current-working-directory policy belongs to the application, not the library.
 
-Opening checks inexpensive catalog invariants:
+The API provides create-new, open-existing, and open-or-create constructors so an application can distinguish an expected new database from a missing or incompatible existing database.
 
-Opening does not scan or decode every application record.
-
-The api provides create-new, open-existing, and open-or-create constructors so user can handle failure in open-existing.
+Opening checks inexpensive database and table-catalog invariants. It does not scan or decode every application record. Stored records are validated when they are read, while table kind and logical schema identity are checked before record access.
 
 ## Table creation and validation
 
-Before creating or mutating a table, the storage core encodes the requested key and
-record. It then reads the catalog entry in the same write transaction.
+A table is created only when no physical table with the requested name exists. An existing physical table is opened only when its kind and required column type names match the requested typed definition.
+
+The validation boundary is deliberate: a changed Rust declaration is not assumed to describe existing bytes or an existing B-tree comparator. A mismatch returns an error rather than creating a replacement table, guessing a migration, or silently reinterpreting data.
+
+See [table.md](table.md) for naming, versioning, iteration, and migration behavior.
 
 ## Transaction model
 
+RedbDber exposes project-owned transaction and record abstractions while redb supplies ACID behavior and MVCC underneath them.
+
+A read view borrows from storage owned by its transaction. The view must be cloned into its owned representation or dropped before an operation that requires conflicting mutable access. Writes become visible to later transactions only after commit; aborting or dropping an uncommitted write transaction does not publish them.
+
+Codec, validation, and logical errors are reported by the RedbDber layer before a view is exposed. The narrow redb trait callbacks that lack an error channel are isolated behind the internal byte adapter.
 
 ## Compatibility model
 
-Rust type names are normally absent from structural storage identity. Nominal
-newtype wrappers deliberately include their wrapper identifier.
+Compatibility has two related parts:
+
+- the unified schema identity detects changes to stored structure and schema-recorded comparison metadata;
+- schema-independent codec and comparator algorithms are persistent format rules and cannot change for existing data without an explicit format migration.
+
+Declaration order, field and variant names, payload markers, nominal wrapper names, and non-default resolved precedence are represented by the logical schema. Explicit positions that resolve to declaration order are canonicalized away and therefore do not change identity.
+
+Opening a typed table verifies its table kind and unified column identities before record access. RedbDber does not infer migrations or silently upgrade existing tables.
 
 ## Invariants
 
-- No redb type appears in a public function signature, trait bound, result, or error
-  variant.
-- A key's encoded bytes are deterministic and define persistent key identity.
-- Insert never replaces an existing record.
-- Update never creates a missing record.
-- Remove returns the value removed by the same write transaction.
-- Uncommitted writes are not visible to future transactions.
-- Codec, database-format, and table-schema mismatches are rejected rather than
-  guessed or silently upgraded.
+- No redb type appears in a public function signature, trait bound, result, or error variant.
+- Encoded bytes are deterministic for a given logical input and codec version.
+- Every `Storable` root has one schema, one codec, and one comparator in every column role.
+- Comparator equality defines logical key and multimap-member identity.
+- Stored reads are validated before a logical view is exposed.
+- A table name and version identify one physical table; incompatible definitions are rejected.
+- Uncommitted writes are not visible to later transactions.
+- Database-format, codec, table-kind, and logical-schema mismatches are rejected rather than guessed or silently upgraded.
 
 ## Deferred design
 
-The following work is intentionally outside the initial implementation:
+The following work is outside the current design:
 
-- An async facade and blocking-executor policy.
-- Ordered scans and a stable ordered-key contract.
-- Public multimap support.
-- Managed indexes and transactional index maintenance.
-- Database-format, codec, and table-schema migrations.
+- an async facade and blocking-executor policy;
+- managed indexes and transactional index maintenance;
+- automatic database-format, codec, or table-schema migrations;
+- a public raw reserve-style insertion API;
+- audited archived support for additional foreign containers beyond the documented admission floor.
+
+## Design documents
+
+- [schema.md](schema.md) defines the single logical schema language and `{SCHEMA_ID:...}` compatibility envelope.
+- [storable.md](storable.md) defines codecs, views, root comparison, native formats, and the redb byte adapter.
+- [orderable.md](orderable.md) defines comparator semantics, payload behavior, structural precedence, and ordered identity.
+- [rkyv.md](rkyv.md) defines archived placement admission and runtime validation.
+- [table.md](table.md) defines table roles, names, validation, iteration, and migrations.
 
  

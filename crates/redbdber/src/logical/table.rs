@@ -1,3 +1,4 @@
+//! THIS IS MEANT TO BE A REPRESENTATION OF A POTENTIAL FINAL FORMAT AND SHOULD NOT BE CONSTRUED AS THE FINAL API
 //! RedbDber - Logical table access
 //! =================================
 //!

@@ -8,7 +8,7 @@ AI, LLMs, and coding agents are not to edit this file. It is for user notes.
     - chrono types as feature
     - examples for implement your own "native" types
 
-
+- all documentation will be handwritten by a human. Thus, any edits by an LLM must either be subtractive or additive TODOS: stating what should be rewritten.
  
 
  

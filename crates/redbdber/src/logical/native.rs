@@ -115,547 +115,98 @@ native_archived_order!(f64, |left, right| {
     left.to_native().total_cmp(&right.to_native())
 });
 
-impl Storable for NonZeroU8 {
-    const SCHEMA: &'static Schema = <Self as RkyvAdmitted>::SCHEMA;
-    type Input = NonZeroU8;
-    type Owned = NonZeroU8;
-    type View<'a> = NonZeroU8;
-    type Bytes<'a> = [u8; core::mem::size_of::<u8>()];
+macro_rules! native_nonzero {
+    (@archived_order $nonzero:ident, direct) => {
+        native_archived_order!($nonzero, |left, right| left.cmp(right));
+    };
+    (@archived_order $nonzero:ident, to_native) => {
+        native_archived_order!($nonzero, |left, right| {
+            left.to_native().cmp(&right.to_native())
+        });
+    };
+    ($(($nonzero:ident, $primitive:ident, $schema:literal, $archived_order:ident)),* $(,)?) => {
+        $(
+            impl Storable for $nonzero {
+                const SCHEMA: &'static Schema = <Self as RkyvAdmitted>::SCHEMA;
+                type Input = $nonzero;
+                type Owned = $nonzero;
+                type View<'a> = $nonzero;
+                type Bytes<'a> = [u8; ::core::mem::size_of::<$primitive>()];
 
-    fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
-        left.get().cmp(&right.get())
-    }
+                fn cmp_view(
+                    left: &Self::View<'_>,
+                    right: &Self::View<'_>,
+                ) -> ::core::cmp::Ordering {
+                    left.get().cmp(&right.get())
+                }
 
-    fn fixed_width() -> Option<usize> {
-        Some(core::mem::size_of::<u8>())
-    }
+                fn fixed_width() -> Option<usize> {
+                    Some(::core::mem::size_of::<$primitive>())
+                }
 
-    fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
-        Ok(value.get().to_le_bytes())
-    }
+                fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
+                    Ok(value.get().to_le_bytes())
+                }
 
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
-        let array: Self::Bytes<'_> = bytes.try_into().map_err(|_| {
-            CodecErr::new(
-                CodecPhase::View,
-                format!(
-                    "expected {} bytes, got {}",
-                    core::mem::size_of::<u8>(),
-                    bytes.len(),
-                ),
-            )
-        })?;
-        let value = u8::from_le_bytes(array);
+                fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
+                    let array: Self::Bytes<'_> = bytes.try_into().map_err(|_| {
+                        CodecErr::new(
+                            CodecPhase::View,
+                            format!(
+                                "expected {} bytes, got {}",
+                                ::core::mem::size_of::<$primitive>(),
+                                bytes.len(),
+                            ),
+                        )
+                    })?;
+                    let value = <$primitive>::from_le_bytes(array);
 
-        NonZeroU8::new(value).ok_or_else(|| {
-            CodecErr::new(CodecPhase::View, "expected a non-zero u8 value".to_owned())
-        })
-    }
+                    <$nonzero>::new(value).ok_or_else(|| {
+                        CodecErr::new(
+                            CodecPhase::View,
+                            concat!(
+                                "expected a non-zero ",
+                                stringify!($primitive),
+                                " value",
+                            )
+                            .to_owned(),
+                        )
+                    })
+                }
 
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
-        Ok(view)
-    }
+                fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
+                    Ok(view)
+                }
+            }
+
+            unsafe impl RkyvAdmitted for $nonzero {
+                const SCHEMA: &'static Schema = &Schema::Leaf($schema);
+
+                const STRUCTURE_CHECK: () = {};
+            }
+
+            const _: () = assert_admitted::<$nonzero>();
+
+            native_nonzero!(@archived_order $nonzero, $archived_order);
+        )*
+    };
 }
 
-unsafe impl RkyvAdmitted for NonZeroU8 {
-    const SCHEMA: &'static Schema = &Schema::Leaf("nonzero_u8");
-
-    const STRUCTURE_CHECK: () = {};
-}
-
-const _: () = assert_admitted::<NonZeroU8>();
-
-native_archived_order!(NonZeroU8, |left, right| left.cmp(right));
-
-impl Storable for NonZeroU16 {
-    const SCHEMA: &'static Schema = <Self as RkyvAdmitted>::SCHEMA;
-    type Input = NonZeroU16;
-    type Owned = NonZeroU16;
-    type View<'a> = NonZeroU16;
-    type Bytes<'a> = [u8; core::mem::size_of::<u16>()];
-
-    fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
-        left.get().cmp(&right.get())
-    }
-
-    fn fixed_width() -> Option<usize> {
-        Some(core::mem::size_of::<u16>())
-    }
-
-    fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
-        Ok(value.get().to_le_bytes())
-    }
-
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
-        let array: Self::Bytes<'_> = bytes.try_into().map_err(|_| {
-            CodecErr::new(
-                CodecPhase::View,
-                format!(
-                    "expected {} bytes, got {}",
-                    core::mem::size_of::<u16>(),
-                    bytes.len(),
-                ),
-            )
-        })?;
-        let value = u16::from_le_bytes(array);
-
-        NonZeroU16::new(value).ok_or_else(|| {
-            CodecErr::new(CodecPhase::View, "expected a non-zero u16 value".to_owned())
-        })
-    }
-
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
-        Ok(view)
-    }
-}
-
-unsafe impl RkyvAdmitted for NonZeroU16 {
-    const SCHEMA: &'static Schema = &Schema::Leaf("nonzero_u16");
-
-    const STRUCTURE_CHECK: () = {};
-}
-
-const _: () = assert_admitted::<NonZeroU16>();
-
-native_archived_order!(NonZeroU16, |left, right| {
-    left.to_native().cmp(&right.to_native())
-});
-
-impl Storable for NonZeroU32 {
-    const SCHEMA: &'static Schema = <Self as RkyvAdmitted>::SCHEMA;
-    type Input = NonZeroU32;
-    type Owned = NonZeroU32;
-    type View<'a> = NonZeroU32;
-    type Bytes<'a> = [u8; core::mem::size_of::<u32>()];
-
-    fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
-        left.get().cmp(&right.get())
-    }
-
-    fn fixed_width() -> Option<usize> {
-        Some(core::mem::size_of::<u32>())
-    }
-
-    fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
-        Ok(value.get().to_le_bytes())
-    }
-
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
-        let array: Self::Bytes<'_> = bytes.try_into().map_err(|_| {
-            CodecErr::new(
-                CodecPhase::View,
-                format!(
-                    "expected {} bytes, got {}",
-                    core::mem::size_of::<u32>(),
-                    bytes.len(),
-                ),
-            )
-        })?;
-        let value = u32::from_le_bytes(array);
-
-        NonZeroU32::new(value).ok_or_else(|| {
-            CodecErr::new(CodecPhase::View, "expected a non-zero u32 value".to_owned())
-        })
-    }
-
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
-        Ok(view)
-    }
-}
-
-unsafe impl RkyvAdmitted for NonZeroU32 {
-    const SCHEMA: &'static Schema = &Schema::Leaf("nonzero_u32");
-
-    const STRUCTURE_CHECK: () = {};
-}
-
-const _: () = assert_admitted::<NonZeroU32>();
-
-native_archived_order!(NonZeroU32, |left, right| {
-    left.to_native().cmp(&right.to_native())
-});
-
-impl Storable for NonZeroU64 {
-    const SCHEMA: &'static Schema = <Self as RkyvAdmitted>::SCHEMA;
-    type Input = NonZeroU64;
-    type Owned = NonZeroU64;
-    type View<'a> = NonZeroU64;
-    type Bytes<'a> = [u8; core::mem::size_of::<u64>()];
-
-    fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
-        left.get().cmp(&right.get())
-    }
-
-    fn fixed_width() -> Option<usize> {
-        Some(core::mem::size_of::<u64>())
-    }
-
-    fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
-        Ok(value.get().to_le_bytes())
-    }
-
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
-        let array: Self::Bytes<'_> = bytes.try_into().map_err(|_| {
-            CodecErr::new(
-                CodecPhase::View,
-                format!(
-                    "expected {} bytes, got {}",
-                    core::mem::size_of::<u64>(),
-                    bytes.len(),
-                ),
-            )
-        })?;
-        let value = u64::from_le_bytes(array);
-
-        NonZeroU64::new(value).ok_or_else(|| {
-            CodecErr::new(CodecPhase::View, "expected a non-zero u64 value".to_owned())
-        })
-    }
-
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
-        Ok(view)
-    }
-}
-
-unsafe impl RkyvAdmitted for NonZeroU64 {
-    const SCHEMA: &'static Schema = &Schema::Leaf("nonzero_u64");
-
-    const STRUCTURE_CHECK: () = {};
-}
-
-const _: () = assert_admitted::<NonZeroU64>();
-
-native_archived_order!(NonZeroU64, |left, right| {
-    left.to_native().cmp(&right.to_native())
-});
-
-impl Storable for NonZeroU128 {
-    const SCHEMA: &'static Schema = <Self as RkyvAdmitted>::SCHEMA;
-    type Input = NonZeroU128;
-    type Owned = NonZeroU128;
-    type View<'a> = NonZeroU128;
-    type Bytes<'a> = [u8; core::mem::size_of::<u128>()];
-
-    fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
-        left.get().cmp(&right.get())
-    }
-
-    fn fixed_width() -> Option<usize> {
-        Some(core::mem::size_of::<u128>())
-    }
-
-    fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
-        Ok(value.get().to_le_bytes())
-    }
-
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
-        let array: Self::Bytes<'_> = bytes.try_into().map_err(|_| {
-            CodecErr::new(
-                CodecPhase::View,
-                format!(
-                    "expected {} bytes, got {}",
-                    core::mem::size_of::<u128>(),
-                    bytes.len(),
-                ),
-            )
-        })?;
-        let value = u128::from_le_bytes(array);
-
-        NonZeroU128::new(value).ok_or_else(|| {
-            CodecErr::new(
-                CodecPhase::View,
-                "expected a non-zero u128 value".to_owned(),
-            )
-        })
-    }
-
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
-        Ok(view)
-    }
-}
-
-unsafe impl RkyvAdmitted for NonZeroU128 {
-    const SCHEMA: &'static Schema = &Schema::Leaf("nonzero_u128");
-
-    const STRUCTURE_CHECK: () = {};
-}
-
-const _: () = assert_admitted::<NonZeroU128>();
-
-native_archived_order!(NonZeroU128, |left, right| {
-    left.to_native().cmp(&right.to_native())
-});
-
-impl Storable for NonZeroI8 {
-    const SCHEMA: &'static Schema = <Self as RkyvAdmitted>::SCHEMA;
-    type Input = NonZeroI8;
-    type Owned = NonZeroI8;
-    type View<'a> = NonZeroI8;
-    type Bytes<'a> = [u8; core::mem::size_of::<i8>()];
-
-    fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
-        left.get().cmp(&right.get())
-    }
-
-    fn fixed_width() -> Option<usize> {
-        Some(core::mem::size_of::<i8>())
-    }
-
-    fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
-        Ok(value.get().to_le_bytes())
-    }
-
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
-        let array: Self::Bytes<'_> = bytes.try_into().map_err(|_| {
-            CodecErr::new(
-                CodecPhase::View,
-                format!(
-                    "expected {} bytes, got {}",
-                    core::mem::size_of::<i8>(),
-                    bytes.len(),
-                ),
-            )
-        })?;
-        let value = i8::from_le_bytes(array);
-
-        NonZeroI8::new(value).ok_or_else(|| {
-            CodecErr::new(CodecPhase::View, "expected a non-zero i8 value".to_owned())
-        })
-    }
-
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
-        Ok(view)
-    }
-}
-
-unsafe impl RkyvAdmitted for NonZeroI8 {
-    const SCHEMA: &'static Schema = &Schema::Leaf("nonzero_i8");
-
-    const STRUCTURE_CHECK: () = {};
-}
-
-const _: () = assert_admitted::<NonZeroI8>();
-
-native_archived_order!(NonZeroI8, |left, right| left.cmp(right));
-
-impl Storable for NonZeroI16 {
-    const SCHEMA: &'static Schema = <Self as RkyvAdmitted>::SCHEMA;
-    type Input = NonZeroI16;
-    type Owned = NonZeroI16;
-    type View<'a> = NonZeroI16;
-    type Bytes<'a> = [u8; core::mem::size_of::<i16>()];
-
-    fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
-        left.get().cmp(&right.get())
-    }
-
-    fn fixed_width() -> Option<usize> {
-        Some(core::mem::size_of::<i16>())
-    }
-
-    fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
-        Ok(value.get().to_le_bytes())
-    }
-
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
-        let array: Self::Bytes<'_> = bytes.try_into().map_err(|_| {
-            CodecErr::new(
-                CodecPhase::View,
-                format!(
-                    "expected {} bytes, got {}",
-                    core::mem::size_of::<i16>(),
-                    bytes.len(),
-                ),
-            )
-        })?;
-        let value = i16::from_le_bytes(array);
-
-        NonZeroI16::new(value).ok_or_else(|| {
-            CodecErr::new(CodecPhase::View, "expected a non-zero i16 value".to_owned())
-        })
-    }
-
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
-        Ok(view)
-    }
-}
-
-unsafe impl RkyvAdmitted for NonZeroI16 {
-    const SCHEMA: &'static Schema = &Schema::Leaf("nonzero_i16");
-
-    const STRUCTURE_CHECK: () = {};
-}
-
-const _: () = assert_admitted::<NonZeroI16>();
-
-native_archived_order!(NonZeroI16, |left, right| {
-    left.to_native().cmp(&right.to_native())
-});
-
-impl Storable for NonZeroI32 {
-    const SCHEMA: &'static Schema = <Self as RkyvAdmitted>::SCHEMA;
-    type Input = NonZeroI32;
-    type Owned = NonZeroI32;
-    type View<'a> = NonZeroI32;
-    type Bytes<'a> = [u8; core::mem::size_of::<i32>()];
-
-    fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
-        left.get().cmp(&right.get())
-    }
-
-    fn fixed_width() -> Option<usize> {
-        Some(core::mem::size_of::<i32>())
-    }
-
-    fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
-        Ok(value.get().to_le_bytes())
-    }
-
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
-        let array: Self::Bytes<'_> = bytes.try_into().map_err(|_| {
-            CodecErr::new(
-                CodecPhase::View,
-                format!(
-                    "expected {} bytes, got {}",
-                    core::mem::size_of::<i32>(),
-                    bytes.len(),
-                ),
-            )
-        })?;
-        let value = i32::from_le_bytes(array);
-
-        NonZeroI32::new(value).ok_or_else(|| {
-            CodecErr::new(CodecPhase::View, "expected a non-zero i32 value".to_owned())
-        })
-    }
-
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
-        Ok(view)
-    }
-}
-
-unsafe impl RkyvAdmitted for NonZeroI32 {
-    const SCHEMA: &'static Schema = &Schema::Leaf("nonzero_i32");
-
-    const STRUCTURE_CHECK: () = {};
-}
-
-const _: () = assert_admitted::<NonZeroI32>();
-
-native_archived_order!(NonZeroI32, |left, right| {
-    left.to_native().cmp(&right.to_native())
-});
-
-impl Storable for NonZeroI64 {
-    const SCHEMA: &'static Schema = <Self as RkyvAdmitted>::SCHEMA;
-    type Input = NonZeroI64;
-    type Owned = NonZeroI64;
-    type View<'a> = NonZeroI64;
-    type Bytes<'a> = [u8; core::mem::size_of::<i64>()];
-
-    fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
-        left.get().cmp(&right.get())
-    }
-
-    fn fixed_width() -> Option<usize> {
-        Some(core::mem::size_of::<i64>())
-    }
-
-    fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
-        Ok(value.get().to_le_bytes())
-    }
-
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
-        let array: Self::Bytes<'_> = bytes.try_into().map_err(|_| {
-            CodecErr::new(
-                CodecPhase::View,
-                format!(
-                    "expected {} bytes, got {}",
-                    core::mem::size_of::<i64>(),
-                    bytes.len(),
-                ),
-            )
-        })?;
-        let value = i64::from_le_bytes(array);
-
-        NonZeroI64::new(value).ok_or_else(|| {
-            CodecErr::new(CodecPhase::View, "expected a non-zero i64 value".to_owned())
-        })
-    }
-
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
-        Ok(view)
-    }
-}
-
-unsafe impl RkyvAdmitted for NonZeroI64 {
-    const SCHEMA: &'static Schema = &Schema::Leaf("nonzero_i64");
-
-    const STRUCTURE_CHECK: () = {};
-}
-
-const _: () = assert_admitted::<NonZeroI64>();
-
-native_archived_order!(NonZeroI64, |left, right| {
-    left.to_native().cmp(&right.to_native())
-});
-
-impl Storable for NonZeroI128 {
-    const SCHEMA: &'static Schema = <Self as RkyvAdmitted>::SCHEMA;
-    type Input = NonZeroI128;
-    type Owned = NonZeroI128;
-    type View<'a> = NonZeroI128;
-    type Bytes<'a> = [u8; core::mem::size_of::<i128>()];
-
-    fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
-        left.get().cmp(&right.get())
-    }
-
-    fn fixed_width() -> Option<usize> {
-        Some(core::mem::size_of::<i128>())
-    }
-
-    fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
-        Ok(value.get().to_le_bytes())
-    }
-
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
-        let array: Self::Bytes<'_> = bytes.try_into().map_err(|_| {
-            CodecErr::new(
-                CodecPhase::View,
-                format!(
-                    "expected {} bytes, got {}",
-                    core::mem::size_of::<i128>(),
-                    bytes.len(),
-                ),
-            )
-        })?;
-        let value = i128::from_le_bytes(array);
-
-        NonZeroI128::new(value).ok_or_else(|| {
-            CodecErr::new(
-                CodecPhase::View,
-                "expected a non-zero i128 value".to_owned(),
-            )
-        })
-    }
-
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
-        Ok(view)
-    }
-}
-
-unsafe impl RkyvAdmitted for NonZeroI128 {
-    const SCHEMA: &'static Schema = &Schema::Leaf("nonzero_i128");
-
-    const STRUCTURE_CHECK: () = {};
-}
-
-const _: () = assert_admitted::<NonZeroI128>();
-
-native_archived_order!(NonZeroI128, |left, right| {
-    left.to_native().cmp(&right.to_native())
-});
+// The schema tokens are explicit because they are persistent identities.
+// One-byte archived integers compare directly; wider archived integers first
+// convert from their archived endian representation.
+native_nonzero!(
+    (NonZeroU8, u8, "nonzero_u8", direct),
+    (NonZeroU16, u16, "nonzero_u16", to_native),
+    (NonZeroU32, u32, "nonzero_u32", to_native),
+    (NonZeroU64, u64, "nonzero_u64", to_native),
+    (NonZeroU128, u128, "nonzero_u128", to_native),
+    (NonZeroI8, i8, "nonzero_i8", direct),
+    (NonZeroI16, i16, "nonzero_i16", to_native),
+    (NonZeroI32, i32, "nonzero_i32", to_native),
+    (NonZeroI64, i64, "nonzero_i64", to_native),
+    (NonZeroI128, i128, "nonzero_i128", to_native),
+);
 
 // Vec<u8> and [u8] are stored as raw byte strings. The difference between
 // them is only the input ownership.

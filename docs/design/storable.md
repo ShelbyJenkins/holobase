@@ -73,25 +73,7 @@ However, types *anywhere* in the archived graph must implement `RkyvAdmitted`. T
 
 Writes cannot be zero-copy because redb copies inserted bytes into its own pages, and archived values must first serialize into a separate buffer; avoiding that copy would require a reserve-based write path with the exact serialized length known up front.
 
-# Native storage formats
-
-Project-owned encodings are used for 'native' types rather than redb's or rkyv's implementation. Redb's are owned, and rkyv's are more complex. This keeps reads borrowed and makes the persistent byte format explicit.
-
-redb implements `Value` for a handful of rust types including both `String` and `&str`. If we were to rely on redb's implementation for these types, guarenting zero-copy reads would be impossible as `from_bytes` allocates and returns the owned version stored.
-
-Instead, eith may serve both an owned type and its borrowed counterpart: `String` and `str` both use UTF-8 bytes, both read as a borrowed string slice, and both materialize as `String`.
-
-`Storable` is implemented for a selection of types that roughly matches redb's `Value` implementations:
-- `u8`, `u16`, `u32`, `u64`, and `u128`
-- `i8`, `i16`, `i32`, `i64`, and `i128`
-- `bool`
-- `char`
-- `()`
-- `String` and `str`
-- `[u8; N]` fixed byte arrays
-- `f32` and `f64`
-
-All of these(except floats) are also usable as a key. These implementations are mostly the same as redb's implementation. 
+ 
 
 # Nominal newtypes with transparent encoding
 
@@ -167,80 +149,7 @@ renaming its wrapper changes storage identity.
 
 Named fields, variant names, and their order *are* present. They preserve logical meaning when two components have the same representation. Their order is declaration order, not alphabetical order.
 
-# Storage schema grammar
-
-The structural schema is rendered into a stable, injective grammar. Every
-composite shape occupies one balanced delimited group. Leaf tokens and Rust
-identifiers are non-empty and may not contain grammar characters. The payload
-grammar reserves `!`, `(`, `)`, `?`, `;`, `,`, `:`, `<`, `>`, `[`, `]`, and
-`|`. The storage ID envelope additionally reserves `{` and `}`.
-
-- a leaf is its project-owned structural token, such as `u64`, `bool`, or
-  `string`;
-- a nominal newtype is `!name(inner)`;
-- a list is `(element)`;
-- an optional value is `?(inner)`;
-- a fixed array is `(element;length)`;
-- a tuple is `(first,second)`, with `(only,)` for a one-element tuple;
-- named fields form one `<...>` group containing `(name:schema)` entries in
-  declaration order, separated by commas;
-- enum variants are enclosed in `[]`, separated by `|`, and contain the variant
-  name followed by the payload schema.
-
-The empty identities remain distinct:
-
-| Declared shape | Schema shape | Render |
-| --- | --- | --- |
-| unit or empty named struct, or an empty named variant, such as `struct S;`, `struct S {}`, or `A {}` | `Fields(&[])` | `<>` |
-| native `()` or a unit variant, such as `A` | `Leaf("unit")` | `unit` |
-| zero-field unnamed struct or variant, such as `struct S();` or `A()` | `Tuple(&[])` | `()` |
-| enum with no variants | `Variants(&[])` | `[]` |
-
-The derive preserves the distinction between unit syntax and zero-field unnamed
-syntax. `struct S;` therefore has the field-set identity `<>`, while
-`struct S();` has the tuple identity `()`. Likewise, `A` has payload `unit` and
-`A()` has payload `()`.
-
-The tuple floor admits arities one through twelve, including `(T,)`, only for
-nested archived positions. It deliberately has no arity-zero floor impl because
-native `()` already owns the unit identity and zero-field unnamed declaration
-shapes are emitted directly by the derive. Bare tuples do not implement
-`Storable` and cannot be used directly as key or value columns. This restriction
-applies to bare Rust tuple types, not tuple structs generated as archived roots.
-Root tuple support is deferred because variable-width elements require a
-project-owned framed encoding and a root identity distinct from the
-archived-field tuple shape.
-
-For example:
-
-```rust
-struct MyStruct {
-    time: u64,
-    other: String,
-}
-```
-
-has the structural schema:
-
-```text
-<(time:u64),(other:string)>
-```
-
-and:
-
-```rust
-struct Mine {
-    name: String,
-    my_struct: MyStruct,
-}
-```
-
-has:
-
-```text
-<(name:string),(my_struct:<(time:u64),(other:string)>)>
-```
-
+ 
 # redb feature incompatibility
 
 Because redb receives opaque bytes rather than logical values, APIs that operate inside redb on decoded values require a logical adapter.
