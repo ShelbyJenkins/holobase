@@ -19,10 +19,7 @@ const FAIL_CASES: &[(&str, &[(&str, usize)])] = &[
     (
         "fail_helper_ownership",
         &[
-            (
-                "`#[redbdber(...)]` helpers are interpreted only by `#[redbdber]`",
-                3,
-            ),
+            ("`#[derive(RkyvAdmitted)]` has been retired", 3),
             (
                 "`#[redbdber(newtype)]` delegates schema and ordering and does not accept helpers",
                 2,
@@ -66,9 +63,38 @@ const FAIL_CASES: &[(&str, &[(&str, usize)])] = &[
     (
         "fail_macro_modes",
         &[
-            ("`#[redbdber]` accepts no argument or `newtype`", 1),
+            ("unknown `redbdber` mode", 1),
             ("duplicate `newtype` mode", 1),
+            ("duplicate `admitted` mode", 1),
+            ("conflicting `redbdber` modes", 1),
+            (
+                "trailing punctuation is not accepted in `#[redbdber(...)]`",
+                2,
+            ),
         ],
+    ),
+    (
+        "fail_unsupported_shapes",
+        &[
+            ("explicit enum discriminants are not supported", 1),
+            ("enum `repr` attributes are not supported", 1),
+            ("conditional members are not supported", 7),
+            ("custom `#[rkyv(...)]` attributes are not supported", 1),
+            ("#[repr(packed)] is not supported", 4),
+        ],
+    ),
+    (
+        "fail_removed_derive",
+        &[("`#[derive(RkyvAdmitted)]` has been retired", 1)],
+    ),
+    ("fail_clean_item", &[("unknown `redbdber` mode", 1)]),
+    (
+        "fail_local_newtype",
+        &[("cannot find type `Id` in module `self`", 2)],
+    ),
+    (
+        "fail_unsupported_item",
+        &[("expected one of: `struct`, `enum`, `union`", 1)],
     ),
     (
         "fail_newtype_shapes",
@@ -135,10 +161,18 @@ fn redbdber_attribute_compile_fail_ui() {
             );
         }
 
-        if *case == "fail_helper_ownership" {
+        if matches!(*case, "fail_helper_ownership" | "fail_unsupported_shapes") {
             assert!(
-                !stderr.contains("cannot find attribute `redbdber`"),
+                !stderr.contains("cannot find attribute"),
                 "helper-ownership case `{case}` leaked rustc's unknown-attribute diagnostic\n{}",
+                command_output(&output),
+            );
+        }
+
+        if matches!(*case, "fail_clean_item" | "fail_unsupported_item") {
+            assert!(
+                !stderr.contains("cannot find type"),
+                "clean-item case `{case}` dropped the annotated type after a macro error\n{}",
                 command_output(&output),
             );
         }

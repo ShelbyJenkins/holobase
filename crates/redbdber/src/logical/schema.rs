@@ -45,6 +45,41 @@ pub struct SchemaEntry {
 }
 
 impl Schema {
+    /// Validates every text component before this schema becomes persistent.
+    ///
+    /// This is a `const` operation so generated schemas fail at their eager
+    /// admission witnesses instead of reaching table creation at runtime.
+    #[doc(hidden)]
+    pub const fn validate(&self) {
+        match self {
+            Self::Newtype(name, inner) => {
+                validate_newtype_name(name);
+                inner.validate();
+            }
+            Self::Leaf(token) => validate_leaf(token),
+            Self::Boxed(inner)
+            | Self::Sequence(inner)
+            | Self::Optional(inner)
+            | Self::Payload(inner) => inner.validate(),
+            Self::Array(_, inner) | Self::Order(_, inner) => inner.validate(),
+            Self::Tuple(elements) => {
+                let mut index = 0;
+                while index < elements.len() {
+                    elements[index].validate();
+                    index += 1;
+                }
+            }
+            Self::Fields(entries) | Self::Variants(entries) => {
+                let mut index = 0;
+                while index < entries.len() {
+                    validate_entry_name(entries[index].name);
+                    entries[index].schema.validate();
+                    index += 1;
+                }
+            }
+        }
+    }
+
     /// Renders this schema as the persistent payload for its owning ID.
     ///
     /// Every composite construct renders as one balanced delimited group.
@@ -53,17 +88,26 @@ impl Schema {
     /// `]`, and `|`; the `box`, `order`, and `payload` tokens and ID envelopes
     /// are also reserved.
     pub fn render(&self) -> String {
+        self.validate();
+        self.render_validated()
+    }
+
+    fn render_validated(&self) -> String {
         match self {
-            Self::Newtype(name, inner) => format!("!{name}({})", inner.render()),
+            Self::Newtype(name, inner) => {
+                format!("!{name}({})", inner.render_validated())
+            }
             Self::Leaf(token) => (*token).to_owned(),
-            Self::Boxed(inner) => format!("box({})", inner.render()),
-            Self::Sequence(inner) => format!("({})", inner.render()),
-            Self::Optional(inner) => format!("?({})", inner.render()),
-            Self::Array(length, inner) => format!("({};{})", inner.render(), length),
+            Self::Boxed(inner) => format!("box({})", inner.render_validated()),
+            Self::Sequence(inner) => format!("({})", inner.render_validated()),
+            Self::Optional(inner) => format!("?({})", inner.render_validated()),
+            Self::Array(length, inner) => {
+                format!("({};{})", inner.render_validated(), length)
+            }
             Self::Tuple(elements) => {
                 let inner = elements
                     .iter()
-                    .map(|element| element.render())
+                    .map(|element| element.render_validated())
                     .collect::<Vec<_>>()
                     .join(",");
 
@@ -77,7 +121,9 @@ impl Schema {
                 "<{}>",
                 entries
                     .iter()
-                    .map(|entry| format!("({}:{})", entry.name, entry.schema.render()))
+                    .map(|entry| {
+                        format!("({}:{})", entry.name, entry.schema.render_validated())
+                    })
                     .collect::<Vec<_>>()
                     .join(",")
             ),
@@ -85,14 +131,206 @@ impl Schema {
                 "[{}]",
                 entries
                     .iter()
-                    .map(|entry| format!("{}:{}", entry.name, entry.schema.render()))
+                    .map(|entry| { format!("{}:{}", entry.name, entry.schema.render_validated()) })
                     .collect::<Vec<_>>()
                     .join("|")
             ),
             Self::Order(position, inner) => {
-                format!("order({position},{})", inner.render())
+                format!("order({position},{})", inner.render_validated())
             }
-            Self::Payload(inner) => format!("payload({})", inner.render()),
+            Self::Payload(inner) => format!("payload({})", inner.render_validated()),
         }
     }
+}
+
+const fn validate_leaf(token: &str) {
+    validate_text(token, "schema leaf token");
+
+    let bytes = token.as_bytes();
+    let is_box = bytes.len() == 3 && bytes[0] == b'b' && bytes[1] == b'o' && bytes[2] == b'x';
+    let is_order = bytes.len() == 5
+        && bytes[0] == b'o'
+        && bytes[1] == b'r'
+        && bytes[2] == b'd'
+        && bytes[3] == b'e'
+        && bytes[4] == b'r';
+    let is_payload = bytes.len() == 7
+        && bytes[0] == b'p'
+        && bytes[1] == b'a'
+        && bytes[2] == b'y'
+        && bytes[3] == b'l'
+        && bytes[4] == b'o'
+        && bytes[5] == b'a'
+        && bytes[6] == b'd';
+
+    if is_box || is_order || is_payload {
+        ::const_panic::concat_panic!(
+            "\nschema leaf token is reserved by the schema grammar",
+            "\ntoken: ",
+            token,
+        );
+    }
+}
+
+const fn validate_entry_name(name: &str) {
+    validate_text(name, "schema field or variant name");
+}
+
+const fn validate_text(text: &str, description: &str) {
+    let bytes = text.as_bytes();
+    if bytes.is_empty() {
+        ::const_panic::concat_panic!("\n", description, " must not be empty");
+    }
+
+    let mut index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if is_schema_delimiter(byte) || byte == b'#' {
+            ::const_panic::concat_panic!(
+                "\n",
+                description,
+                " contains a reserved schema character",
+                "\nvalue: ",
+                text,
+                "\nbyte index: ",
+                index,
+                "\nbyte: ",
+                byte,
+            );
+        }
+
+        let (character, width) = decode_utf8(bytes, index);
+        if is_whitespace_or_control(character) {
+            ::const_panic::concat_panic!(
+                "\n",
+                description,
+                " contains whitespace or a control character",
+                "\nvalue: ",
+                text,
+                "\nbyte index: ",
+                index,
+            );
+        }
+        index += width;
+    }
+}
+
+const fn validate_newtype_name(name: &str) {
+    let bytes = name.as_bytes();
+    if bytes.is_empty() {
+        ::const_panic::concat_panic!("\nschema newtype name must not be empty");
+    }
+
+    let mut index = 0;
+    let mut segment_start = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte == b':' {
+            if index == segment_start || index + 1 >= bytes.len() || bytes[index + 1] != b':' {
+                ::const_panic::concat_panic!(
+                    "\nschema newtype name must use '::' between non-empty path segments",
+                    "\nname: ",
+                    name,
+                    "\nbyte index: ",
+                    index,
+                );
+            }
+
+            index += 2;
+            segment_start = index;
+            if segment_start == bytes.len() {
+                ::const_panic::concat_panic!(
+                    "\nschema newtype name must not end with '::'",
+                    "\nname: ",
+                    name,
+                );
+            }
+            continue;
+        }
+
+        if is_schema_delimiter_other_than_colon(byte) || byte == b'#' {
+            ::const_panic::concat_panic!(
+                "\nschema newtype name contains a reserved schema character",
+                "\nname: ",
+                name,
+                "\nbyte index: ",
+                index,
+                "\nbyte: ",
+                byte,
+            );
+        }
+
+        let (character, width) = decode_utf8(bytes, index);
+        if is_whitespace_or_control(character) {
+            ::const_panic::concat_panic!(
+                "\nschema newtype name contains whitespace or a control character",
+                "\nname: ",
+                name,
+                "\nbyte index: ",
+                index,
+            );
+        }
+        index += width;
+    }
+}
+
+const fn is_schema_delimiter(byte: u8) -> bool {
+    matches!(
+        byte,
+        b'!' | b'('
+            | b')'
+            | b'?'
+            | b';'
+            | b','
+            | b':'
+            | b'<'
+            | b'>'
+            | b'['
+            | b']'
+            | b'|'
+            | b'{'
+            | b'}'
+    )
+}
+
+const fn is_schema_delimiter_other_than_colon(byte: u8) -> bool {
+    byte != b':' && is_schema_delimiter(byte)
+}
+
+const fn decode_utf8(bytes: &[u8], index: usize) -> (u32, usize) {
+    let first = bytes[index] as u32;
+    if first < 0x80 {
+        (first, 1)
+    } else if first < 0xe0 {
+        (((first & 0x1f) << 6) | (bytes[index + 1] as u32 & 0x3f), 2)
+    } else if first < 0xf0 {
+        (
+            ((first & 0x0f) << 12)
+                | ((bytes[index + 1] as u32 & 0x3f) << 6)
+                | (bytes[index + 2] as u32 & 0x3f),
+            3,
+        )
+    } else {
+        (
+            ((first & 0x07) << 18)
+                | ((bytes[index + 1] as u32 & 0x3f) << 12)
+                | ((bytes[index + 2] as u32 & 0x3f) << 6)
+                | (bytes[index + 3] as u32 & 0x3f),
+            4,
+        )
+    }
+}
+
+const fn is_whitespace_or_control(character: u32) -> bool {
+    character <= 0x1f
+        || (character >= 0x7f && character <= 0x9f)
+        || character == 0x20
+        || character == 0xa0
+        || character == 0x1680
+        || (character >= 0x2000 && character <= 0x200a)
+        || character == 0x2028
+        || character == 0x2029
+        || character == 0x202f
+        || character == 0x205f
+        || character == 0x3000
 }

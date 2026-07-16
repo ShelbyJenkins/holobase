@@ -1,9 +1,8 @@
 #![allow(dead_code)]
 
-use redbdber::__private::rkyv;
 use redbdber::redbdber;
 
-#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, redbdber::RkyvAdmitted)]
+#[redbdber(admitted)]
 struct AdmissionOnly {
     value: u64,
 }

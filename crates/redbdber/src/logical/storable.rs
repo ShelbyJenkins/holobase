@@ -7,11 +7,11 @@
 //!
 //! [`schema`] owns the schema vocabulary, this module owns root storage and
 //! admission contracts, and [`native`](super::native) owns the audited
-//! foreign-type floor. `#[redbdber]` emits the structural contracts;
-//! `#[derive(RkyvAdmitted)]` emits admission only.
+//! foreign-type floor. `#[redbdber]` emits the structural contracts, while
+//! `#[redbdber(admitted)]` emits controlled admission only.
 //!
 //! Structural roots omit their Rust type name from [`SchemaId`]. Newtype roots
-//! include the wrapper name while encoding exactly the inner root bytes.
+//! include their definition-qualified name while encoding the inner root bytes.
 
 use super::*;
 
@@ -138,9 +138,9 @@ pub trait ArchivedOrd: RkyvAdmitted {
 /// context anywhere `T` is accepted into this path. It checks the archived root
 /// alignment, then evaluates `T::STRUCTURE_CHECK`.
 ///
-/// Derived structs and enums should use `#[derive(RkyvAdmitted)]`. Manual impls
-/// must audit the archived shape and admit every reachable field, element, or
-/// payload type through `STRUCTURE_CHECK`.
+/// Nested structs and enums should use `#[redbdber(admitted)]`. Manual unsafe
+/// impls must audit the archived shape and admit every reachable field, element,
+/// or payload type through `STRUCTURE_CHECK`.
 pub unsafe trait RkyvAdmitted: ::rkyv::Archive<Archived: Sized> + Sized {
     /// Persistent logical shape.
     ///
@@ -158,6 +158,7 @@ pub unsafe trait RkyvAdmitted: ::rkyv::Archive<Archived: Sized> + Sized {
 
 trait RkyvAdmissionGate: RkyvAdmitted {
     const CHECK: () = {
+        <Self as RkyvAdmitted>::SCHEMA.validate();
         let archived_align = ::core::mem::align_of::<::rkyv::Archived<Self>>();
 
         ::const_panic::concat_assert!(
@@ -176,17 +177,19 @@ impl<T: RkyvAdmitted> RkyvAdmissionGate for T {}
 /// Compile-time gate for the direct rkyv path.
 ///
 /// Checks that `Archived<T>` needs only byte alignment, then checks the
-/// reachable structure declared by `T`. The derive emits this gate as an eager
-/// witness and at the archived root codec entry points.
+/// reachable structure declared by `T`. The controlled attributes emit this
+/// gate as an eager witness and at archived root codec entry points.
 pub const fn assert_admitted<T: RkyvAdmitted>() {
     let () = <T as RkyvAdmissionGate>::CHECK;
 }
 
 /// Checks that a derived archived struct has the expected inline layout.
 ///
-/// The derive passes the sum of the archived field sizes. A mismatch means the
-/// derived field list no longer matches the archived struct layout. This check
-/// is for structs, not enums.
+/// The controlled macro passes the sum of the archived field sizes. The check
+/// assumes its generated align-one archived struct has no hidden fields or
+/// padding and fails closed if rustc or rkyv changes that assumption. It is a
+/// canary for inline layout, not proof of the out-of-line archived graph. This
+/// check is for structs, not enums.
 pub const fn assert_archived_size_sum<T: RkyvAdmitted>(field_size_sum: usize) {
     let archived_size = ::core::mem::size_of::<::rkyv::Archived<T>>();
     ::const_panic::concat_assert!(
@@ -212,8 +215,28 @@ pub const fn assert_archived_size_sum<T: RkyvAdmitted>(field_size_sum: usize) {
 /// and redb already implements `Value` for the native types). It also keeps
 /// redb's infallible, eager `from_bytes` a no-op so that all real decoding
 /// happens in the logical layer, where errors have somewhere to go.
-#[doc(hidden)]
-pub struct ValueBytes<S: Storable + ?Sized>(PhantomData<fn() -> *const S>);
+pub(crate) struct ValueBytes<S: Storable + ?Sized>(PhantomData<fn() -> *const S>);
+
+impl<S: Storable + ?Sized> ValueBytes<S> {
+    pub(crate) fn encode<'a>(value: &'a S::Input) -> Result<S::Bytes<'a>, CodecErr> {
+        let bytes = S::bytes(value)?;
+
+        if let Some(expected_width) = S::fixed_width() {
+            let actual_width = bytes.as_ref().len();
+            if actual_width != expected_width {
+                return Err(CodecErr::new(
+                    CodecPhase::Bytes,
+                    format!(
+                        "encoded byte length {actual_width} does not match fixed width \
+                         {expected_width}"
+                    ),
+                ));
+            }
+        }
+
+        Ok(bytes)
+    }
+}
 
 impl<S: Storable + ?Sized> core::fmt::Debug for ValueBytes<S> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -250,14 +273,36 @@ impl<S: Storable + ?Sized> ::redb::Value for ValueBytes<S> {
     }
 
     fn type_name() -> ::redb::TypeName {
+        S::SCHEMA.validate();
         ::redb::TypeName::new(&SchemaId::new(S::SCHEMA.render()).encoded())
     }
 }
 
 impl<S: Storable + ?Sized> ::redb::Key for ValueBytes<S> {
     fn compare(left: &[u8], right: &[u8]) -> ::core::cmp::Ordering {
+        // redb can supply disk-derived bytes and its comparator has no error
+        // channel, so both roots are fully validated before comparison.
         S::cmp_view(&S::view_or_panic(left), &S::view_or_panic(right))
     }
+}
+
+/// A malformed redb type-name envelope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum SchemaIdParseErr {
+    #[error("type name contains no ID envelope")]
+    Empty,
+    #[error("type name contains data before its ID envelope")]
+    MissingOpeningBrace,
+    #[error("type name has an unclosed ID envelope or trailing data")]
+    MissingClosingBrace,
+    #[error("type name contains nested or repeated ID envelopes")]
+    NestedOrRepeatedEnvelope,
+    #[error("type name ID envelope has no ':' delimiter")]
+    MissingDelimiter,
+    #[error("type name ID envelope has an empty key")]
+    EmptyKey,
+    #[error("type name ID envelope has an empty payload")]
+    EmptyPayload,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -282,8 +327,8 @@ impl SchemaId {
         let encoded = format!("{{{}{}}}", Self::KEY, &self.0);
 
         debug_assert_eq!(
-            Self::try_from_encoded(&encoded).as_ref(),
-            Some(self),
+            Self::try_from_encoded(&encoded),
+            Ok(Some(self.clone())),
             "freshly encoded schema id must round-trip through the canonical envelope parser"
         );
 
@@ -294,37 +339,119 @@ impl SchemaId {
     ///
     /// A syntactically valid envelope with another key returns `None`. Empty or
     /// malformed input, surrounding data, nested braces, and additional
-    /// segments are invariant violations and panic.
-    #[track_caller]
-    pub fn try_from_encoded(type_name: &str) -> Option<Self> {
+    /// segments return a parse error.
+    pub fn try_from_encoded(type_name: &str) -> Result<Option<Self>, SchemaIdParseErr> {
         if type_name.is_empty() {
-            panic!("type name contains no id segment");
+            return Err(SchemaIdParseErr::Empty);
         }
 
         let Some(segment) = type_name.strip_prefix('{') else {
-            panic!("type name contains data outside its id segment");
+            return Err(SchemaIdParseErr::MissingOpeningBrace);
         };
         let Some(segment) = segment.strip_suffix('}') else {
-            panic!("type name contains an unclosed id segment or trailing data");
+            return Err(SchemaIdParseErr::MissingClosingBrace);
         };
         if segment.contains('{') || segment.contains('}') {
-            panic!("type name contains nested or additional id segments");
+            return Err(SchemaIdParseErr::NestedOrRepeatedEnvelope);
         }
 
         let Some((key, payload)) = segment.split_once(':') else {
-            panic!("type name contains an id segment without a ':' delimiter");
+            return Err(SchemaIdParseErr::MissingDelimiter);
         };
         if key.is_empty() {
-            panic!("type name contains an id segment with an empty key");
+            return Err(SchemaIdParseErr::EmptyKey);
         }
         if payload.is_empty() {
-            panic!("type name contains an id segment with an empty payload");
+            return Err(SchemaIdParseErr::EmptyPayload);
         }
 
         if key != Self::KEY.trim_end_matches(':') {
-            return None;
+            return Ok(None);
         }
 
-        Some(Self::new(payload.to_owned()))
+        Ok(Some(Self(payload.to_owned())))
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct InvalidSchema;
+
+    impl Storable for InvalidSchema {
+        const SCHEMA: &'static Schema = &Schema::Leaf("box(u8)");
+
+        type Input = ();
+        type Owned = ();
+        type View<'a> = ();
+        type Bytes<'a> = &'a [u8];
+
+        fn cmp_view(_: &Self::View<'_>, _: &Self::View<'_>) -> core::cmp::Ordering {
+            core::cmp::Ordering::Equal
+        }
+
+        fn bytes(_: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
+            Ok(&[])
+        }
+
+        fn view(_: &[u8]) -> Result<Self::View<'_>, CodecErr> {
+            Ok(())
+        }
+
+        fn to_owned(_: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
+            Ok(())
+        }
+    }
+
+    struct WrongWidth;
+
+    impl Storable for WrongWidth {
+        const SCHEMA: &'static Schema = &Schema::Leaf("wrong_width_fixture");
+
+        type Input = ();
+        type Owned = ();
+        type View<'a> = ();
+        type Bytes<'a> = &'a [u8];
+
+        fn cmp_view(_: &Self::View<'_>, _: &Self::View<'_>) -> core::cmp::Ordering {
+            core::cmp::Ordering::Equal
+        }
+
+        fn fixed_width() -> Option<usize> {
+            Some(1)
+        }
+
+        fn bytes(_: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
+            Ok(&[0, 1])
+        }
+
+        fn view(_: &[u8]) -> Result<Self::View<'_>, CodecErr> {
+            Ok(())
+        }
+
+        fn to_owned(_: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn manual_invalid_schema_cannot_reach_a_redb_type_name() {
+        assert!(
+            std::panic::catch_unwind(|| {
+                <ValueBytes<InvalidSchema> as ::redb::Value>::type_name()
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn adapter_rejects_a_manual_fixed_width_mismatch() {
+        let error = ValueBytes::<WrongWidth>::encode(&()).unwrap_err();
+
+        assert_eq!(error.phase, CodecPhase::Bytes);
+        assert_eq!(
+            error.message,
+            "encoded byte length 2 does not match fixed width 1"
+        );
     }
 }

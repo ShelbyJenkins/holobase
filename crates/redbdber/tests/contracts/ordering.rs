@@ -11,10 +11,7 @@ use core::{
         NonZeroU32, NonZeroU64, NonZeroU128,
     },
 };
-use redbdber::{
-    logical::{Storable, ValueBytes},
-    redbdber,
-};
+use redbdber::{logical::Storable, redbdber};
 
 #[redbdber]
 struct DeclaredFields {
@@ -148,10 +145,12 @@ struct BoxedFieldWithAllocationNoise {
 }
 
 fn compare<T: Storable<Input = T>>(left: &T, right: &T) -> Ordering {
-    let left = T::bytes(left).unwrap();
-    let right = T::bytes(right).unwrap();
+    let left_bytes = T::bytes(left).unwrap();
+    let right_bytes = T::bytes(right).unwrap();
+    let left = T::view(left_bytes.as_ref()).unwrap();
+    let right = T::view(right_bytes.as_ref()).unwrap();
 
-    <ValueBytes<T> as redb::Key>::compare(left.as_ref(), right.as_ref())
+    T::cmp_view(&left, &right)
 }
 
 macro_rules! assert_nonzero_order_agreement {
@@ -508,13 +507,13 @@ fn raw_byte_slice_roots_compare_lexicographically() {
     ];
 
     for &(left, right, expected) in cases {
+        let left = <[u8] as Storable>::view(left).unwrap();
+        let right = <[u8] as Storable>::view(right).unwrap();
+
+        assert_eq!(<[u8] as Storable>::cmp_view(&left, &right), expected);
         assert_eq!(
-            <ValueBytes<[u8]> as redb::Key>::compare(left, right),
-            expected,
-        );
-        assert_eq!(
-            <ValueBytes<[u8]> as redb::Key>::compare(right, left),
-            expected.reverse(),
+            <[u8] as Storable>::cmp_view(&right, &left),
+            expected.reverse()
         );
     }
 }

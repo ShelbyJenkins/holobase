@@ -389,6 +389,9 @@ impl<K: Storable + ?Sized, V: Storable + ?Sized> TableDefinition<K, V> {
         &self,
         transaction: &'txn ::redb::WriteTransaction,
     ) -> Result<Table<'txn, K, V>, TableErr> {
+        K::SCHEMA.validate();
+        V::SCHEMA.validate();
+
         let inner = transaction
             .open_table(self.redb_definition())
             .map_err(|error| self.open_err(error))?;
@@ -528,6 +531,9 @@ impl<K: Storable + ?Sized, V: Storable + ?Sized> MultimapTableDefinition<K, V> {
         &self,
         transaction: &'txn ::redb::WriteTransaction,
     ) -> Result<MultimapTable<'txn, K, V>, TableErr> {
+        K::SCHEMA.validate();
+        V::SCHEMA.validate();
+
         let inner = transaction
             .open_multimap_table(self.redb_definition())
             .map_err(|error| self.open_err(error))?;
@@ -621,19 +627,19 @@ impl<S: Storable + ?Sized> ValueBytes<S> {
         R: core::ops::RangeBounds<Q>,
     {
         let start = match <R as core::ops::RangeBounds<Q>>::start_bound(range) {
-            core::ops::Bound::Included(key) => core::ops::Bound::Included(S::bytes(
+            core::ops::Bound::Included(key) => core::ops::Bound::Included(Self::encode(
                 <Q as core::borrow::Borrow<S::Input>>::borrow(key),
             )?),
-            core::ops::Bound::Excluded(key) => core::ops::Bound::Excluded(S::bytes(
+            core::ops::Bound::Excluded(key) => core::ops::Bound::Excluded(Self::encode(
                 <Q as core::borrow::Borrow<S::Input>>::borrow(key),
             )?),
             core::ops::Bound::Unbounded => core::ops::Bound::Unbounded,
         };
         let end = match <R as core::ops::RangeBounds<Q>>::end_bound(range) {
-            core::ops::Bound::Included(key) => core::ops::Bound::Included(S::bytes(
+            core::ops::Bound::Included(key) => core::ops::Bound::Included(Self::encode(
                 <Q as core::borrow::Borrow<S::Input>>::borrow(key),
             )?),
-            core::ops::Bound::Excluded(key) => core::ops::Bound::Excluded(S::bytes(
+            core::ops::Bound::Excluded(key) => core::ops::Bound::Excluded(Self::encode(
                 <Q as core::borrow::Borrow<S::Input>>::borrow(key),
             )?),
             core::ops::Bound::Unbounded => core::ops::Bound::Unbounded,
@@ -831,7 +837,7 @@ impl<'txn, K: Storable + ?Sized, V: Storable + ?Sized> Table<'txn, K, V> {
     }
 
     pub fn get(&self, key: &K::Input) -> Result<Option<StorableAccess<'_, V>>, TableErr> {
-        let key = K::bytes(key)?;
+        let key = ValueBytes::<K>::encode(key)?;
         let value = ::redb::ReadableTable::get(&self.inner, key.as_ref())
             .map_err(|error| TableErr::backend("get", error))?;
 
@@ -897,8 +903,8 @@ impl<'txn, K: Storable + ?Sized, V: Storable + ?Sized> Table<'txn, K, V> {
         key: &K::Input,
         value: &V::Input,
     ) -> Result<Option<StorableAccess<'_, V>>, TableErr> {
-        let key = K::bytes(key)?;
-        let value = V::bytes(value)?;
+        let key = ValueBytes::<K>::encode(key)?;
+        let value = ValueBytes::<V>::encode(value)?;
         let previous = self
             .inner
             .insert(key.as_ref(), value.as_ref())
@@ -908,7 +914,7 @@ impl<'txn, K: Storable + ?Sized, V: Storable + ?Sized> Table<'txn, K, V> {
     }
 
     pub fn remove(&mut self, key: &K::Input) -> Result<Option<StorableAccess<'_, V>>, TableErr> {
-        let key = K::bytes(key)?;
+        let key = ValueBytes::<K>::encode(key)?;
         let previous = self
             .inner
             .remove(key.as_ref())
@@ -938,7 +944,7 @@ impl<'txn, K: Storable + ?Sized, V: Storable + ?Sized> MultimapTable<'txn, K, V>
     }
 
     pub fn get(&self, key: &K::Input) -> Result<MultimapValues<'_, V>, TableErr> {
-        let key = K::bytes(key)?;
+        let key = ValueBytes::<K>::encode(key)?;
         let values = ::redb::ReadableMultimapTable::get(&self.inner, key.as_ref())
             .map_err(|error| TableErr::backend("multimap get", error))?;
 
@@ -984,8 +990,8 @@ impl<'txn, K: Storable + ?Sized, V: Storable + ?Sized> MultimapTable<'txn, K, V>
     /// a comparator-equal member already exists; that case is a no-op and does not
     /// replace its payload bytes.
     pub fn insert(&mut self, key: &K::Input, value: &V::Input) -> Result<bool, TableErr> {
-        let key = K::bytes(key)?;
-        let value = V::bytes(value)?;
+        let key = ValueBytes::<K>::encode(key)?;
+        let value = ValueBytes::<V>::encode(value)?;
 
         self.inner
             .insert(key.as_ref(), value.as_ref())
@@ -999,8 +1005,8 @@ impl<'txn, K: Storable + ?Sized, V: Storable + ?Sized> MultimapTable<'txn, K, V>
     /// `false` when none was present. To update payload, remove and reinsert the
     /// replacement in the same write transaction.
     pub fn remove(&mut self, key: &K::Input, value: &V::Input) -> Result<bool, TableErr> {
-        let key = K::bytes(key)?;
-        let value = V::bytes(value)?;
+        let key = ValueBytes::<K>::encode(key)?;
+        let value = ValueBytes::<V>::encode(value)?;
 
         self.inner
             .remove(key.as_ref(), value.as_ref())
@@ -1008,12 +1014,139 @@ impl<'txn, K: Storable + ?Sized, V: Storable + ?Sized> MultimapTable<'txn, K, V>
     }
 
     pub fn remove_all(&mut self, key: &K::Input) -> Result<MultimapValues<'_, V>, TableErr> {
-        let key = K::bytes(key)?;
+        let key = ValueBytes::<K>::encode(key)?;
         let values = self
             .inner
             .remove_all(key.as_ref())
             .map_err(|error| TableErr::backend("multimap remove_all", error))?;
 
         Ok(MultimapValues::new(values))
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::redbdber;
+
+    const TABLE_IDENTITY: TableIdentity = TableIdentity::new("adapter_contract", 1);
+
+    #[redbdber(newtype)]
+    struct OriginalName(u64);
+
+    #[redbdber(newtype)]
+    struct MovedOrRenamed(u64);
+
+    struct InvalidSchema;
+
+    impl Storable for InvalidSchema {
+        const SCHEMA: &'static Schema = &Schema::Leaf("box(u8)");
+
+        type Input = ();
+        type Owned = ();
+        type View<'a> = ();
+        type Bytes<'a> = &'a [u8];
+
+        fn cmp_view(_: &Self::View<'_>, _: &Self::View<'_>) -> core::cmp::Ordering {
+            core::cmp::Ordering::Equal
+        }
+
+        fn bytes(_: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
+            Ok(&[])
+        }
+
+        fn view(_: &[u8]) -> Result<Self::View<'_>, CodecErr> {
+            Ok(())
+        }
+
+        fn to_owned(_: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
+            Ok(())
+        }
+    }
+
+    struct WrongWidth;
+
+    impl Storable for WrongWidth {
+        const SCHEMA: &'static Schema = &Schema::Leaf("wrong_width_table_fixture");
+
+        type Input = ();
+        type Owned = ();
+        type View<'a> = ();
+        type Bytes<'a> = &'a [u8];
+
+        fn cmp_view(_: &Self::View<'_>, _: &Self::View<'_>) -> core::cmp::Ordering {
+            core::cmp::Ordering::Equal
+        }
+
+        fn fixed_width() -> Option<usize> {
+            Some(1)
+        }
+
+        fn bytes(_: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
+            Ok(&[0, 1])
+        }
+
+        fn view(_: &[u8]) -> Result<Self::View<'_>, CodecErr> {
+            Ok(())
+        }
+
+        fn to_owned(_: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
+            Ok(())
+        }
+    }
+
+    fn database() -> ::redb::Database {
+        ::redb::Database::builder()
+            .create_with_backend(::redb::backends::InMemoryBackend::new())
+            .expect("in-memory database creation must succeed")
+    }
+
+    #[test]
+    fn invalid_manual_schema_fails_before_table_creation() {
+        let database = database();
+        let transaction = database.begin_write().unwrap();
+        let definition = TableDefinition::<InvalidSchema, ()>::new(TABLE_IDENTITY);
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            definition.open(&transaction)
+        }));
+
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn wrong_fixed_width_fails_before_redb_receives_the_key() {
+        let database = database();
+        let transaction = database.begin_write().unwrap();
+        let definition = TableDefinition::<WrongWidth, ()>::new(TABLE_IDENTITY);
+        let mut table = definition.open(&transaction).unwrap();
+
+        let error = match table.insert(&(), &()) {
+            Err(TableErr::Codec(error)) => error,
+            Err(error) => panic!("wrong-width key returned the wrong failure: {error}"),
+            Ok(_) => panic!("wrong-width key unexpectedly reached redb"),
+        };
+
+        assert_eq!(error.phase, CodecPhase::Bytes);
+        assert!(table.is_empty().unwrap());
+    }
+
+    #[test]
+    fn moving_or_renaming_a_newtype_causes_table_open_mismatch() {
+        let database = database();
+        let transaction = database.begin_write().unwrap();
+        let original = TableDefinition::<OriginalName, ()>::new(TABLE_IDENTITY);
+
+        {
+            let _table = original.open(&transaction).unwrap();
+        }
+        transaction.commit().unwrap();
+
+        let transaction = database.begin_write().unwrap();
+        let moved = TableDefinition::<MovedOrRenamed, ()>::new(TABLE_IDENTITY);
+        let Err(error) = moved.open(&transaction) else {
+            panic!("renamed newtype unexpectedly opened the existing table");
+        };
+
+        assert!(matches!(error, TableErr::SchemaMismatch { .. }));
     }
 }

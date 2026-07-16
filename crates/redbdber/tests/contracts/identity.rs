@@ -13,7 +13,8 @@ use core::{
     },
 };
 use redbdber::{
-    logical::{RkyvAdmitted, Schema, SchemaEntry, SchemaId, Storable, ValueBytes},
+    logical::table::{TableDefinition, TableIdentity},
+    logical::{RkyvAdmitted, Schema, SchemaEntry, SchemaId, Storable},
     redbdber,
 };
 
@@ -220,6 +221,43 @@ struct ValueId {
     value: u64,
 }
 
+mod first_nominal {
+    use redbdber::redbdber;
+
+    #[redbdber(newtype)]
+    pub struct Id(pub u64);
+}
+
+mod second_nominal {
+    use redbdber::redbdber;
+
+    #[redbdber(newtype)]
+    pub struct Id(pub u64);
+}
+
+mod nominal_reexport {
+    pub use super::first_nominal::Id;
+}
+
+#[redbdber]
+struct RawFieldName {
+    r#type: u8,
+}
+
+#[allow(non_camel_case_types)]
+#[redbdber]
+enum RawVariantName {
+    r#Type,
+}
+
+mod raw_nominal {
+    use redbdber::redbdber;
+
+    #[allow(non_camel_case_types)]
+    #[redbdber(newtype)]
+    pub struct r#type(pub u64);
+}
+
 struct UnrelatedMarkerA;
 struct UnrelatedMarkerB;
 
@@ -245,9 +283,18 @@ struct BoxedU8 {
     value: Box<u8>,
 }
 
+#[redbdber(newtype)]
+struct RawByteBlob(Vec<u8>);
+
+#[redbdber]
+struct ArchivedByteBlob(Vec<u8>);
+
 fn schema_id_of<T: Storable + ?Sized>() -> SchemaId {
-    let type_name = <ValueBytes<T> as redb::Value>::type_name();
-    SchemaId::try_from_encoded(type_name.name()).expect("ValueBytes uses a schema identity")
+    let definition = TableDefinition::<T, ()>::new(TableIdentity::new("schema_probe", 1));
+    let type_name = definition.key_type_name();
+    SchemaId::try_from_encoded(&type_name)
+        .expect("generated type name uses a valid envelope")
+        .expect("generated type name uses a schema identity")
 }
 
 #[test]
@@ -353,6 +400,50 @@ fn logical_schema_renderer_owns_the_persistent_grammar() {
 }
 
 #[test]
+fn invalid_schema_text_is_rejected_before_rendering() {
+    let invalid = [
+        Schema::Leaf(""),
+        Schema::Leaf("box"),
+        Schema::Leaf("box(u8)"),
+        Schema::Leaf("u8,u8"),
+        Schema::Sequence(&Schema::Leaf("")),
+        Schema::Sequence(&Schema::Leaf("u8,u8")),
+        Schema::Newtype("", &Schema::Leaf("u8")),
+        Schema::Newtype("::Id", &Schema::Leaf("u8")),
+        Schema::Newtype("domain::", &Schema::Leaf("u8")),
+        Schema::Newtype("domain::::Id", &Schema::Leaf("u8")),
+        Schema::Newtype("domain:Id", &Schema::Leaf("u8")),
+        Schema::Newtype("domain::r#Id", &Schema::Leaf("u8")),
+        Schema::Fields(&[SchemaEntry {
+            name: "",
+            schema: &Schema::Leaf("u8"),
+        }]),
+        Schema::Fields(&[SchemaEntry {
+            name: "id:value",
+            schema: &Schema::Leaf("u8"),
+        }]),
+        Schema::Variants(&[SchemaEntry {
+            name: "r#Value",
+            schema: &Schema::Leaf("unit"),
+        }]),
+    ];
+
+    for schema in invalid {
+        assert!(
+            std::panic::catch_unwind(|| schema.render()).is_err(),
+            "invalid schema rendered as a persistent identity: {schema:?}"
+        );
+    }
+
+    assert_eq!(Schema::Boxed(&Schema::Leaf("u8")).render(), "box(u8)");
+    assert_eq!(
+        Schema::Tuple(&[&Schema::Leaf("u8"), &Schema::Leaf("u8")]).render(),
+        "(u8,u8)"
+    );
+    assert_eq!(Schema::Tuple(&[]).render(), "()");
+}
+
+#[test]
 fn native_and_container_schemas_use_the_persistent_grammar() {
     for (actual, expected) in [
         (<u8 as Storable>::SCHEMA.render(), "u8"),
@@ -391,6 +482,16 @@ fn native_and_container_schemas_use_the_persistent_grammar() {
     assert_eq!(<(u8,) as RkyvAdmitted>::SCHEMA.render(), "(u8,)");
     assert_eq!(schema_id_of::<[u8]>(), schema_id_of::<Vec<u8>>());
     assert_ne!(schema_id_of::<[u8]>(), schema_id_of::<[u8; 4]>());
+    assert_eq!(schema_id_of::<String>(), schema_id_of::<str>());
+    assert_eq!(
+        <RawByteBlob as Storable>::SCHEMA.render(),
+        "!contracts::identity::RawByteBlob(bytes)"
+    );
+    assert_eq!(<ArchivedByteBlob as Storable>::SCHEMA.render(), "((u8),)");
+    assert_ne!(
+        schema_id_of::<RawByteBlob>(),
+        schema_id_of::<ArchivedByteBlob>()
+    );
 }
 
 #[test]
@@ -572,28 +673,64 @@ fn position_radices_canonicalize_to_decimal_ranks() {
 
 #[test]
 fn newtypes_are_nominal_in_the_unified_schema() {
-    assert_eq!(<UserId as Storable>::SCHEMA.render(), "!UserId(u64)");
+    assert_eq!(
+        <UserId as Storable>::SCHEMA.render(),
+        "!contracts::identity::UserId(u64)"
+    );
     assert_eq!(
         <ExternalUserId as Storable>::SCHEMA.render(),
-        "!ExternalUserId(!UserId(u64))"
+        concat!(
+            "!contracts::identity::ExternalUserId(",
+            "!contracts::identity::UserId(u64))"
+        )
     );
-    assert_eq!(<ValueId as Storable>::SCHEMA.render(), "!ValueId(u64)");
+    assert_eq!(
+        <ValueId as Storable>::SCHEMA.render(),
+        "!contracts::identity::ValueId(u64)"
+    );
+    assert_eq!(
+        <first_nominal::Id as Storable>::SCHEMA.render(),
+        "!contracts::identity::first_nominal::Id(u64)"
+    );
+    assert_eq!(
+        <second_nominal::Id as Storable>::SCHEMA.render(),
+        "!contracts::identity::second_nominal::Id(u64)"
+    );
+    assert_ne!(
+        schema_id_of::<first_nominal::Id>(),
+        schema_id_of::<second_nominal::Id>()
+    );
+    assert_eq!(
+        schema_id_of::<first_nominal::Id>(),
+        schema_id_of::<nominal_reexport::Id>()
+    );
+    assert_eq!(
+        <raw_nominal::r#type as Storable>::SCHEMA.render(),
+        "!contracts::identity::raw_nominal::type(u64)"
+    );
 }
 
 #[test]
-fn value_bytes_uses_the_schema_identity() {
+fn raw_identifiers_are_normalized_in_structural_schemas() {
+    assert_eq!(<RawFieldName as Storable>::SCHEMA.render(), "<(type:u8)>");
+    assert_eq!(<RawVariantName as Storable>::SCHEMA.render(), "[Type:unit]");
+}
+
+#[test]
+fn table_definitions_use_the_schema_identity() {
     let composite = concat!(
         "{SCHEMA_ID:<(id:u64),(cached_score:payload(f32)),",
         "(path:string),(pair:(u8,))>}"
     );
+    let composite_definition =
+        TableDefinition::<Composite, ()>::new(TableIdentity::new("composite", 1));
+    let value_id_definition =
+        TableDefinition::<ValueId, ()>::new(TableIdentity::new("value_id", 1));
 
+    assert_eq!(composite_definition.key_type_name(), composite);
     assert_eq!(
-        <ValueBytes<Composite> as redb::Value>::type_name().name(),
-        composite
-    );
-    assert_eq!(
-        <ValueBytes<ValueId> as redb::Value>::type_name().name(),
-        "{SCHEMA_ID:!ValueId(u64)}"
+        value_id_definition.key_type_name(),
+        "{SCHEMA_ID:!contracts::identity::ValueId(u64)}"
     );
 }
 
@@ -603,10 +740,13 @@ fn schema_id_requires_one_canonical_envelope() {
 
     assert_eq!(schema.encoded(), "{SCHEMA_ID:logical:shape}");
     assert_eq!(
-        SchemaId::try_from_encoded("{SCHEMA_ID:logical:shape}"),
+        SchemaId::try_from_encoded("{SCHEMA_ID:logical:shape}").unwrap(),
         Some(schema.clone())
     );
-    assert_eq!(SchemaId::try_from_encoded("{LEGACY_ID:legacy}"), None);
+    assert_eq!(
+        SchemaId::try_from_encoded("{LEGACY_ID:legacy}").unwrap(),
+        None
+    );
 
     for payload in ["", "{", "}", "before{after", "before}after"] {
         assert!(std::panic::catch_unwind(|| SchemaId::new(payload.to_owned())).is_err());
@@ -627,7 +767,7 @@ fn schema_id_requires_one_canonical_envelope() {
         "{SCHEMA_ID:u8}{FUTURE_ID:value}",
     ] {
         assert!(
-            std::panic::catch_unwind(|| SchemaId::try_from_encoded(type_name)).is_err(),
+            SchemaId::try_from_encoded(type_name).is_err(),
             "SchemaId accepted malformed type name {type_name:?}"
         );
     }

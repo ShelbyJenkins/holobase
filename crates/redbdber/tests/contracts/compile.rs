@@ -12,7 +12,7 @@ use core::{
         NonZeroU32, NonZeroU64, NonZeroU128,
     },
 };
-use redbdber::{__private::rkyv, redbdber};
+use redbdber::redbdber;
 
 #[redbdber]
 struct Parent(u64);
@@ -41,7 +41,7 @@ mod nested {
     }
 }
 
-#[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize, redbdber::RkyvAdmitted)]
+#[redbdber(admitted)]
 struct AdmissionOnly {
     value: u64,
 }
@@ -179,4 +179,79 @@ struct UnrelatedMarker;
 struct UnrelatedMarkerField {
     id: u8,
     marker: PhantomData<UnrelatedMarker>,
+}
+
+#[redbdber]
+struct SelfMarker {
+    marker: PhantomData<Self>,
+}
+
+trait AssociatedMarker {
+    type Marker;
+}
+
+#[redbdber]
+struct QualifiedSelfMarker {
+    marker: PhantomData<<Self as AssociatedMarker>::Marker>,
+}
+
+impl AssociatedMarker for QualifiedSelfMarker {
+    type Marker = u8;
+}
+
+trait AssociatedLength {
+    const LENGTH: usize;
+}
+
+#[redbdber]
+struct ConstSelfMarker {
+    bytes: [u8; Self::LENGTH],
+}
+
+impl AssociatedLength for ConstSelfMarker {
+    const LENGTH: usize = 2;
+}
+
+type __Field0 = u64;
+
+#[redbdber]
+struct ShortStructAliasCollision {
+    field: __Field0,
+}
+
+type __Variant0Field0 = u64;
+
+#[redbdber]
+enum ShortEnumAliasCollision {
+    Value(__Variant0Field0),
+}
+
+#[redbdber]
+enum Archived {
+    Value(u64),
+}
+
+#[allow(non_snake_case)]
+mod __redbdber_archived_ord_Collision {}
+
+#[allow(non_camel_case_types)]
+type __redbdber_archived_ord_Collision_Field0 = ();
+
+#[redbdber]
+struct Collision(u64);
+
+fn function_local_types_compile() {
+    #[redbdber]
+    struct LocalStruct {
+        id: u64,
+    }
+
+    #[redbdber]
+    enum LocalEnum {
+        Empty,
+        Value(u64),
+    }
+
+    let _ = LocalStruct { id: 1 };
+    let _ = LocalEnum::Empty;
 }
