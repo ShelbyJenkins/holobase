@@ -2,13 +2,13 @@ RedbDber ordering design
 
 # redb ordering behavior
 
-The redb `Key` trait is required for table keys and for values in multimap tables.
+The redb `Key` trait is required for ordinary-table keys, multimap keys, and multimap members.
 
 ```rust
 fn compare(data1: &[u8], data2: &[u8]) -> Ordering;
 ```
 
-Comparator *equality is key identity*. A table can contain at most one entry for keys that compare equal, regardless of whether their stored bytes differ. Consequently, a comparator must return `Equal` only for the same logical key. Therefore, *Duplicate keys are never allowed*. If two types compare equal, redb treats them as the same type. 
+Comparator *equality is identity*. Different encoded bytes may represent the same key or member when comparison returns `Equal`, including when the bytes differ only in fields marked `#[redbdber(payload)]`. Therefore, a comparator must return `Equal` only for the same logical member. *Duplicates are not allowed*; if two types compare equal, redb treats them as the same type. 
 
 Ordinary tables and multimap tables apply this rule differently:
 
@@ -19,7 +19,7 @@ Ordinary tables and multimap tables apply this rule differently:
 
 # Zero-copy archived comparison and short-circuiting
 
-A conventional encoded key must usually be fully deserialized before its Rust `Ord` implementation can run. This is costly because ordering is hot-path work: lookups, inserts, removals, range scans, cursor movement, and tree maintenance may compare a key many times during one logical operation.A lot of those bytes moved around might never even be used for actual ordering operations.
+A conventional encoded key must usually be fully deserialized before its Rust `Ord` implementation can run. This is costly because ordering is hot-path work: lookups, inserts, removals, range scans, cursor movement, and tree maintenance may compare a key many times during one logical operation. A lot of those bytes moved around might never even be used for actual ordering operations.
 
 An rkyv archive can instead be validated and compared through its archived view. The comparator walks fields in ordering sequence and stops as soon as the result is known. It does not deserialize either key into its owned Rust type.
 
@@ -58,54 +58,67 @@ This rule is recursive. If type `Bar` changes its ordering, than `Foo(Bar)` also
 
 # Ordering roles
 
-Ordering is split into three roles .
+`Storable` is the standalone root contract. It owns the root schema, codec, validated or decoded view, owned reconstruction, and `cmp_view` comparator.
 
-`Orderable` declares the persistent comparison identity of a type. It does not require the type to be a standalone stored root. Containers and other types that appear only inside an archived key can therefore contribute ordering identity without implementing the key storage contract.
+`ArchivedOrd` defines comparison for a value embedded inside an rkyv archive. Generated structural comparison calls it recursively only for participating children.
 
-`KeyOrd` defines how a standalone stored key/multi-mapped value is compared through its `Storable` view. Native roots compare decoded or borrowed native views. Archived roots compare validated archived views.
+`RkyvAdmitted` owns archived placement admission and the complete nested schema. Every archived field requires admission, including payload fields. A field used only as payload does not need `ArchivedOrd`.
 
-`ArchivedOrd` defines how a type is compared when it appears inside an rkyv archive. Composite archived keys use it recursively and stop at the first unequal component.
+`#[redbdber(admitted)]` provides this admission-only role for a nested type without making it a standalone root or generating archived comparison. Such a type can appear as payload, but it cannot participate in structural comparison unless it separately provides `ArchivedOrd`.
 
-`KeyBytes` is an adapter that combines these traits and implements redb's `Key` trait over opaque bytes. 
+The internal `ValueBytes` adapter presents every `Storable` column to redb as opaque bytes and implements both redb's `Value` and `Key` traits. Its key comparator constructs both root views and delegates to `Storable::cmp_view`.
 
-The root and archived-field distinction is required even for simple types. A `u64` stored as a native root is decoded from RedbDber's little-endian root encoding before comparison. The same `u64` inside an archived struct is compared through rkyv's archived scalar representation.
+Root and archived-field comparison remain distinct even for simple types. A `u64` standalone root is decoded from RedbDber's little-endian root encoding before comparison. The same `u64` inside an archive is compared through rkyv's archived scalar representation.
 
 # Root newtypes
 
-A `#[redbdber::key(newtype)]` root delegates `ORDER_SCHEMA` and root comparison
-through `KeyOrd` to its inner key. Its wrapper name is absent from `ORDER_ID`
-because the wrapper does not alter what is compared. The nominal distinction is
-supplied by the wrapper's `STORAGE_ID`.
+A `#[redbdber(newtype)]` root is a module-scope, one-field nominal wrapper around an owned `Storable` root. It delegates encoding, fixed width, view construction, owned reconstruction, and root comparison to the inner type.
 
-`OrderSchema` has no `Newtype` variant. The wrapper does not receive
-`ArchivedOrd` and cannot participate recursively as an archived field. Newtype
-mode is a transparent root adapter over the inner key's root codec and root
-comparator.
+The unified schema wraps the inner schema with the wrapper's definition-qualified name. Two newtypes around the same inner root therefore compare the same way and use the same bytes, but remain distinct logical column types. Renaming the wrapper or moving its definition to another module changes its schema identity; a re-export does not.
+
+Newtype mode does not produce `RkyvAdmitted` or `ArchivedOrd` for the wrapper. It is a transparent standalone root adapter and accepts no ordering or payload helpers.
 
 # Ordering for native roots
 
 Ordering for supported native roots is defined by RedbDber:
 
-- signed and unsigned integers compare by numeric value: allocation-free
-- `bool` compares `false` before `true`: allocation-free
-- `char` compares by Unicode scalar value: allocation-free
-- `String` and `str` compare their borrowed UTF-8 views lexicographically: zero-copy and allocation-free
-- `[u8; N]` compares its borrowed bytes lexicographically: zero-copy and allocation-free
+- signed and unsigned fixed-width integers, including their supported `NonZero` forms, compare by numeric value;
+- `f32` and `f64` use Rust's `total_cmp`, including NaNs, signed zero, and infinities;
+- `bool` compares `false` before `true`;
+- `char` compares by Unicode scalar value;
+- `String` and `str` compare their borrowed UTF-8 views lexicographically;
+- `Vec<u8>`, `[u8]`, and `[u8; N]` compare their borrowed bytes lexicographically;
+- unit has one logical value, so every valid unit representation compares equal.
+
+These root comparisons are allocation-free. The supported fixed-width integer set excludes pointer-width integers.
 
 # Ordering for archived and composite types
 
-Composite archived keys compare recursively without reconstructing their owned values.
+Composite archived values compare recursively without reconstructing their owned values. Comparison stops at the first unequal participating component.
 
-The 'default' mirrors `Ord` over archived fields:
+Local precedence defaults to declaration order(mirroring `Ord`) after payload fields are excluded. Numeric `#[redbdber(<position>)]` helpers select an exhaustive permutation within one sibling group, with position zero most significant. Struct fields, enum variants, and each variant's fields are independent groups. A payload field consumes no position and cannot also be positioned.
 
-- sequences compare lexicographically by element, with the shorter sequence ordered first after an equal prefix
-- fixed arrays compare lexicographically by element
-- `Option<T>` orders `None` before `Some`, then compares the contained value
-- tuples compare positionally
-- structs compare fields in the declared ordering sequence
-- enums compare variant declaration order first, then compare the selected variant's payload
+The recursive rules are:
+
+- sequences compare lexicographically, with the shorter sequence ordered first after an equal prefix;
+- fixed arrays compare lexicographically by element;
+- `Option<T>` orders `None` before `Some`, then compares the contained value;
+- tuples of supported arities compare positionally;
+- `Result<T, E>` orders `Ok` before `Err`, then compares the selected payload;
+- `Box<T>` compares its pointee;
+- `PhantomData<T>` values compare equal;
+- structs compare participating fields in resolved local order;
+- enums compare variants in resolved local order, then participating fields within the selected variant.
 
 Every nested component used by the structural comparator provides its own ordering.
+
+# Payload fields
+
+`#[redbdber(payload)]` marks one stored field occurrence as excluded from its enclosing comparison. It does not remove the field from encoding, admission, validation, reconstruction, or the logical schema.
+
+A struct with no participating fields compares equal for every valid stored representation. Within an enum variant, differences confined to payload fields also compare equal, but the enum's variant order still participates. Payload status is therefore part of the logical type contract, not an optimization hint.
+
+Payload remains in the unified schema in every column role, including ordinary values that redb never compares. Marking or unmarking a payload field changes schema identity.
 
 # `Ord` is a black box
 
@@ -113,24 +126,14 @@ It would be nice if we could reuse an `Ord` trait implementation. However, `Ord`
 
 While we *could* use it by first deserializing and materalizing the entire object before calling `Ord`, it would defeat the purpose of this project.
 
-# Ordering identity
+# Persistent compatibility
 
-The ordering identity describes comparison semantics.
-
-It must change whenever a persistent ordering rule changes, including when:
-
-- a comparison component is added or removed;
-- comparison components are reordered;
-- a field or variant name recorded by the schema changes;
-- a nested type's ordering identity changes;
-- enum variant declaration order changes;
-- sequence, optional, tuple, field, or variant comparison semantics change;
-- a native leaf's comparison policy changes.
-
-Struct and enum type names are not part of ordering identity. Renaming a Rust type without changing its comparison structure does not affect compatibility.
-
-Field and variant names are part of the identity because they preserve the meaning of a component when multiple have the same type. Their sequence is the actual comparison sequence.
-
-The ordering schema names algorithms, not only shapes. For example, a sequence schema commits to lexicographic element comparison and shorter-prefix-first ordering. Changing that algorithm while retaining the same rendered schema is an incompatible format change.
-
+There is no separate storage identity or ordering identity. `Storable::SCHEMA` describes the complete logical column, and its rendering is wrapped once as `{SCHEMA_ID:...}` for ordinary values, ordinary-table keys, multimap keys, and multimap members. 
  
+For structural types, the schema records complete stored structure in declaration order, field and variant names, payload markers, non-default resolved precedence, and nested schemas while omitting structural type names. 
+ 
+A nominal newtype instead records its definition-qualified name and inner root schema. Non-default precedence annotates child occurrences without reordering the stored shape, and explicit positions that reproduce declaration order are canonicalized away.
+
+Schema-recorded changes propagate recursively, including metadata nested beneath payload occurrences, and cause an incompatible typed table to be rejected on open. 
+
+The schema is not the entire persistent format: native comparison policies, sequence and container algorithms, and other global comparator rules may change behavior without changing its rendering. Existing ordered data must be migrated and the database-format contract advanced before any such rule changes.

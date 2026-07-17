@@ -96,21 +96,62 @@ Table iterators are double-ended. An application scans a complete table in rever
 
 Range boundaries and cursor movement use the same logical comparator equality as lookup, insertion, and removal. Payload differences do not create additional boundary points.
 
+## Managed database boundary
+
+One authoritative database declaration owns the complete set of managed maps. A database definition describes that schema, while the runtime database is the transaction entry point.
+
+A map definition binds one primary physical table to its complete registered index set. A map handle is the application-facing record API. Physical table definitions and handles remain reusable storage adapters beneath that boundary, but a managed map has no supported raw primary-table write path.
+
+Map, index, and database definitions are immutable values rather than marker types. Their declared contents carry identity; their addresses do not.
+
+Each map has a stable application name and nonzero physical version. Each index selects one direct record field and has an independent nonzero version. Callers select the source field in the authoritative declaration. They do not provide persistent field-name strings, projection closures, physical index names, or later enroll indexes imperatively.
+
+The `#[redbdber]` macro emits a hidden `Field<Record, FieldValue>` descriptor for every direct named field of a structural record. Its canonical name and its owned and archived projections come from the same source identifier. Descriptor visibility matches source-field visibility, so a database declaration may select a field only from a scope that can access that field and its value type. Constructing values through the hidden macro-support API is unsupported.
+
+A selected field must be usable as a standalone `Storable` index key. The field's `Storable` implementation owns its schema identity, encoding, and total ordering; an index declaration does not redefine comparison.
+
+Field indexes have these restrictions:
+
+- only direct named structural fields are eligible;
+- the complete field value is one key;
+- collections are not expanded into entries for their elements;
+- nested paths and composite indexes are unsupported;
+- computed values, normalization, and custom extractors are unsupported.
+
+Renaming an indexed field changes both the record schema and the field-derived index identity. A unique index uses an ordinary physical table from field value to primary key. A non-unique index uses a physical multimap from field value to primary-key members.
+
+Primary-key reads retain physical table semantics. Non-unique index reads return every matching primary row or a joining iterator, while unique index reads return at most one row. Index entries store primary keys as logical pointers to the primary table.
+
+Insert, update, and remove maintain the primary row and every registered index in the same redb write transaction.
+
+## Managed physical identity
+
+An index physical identity derives from the base map's complete physical identity, a reserved library namespace, the generated canonical field name, and the index version. Index kind is validated metadata rather than a name component. Changing an index between unique and non-unique therefore opens the same physical identity and reports a kind mismatch.
+
+Application-assigned table names exclude `:`, reserving derived namespaces for RedbDber. Derived names validate their total length and deterministically encode source field spelling that is not legal in the physical-name grammar. They never truncate or guess.
+
+The authoritative database declaration rejects overlapping derived physical identities within its complete schema. Stable Rust cannot provide a global compile-time registry across unrelated macro invocations or separately compiled crates, so persisted catalog and typed-open validation remain runtime backstops.
+
 ## Migrations
 
 Applications own migrations between table versions. RedbDber can detect an incompatible table definition, but it cannot infer how old data maps to a new logical schema or comparator.
 
-A migration normally:
-
-1. opens the old physical version using the old Rust declaration and schema;
-2. creates the new physical version using the new declaration and schema;
-3. reads, transforms, and copies records in application-controlled batches;
-4. commits the new data successfully;
-5. removes the old physical table only after the application has established that the migration is complete.
+A migration normally opens the old physical version using its old declaration, creates the new physical version using its new declaration, and copies transformed records in application-controlled batches. It commits the new data before removing the old physical table.
 
 The version number itself performs none of these operations. It merely lets both physical tables coexist under stable, explicit names while application code carries out the migration.
 
-Batch size should be chosen from measured redb transaction behavior rather than an assumed universal limit. Establishing practical transaction-size guidance remains a research and benchmarking task.
+## Design decisions to make
 
+- Define the exact framing and reversible encoding for derived index physical names.
+- Define how owned and archived field positions become standalone `Storable` keys, including the required relationship between a field value and `Storable::Input`.
+- Define old-value extraction for update and removal.
+- Define uniqueness-failure behavior within a larger write transaction.
+- Define creation, backfill, verification, repair, drop, and orphan handling for indexes.
+- Define sparse semantics for optional fields.
+- Define corruption behavior for dangling primary-key references.
+- Define the read-transaction and write-transaction map handle split.
 
- 
+## Research questions to resolve
+
+- Measure transaction and batch sizes for migration and index backfill.
+- Measure the cost of index verification and repair strategies.

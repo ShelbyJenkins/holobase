@@ -38,7 +38,7 @@ The schema language and its compatibility rules are defined in [schema.md](schem
 
 ## Database lifecycle
 
-`Db` opens or creates a database at a caller-provided path. Choosing a filename or current-working-directory policy belongs to the application, not the library.
+`Database` opens or creates a database at a caller-provided path. Choosing a filename or current-working-directory policy belongs to the application, not the library. One authoritative database declaration owns the complete set of managed maps and indexes.
 
 The API provides create-new, open-existing, and open-or-create constructors so an application can distinguish an expected new database from a missing or incompatible existing database.
 
@@ -79,18 +79,9 @@ Opening a typed table verifies its table kind and unified column identities befo
 - Comparator equality defines logical key and multimap-member identity.
 - Stored reads are validated before a logical view is exposed.
 - A table name and version identify one physical table; incompatible definitions are rejected.
+- Managed map writes update the primary row and every registered index in one transaction.
 - Uncommitted writes are not visible to later transactions.
 - Database-format, codec, table-kind, and logical-schema mismatches are rejected rather than guessed or silently upgraded.
-
-## Deferred design
-
-The following work is outside the current design:
-
-- an async facade and blocking-executor policy;
-- managed indexes and transactional index maintenance;
-- automatic database-format, codec, or table-schema migrations;
-- a public raw reserve-style insertion API;
-- audited archived support for additional foreign containers beyond the documented admission floor.
 
 ## Design documents
 
@@ -98,6 +89,13 @@ The following work is outside the current design:
 - [storable.md](storable.md) defines codecs, views, root comparison, native formats, and the redb byte adapter.
 - [orderable.md](orderable.md) defines comparator semantics, payload behavior, structural precedence, and ordered identity.
 - [rkyv.md](rkyv.md) defines archived placement admission and runtime validation.
-- [table.md](table.md) defines table roles, names, validation, iteration, and migrations.
+- [table.md](table.md) defines physical tables, managed maps, indexes, validation, iteration, and migrations.
 
- 
+## Deferred design
+
+The following work is outside the current design:
+
+- an async facade and blocking-executor policy;
+- automatic database-format, codec, or table-schema migrations;
+- a public raw reserve-style insertion API;
+- audited archived support for additional foreign containers beyond the documented admission floor.
