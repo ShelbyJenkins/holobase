@@ -89,6 +89,7 @@ Opening a typed table verifies its table kind and unified column identities befo
 - [storable.md](storable.md) defines codecs, views, root comparison, native formats, and the redb byte adapter.
 - [orderable.md](orderable.md) defines comparator semantics, payload behavior, structural precedence, and ordered identity.
 - [rkyv.md](rkyv.md) defines archived placement admission and runtime validation.
+- [field-selectors.md](field-selectors.md) defines typed direct-field identity and owned and archived projection.
 - [table.md](table.md) defines physical tables, managed maps, indexes, validation, iteration, and migrations.
 
 ## Deferred design

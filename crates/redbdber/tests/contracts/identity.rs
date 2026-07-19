@@ -13,8 +13,10 @@ use core::{
     },
 };
 use redbdber::{
-    logical::table::{TableDefinition, TableIdentity},
-    logical::{RkyvAdmitted, Schema, SchemaEntry, SchemaId, Storable},
+    logical::{
+        RkyvAdmitted, Schema, SchemaEntry, SchemaId, Storable,
+        table::{TableDefinition, TableIdentity},
+    },
     redbdber,
 };
 

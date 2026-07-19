@@ -106,14 +106,14 @@ Map, index, and database definitions are immutable values rather than marker typ
 
 Each map has a stable application name and nonzero physical version. Each index selects one direct record field and has an independent nonzero version. Callers select the source field in the authoritative declaration. They do not provide persistent field-name strings, projection closures, physical index names, or later enroll indexes imperatively.
 
-The `#[redbdber]` macro emits a hidden `Field<Record, FieldValue>` descriptor for every direct named field of a structural record. Its canonical name and its owned and archived projections come from the same source identifier. Descriptor visibility matches source-field visibility, so a database declaration may select a field only from a scope that can access that field and its value type. Constructing values through the hidden macro-support API is unsupported.
+The `#[redbdber]` macro emits a typed `Field<Record, FieldValue, Identity>` selector for every direct named field of a structural record. Its canonical name and its owned and archived projections come from the same source identifier. Selector visibility matches source-field visibility, so a database declaration may select a field only from a scope that can access that field and its value type. Constructing values through the hidden macro-support API is unsupported. The selector contract is defined in [field-selectors.md](field-selectors.md).
 
-A selected field must be usable as a standalone `Storable` index key. The field's `Storable` implementation owns its schema identity, encoding, and total ordering; an index declaration does not redefine comparison.
+A selected field must have a valid binding to a standalone `Storable` index key. The key type's `Storable` implementation owns its schema identity, encoding, and total ordering; an index declaration does not redefine comparison.
 
 Field indexes have these restrictions:
 
 - only direct named structural fields are eligible;
-- the complete field value is one key;
+- each participating record contributes at most one key;
 - collections are not expanded into entries for their elements;
 - nested paths and composite indexes are unsupported;
 - computed values, normalization, and custom extractors are unsupported.
@@ -126,9 +126,15 @@ Insert, update, and remove maintain the primary row and every registered index i
 
 ## Managed physical identity
 
-An index physical identity derives from the base map's complete physical identity, a reserved library namespace, the generated canonical field name, and the index version. Index kind is validated metadata rather than a name component. Changing an index between unique and non-unique therefore opens the same physical identity and reports a kind mismatch.
+An index physical identity is derived during const evaluation and stored by the index declaration. Its physical name concatenates the base map's complete physical name, a reserved library namespace, the generated canonical field name, the index type, and the independent index version:
 
-Application-assigned table names exclude `:`, reserving derived namespaces for RedbDber. Derived names validate their total length and deterministically encode source field spelling that is not legal in the physical-name grammar. They never truncate or guess.
+```text
+{map}:v{map_version}:index:{field}:{index_type}:v{index_version}
+```
+
+Changing one index version creates only that index's next physical table. Changing an index between unique and non-unique changes the index-type component and therefore creates a distinct physical identity.
+
+Application-assigned table names exclude `:`, reserving derived namespaces for RedbDber. Derived index components must be nonempty ASCII without `:` and the complete name must fit the physical-name bound. Derived names never truncate or guess.
 
 The authoritative database declaration rejects overlapping derived physical identities within its complete schema. Stable Rust cannot provide a global compile-time registry across unrelated macro invocations or separately compiled crates, so persisted catalog and typed-open validation remain runtime backstops.
 
