@@ -1,163 +1,193 @@
-# RedbDber table design
+# RedbDber record tables and indexes
 
-## redb tables
+## Scope and vocabulary
 
-A redb table is a persistent B-tree identified by a physical name and table kind.
+This design defines record-field selectors, per-table index enrollment, and
+the compile-time evidence that connects them. The database declaration grammar
+and the complete query surface remain open.
 
-An ordinary table maps ordered keys to stored values:
+`RecordTable` is the public declaration and handle type, generic over the key
+and record types. `RecordIndex` names the public surface of an enrolled index.
+`Map` refers only to the internal `logical/map` layer beneath those APIs and
+does not appear in a public signature.
 
-```text
-K -> V
+The design uses the existing `RecordMapIdentity`, `IndexIdentity`, and
+`MultimapIndexIdentity` types. They are constructed and validated during const
+evaluation and own physical naming. Each index identity is namespaced beneath
+its record table's physical identity and inherits that table's version, so
+enrollment has no per-index version.
+
+## Record fields and selectors
+
+```rust
+#[redbdber]
+struct Human {
+    #[redbdber(unique)]
+    email: String,
+    #[redbdber(many)]
+    created: u64,
+    #[redbdber(many)]
+    updated: u64,
+}
 ```
 
-A multimap table maps ordered keys to ordered sets of members:
+A field attribute declares the cardinality policy an index must use if a table
+enrolls that field. It does not create an index. A record may back tables that
+enroll none, some, or all of its attributed fields, and an unenrolled
+attribute has no runtime cost.
 
-```text
-K -> {V}
-```
+Cardinality has one authority: `unique` or `many` appears only on the field.
+Enrollment and query APIs derive cardinality from the selector and never
+restate it.
 
-RedbDber adapts both forms to one logical column contract. Every key, ordinary value, and multimap member implements `Storable`. `ValueBytes` supplies the same codec and the same `{SCHEMA_ID:...}` type name in every role.
+The record macro generates:
 
-Column role controls whether redb invokes comparison:
+- one private nominal field identity and one selector for every direct named
+  field;
+- cardinality evidence for every attributed field, including a sealed
+  cardinality state, its standalone `Storable` index key type, canonical field
+  name, and owned and archived key projections;
+- companion metadata through which the database declaration resolves a field
+  name to its generated evidence.
 
-- an ordinary key is ordered;
-- an ordinary value is not ordered by the table;
-- a multimap key is ordered;
-- a multimap member is ordered within the set under its key.
+Selectors are record-led and use the settled spelling
+`Human::FIELDS.email()`. A selector identifies both the record and the exact
+field, including same-typed sibling fields. Keeping its concrete type private
+is preferred, and the associated method can return an opaque value.
 
-The role does not select a separate storage schema, ordering schema, or byte adapter.
+A record declaration never supplies a table name, version, or primary-key
+type. A record may back several tables and may also be reused as a key or value
+elsewhere, so persistent table identity belongs to the database declaration.
 
-## Logical identity
+## Database-declared enrollment
 
-Comparator equality defines logical identity for ordinary keys and multimap members, even when encoded bytes differ. Payload fields can therefore vary without creating another logical ordered value.
+One authoritative database item contains every managed table. Each table has
+one entry in that item, and its enrolled fields are edited locally within the
+entry. An item macro expands the declaration because the entry must produce
+type-level membership evidence as well as runtime values.
 
-An ordinary table contains at most one value for each comparator-equivalent key. A multimap contains at most one comparator-equivalent member under each logical key.
+Each entry supplies:
 
-Payload remains part of the unified schema in every role. Marking or unmarking a field as payload changes the schema identity for an ordinary value column as well as for an ordered column, even though redb never compares ordinary values.
+- an entry name;
+- the key and record types;
+- the persistent table name and version;
+- enrolled fields, named without cardinality.
 
-The physical representation retained for comparator-equivalent key bytes is not an application update channel. Applications that need payload replacement must follow the explicit remove-and-insert behavior described in [orderable.md](orderable.md).
+The record macro supplies field evidence. The database declaration generates:
 
-## Table identity
+- one hidden marker type per table entry, carrying the key and record types,
+  the validated table and index identities, membership implementations for
+  enrolled fields, and the erased index catalog used by writes;
+- the database type used to open storage, start transactions, and aggregate
+  entries for open-time validation;
+- one entry-named accessor whose return type carries the hidden marker.
 
-On-disk physical tables and typed Rust declarations are distinct entities. They cannot be associated safely by deriving a table name only from the current Rust types: after a type changes, the newly derived name could make an incompatible existing table look absent and silently create a replacement.
+The membership implementations and write catalog come from the same entry, so
+compile-time evidence cannot drift from the indexes maintained at runtime.
+Consumers declare no public marker ZSTs for fields, tables, or indexes and no
+table identity types. They never spell or maintain the hidden entry marker,
+which remains behind the accessor's inferred return type.
 
-Every table therefore has a stable, application-chosen name. The name is persistent identity and is global within one database.
+The database declaration uses one item-macro invocation; selectors and queries
+use ordinary Rust APIs. Stable Rust has no compile-time registry across
+independent declarations or crates, so the single database item is also the
+only place to reject cross-table identity conflicts at compile time.
 
-The physical table name combines that stable name with an explicit version:
+## Compile-time index evidence
 
-```text
-{name}:v{version}
-```
+The query type is determined by two independent facts:
 
-This encoding is persistent and must remain unambiguous.
+- field evidence maps `unique` to at most one record and `many` to a set of
+  records;
+- entry evidence determines whether that table enrolled the field.
 
-The version is a naming convenience, not a migration state machine. RedbDber does not infer migrations, search sibling versions, or choose a version automatically. Changing the version deliberately selects a different physical table.
+An indexed lookup fails during trait resolution when the table did not enroll
+an attributed field, the field has no index attribute, or the selector belongs
+to another record. A primary-key lookup returns at most one record regardless
+of index enrollment.
 
-## Table definition
+Enrollment needs a per-table Rust type because traits are implemented for
+types, not individual const values. Every consumer-spellable
+`RecordTable<Key, Record>` type is shared by all tables with those parameters,
+so it cannot distinguish their enrollment sets. Encoding membership only in a
+constant produces a value-level fact that cannot participate in trait
+resolution, leaving lookup validation to runtime. Encoding it in a type-state
+constant would force the consumer to write an annotation containing every
+generated marker type. A hidden entry marker in an accessor return type avoids
+both costs.
 
-A typed table definition contains:
+The write path also needs a closed enumeration of enrolled indexes. Const
+evaluation cannot build a heap-backed registry, so the catalog must use a
+bounded array, a type-level structure, or generated static data. Const-created
+function pointers to monomorphized projection and encoding functions allow
+entries to be erased without allocation. The representation remains open.
 
-- the physical table name, including its explicit version;
-- the table kind;
-- the unified logical schema identity for each column.
+## Validation and schema identity
 
-For an ordinary table, the definition records one key identity and one value identity. For a multimap, it records one key identity and one member identity. The same `{SCHEMA_ID:...}` form is used for every column.
+Identity construction and value-level validation run during const evaluation;
+runtime database operations do not. Const validation rejects invalid policy
+values and capacity overflow when the chosen catalog representation is
+bounded. The database macro rejects wrong-record enrollment, duplicate
+enrollment, duplicate entry names, and duplicate or overlapping physical
+identities across entries. Trait resolution rejects unsupported lookups.
 
-The declaration also supplies the Rust types through which application code encodes inputs, receives views, reconstructs owned values, and compares ordered roots. Those types do not replace the persistent physical name.
+Index attributes are not part of the record's stored schema. Adding, changing,
+or removing one must not change `SCHEMA_ID`. Enrollment changes create or
+retire physical index tables for that entry. Changing a field's cardinality
+moves each enrolled index between the `single` and `multimap` physical
+identities.
 
-## Creation and validation
+## Consequences
 
-A table is created only when no physical table with the requested name exists.
+- Distinct entries allow old and new physical versions to coexist during a
+  migration. Removing the old entry retires that version after copying.
+- Access by record type alone is ambiguous when a record backs more than one
+  entry. Entry-named accessors are the general form.
+- Handle types contain a generated marker, so helper functions remain generic
+  unless a generated-alias design is selected. Marker names must be readable
+  when they appear in diagnostics.
+- The database layout is concentrated in one item. Macro diagnostics must make
+  conflicts and invalid enrollment easy to locate.
 
-When the physical name already exists, RedbDber opens it only after validating the table kind and every required column type name. Differences return a schema or kind error rather than creating a new table or reinterpreting its B-tree.
+## Excluded alternatives
 
-Validation occurs before application records are accessed. Opening a table does not require scanning and decoding every row; individual records are validated when read.
+- Consumer-maintained table identity types split one table across a value,
+  marker, and synchronized trait implementations. Ordinary persistent identity
+  values such as names and versions remain valid.
+- A record-owned table prevents one record from backing several tables or
+  serving other storage roles.
+- Enrollment syntax that repeats `unique` or `many` creates a second authority
+  for cardinality.
+- Treating the field attribute as enrollment forces every table of a record to
+  maintain every attributed index.
+- A macro-free type-state builder forces generated marker types into the
+  constant's annotation. A value builder cannot make unenrolled lookup fail at
+  compile time.
+- Separate per-table macros cannot validate invariants across the complete
+  database declaration.
+- Imperative registration loses the single const-validated declaration and
+  permits declared and maintained indexes to drift.
+- A public associated selector field exposes its concrete descriptor type. A
+  fields function adds a call without improving discovery, and a selector
+  call-site macro provides weaker completion and diagnostics than
+  `Record::FIELDS.field()`.
 
-The following changes therefore prevent an existing table from opening through the changed declaration:
+## Outstanding questions
 
-- a nominal newtype rename;
-- a field or variant rename;
-- a stored structural change;
-- a declaration reorder;
-- a payload marker change;
-- a non-default local precedence change;
-- a nested schema change;
-- changing between ordinary and multimap table kinds.
+### Design decisions to make
 
-Explicit positions that still resolve to declaration order do not change the canonical schema and therefore do not create a mismatch.
+- database declaration grammar, table-name defaults, explicit name overrides,
+  distinct entry naming for coexisting versions, and whether handle aliases are
+  generated;
+- concrete selector visibility and cardinality attribute grammar;
+- query method names, range and iteration behavior, and the concrete
+  `RecordIndex` surface;
+- sparse enrollment for optional fields and field-value-to-key conversion;
+- migration and versioning workflow;
+- catalog representation, capacity, and open-time validation;
+- exact evidence trait shapes.
 
-A schema match does not authorize changing a global codec or comparator algorithm. Such changes require an explicit format migration even when structural text remains unchanged.
+### Research questions to resolve
 
-## Iteration
-
-Forward iteration follows the table's persistent comparator. Structural keys and multimap members therefore iterate by resolved field, variant, and nested comparison order.
-
-Table iterators are double-ended. An application scans a complete table in reverse by consuming the back of the iterator rather than storing a descending comparator or maintaining a second table identity.
-
-Range boundaries and cursor movement use the same logical comparator equality as lookup, insertion, and removal. Payload differences do not create additional boundary points.
-
-## Managed database boundary
-
-One authoritative database declaration owns the complete set of managed maps. A database definition describes that schema, while the runtime database is the transaction entry point.
-
-A map definition binds one primary physical table to its complete registered index set. A map handle is the application-facing record API. Physical table definitions and handles remain reusable storage adapters beneath that boundary, but a managed map has no supported raw primary-table write path.
-
-Map, index, and database definitions are immutable values rather than marker types. Their declared contents carry identity; their addresses do not.
-
-Each map has a stable application name and nonzero physical version. Each index selects one direct record field and has an independent nonzero version. Callers select the source field in the authoritative declaration. They do not provide persistent field-name strings, projection closures, physical index names, or later enroll indexes imperatively.
-
-The `#[redbdber]` macro emits a typed `Field<Record, FieldValue, Identity>` selector for every direct named field of a structural record. Its canonical name and its owned and archived projections come from the same source identifier. Selector visibility matches source-field visibility, so a database declaration may select a field only from a scope that can access that field and its value type. Constructing values through the hidden macro-support API is unsupported. The selector contract is defined in [field-selectors.md](field-selectors.md).
-
-A selected field must have a valid binding to a standalone `Storable` index key. The key type's `Storable` implementation owns its schema identity, encoding, and total ordering; an index declaration does not redefine comparison.
-
-Field indexes have these restrictions:
-
-- only direct named structural fields are eligible;
-- each participating record contributes at most one key;
-- collections are not expanded into entries for their elements;
-- nested paths and composite indexes are unsupported;
-- computed values, normalization, and custom extractors are unsupported.
-
-Renaming an indexed field changes both the record schema and the field-derived index identity. A unique index uses an ordinary physical table from field value to primary key. A non-unique index uses a physical multimap from field value to primary-key members.
-
-Primary-key reads retain physical table semantics. Non-unique index reads return every matching primary row or a joining iterator, while unique index reads return at most one row. Index entries store primary keys as logical pointers to the primary table.
-
-Insert, update, and remove maintain the primary row and every registered index in the same redb write transaction.
-
-## Managed physical identity
-
-An index physical identity is derived during const evaluation and stored by the index declaration. Its physical name concatenates the base map's complete physical name, a reserved library namespace, the generated canonical field name, the index type, and the independent index version:
-
-```text
-{map}:v{map_version}:index:{field}:{index_type}:v{index_version}
-```
-
-Changing one index version creates only that index's next physical table. Changing an index between unique and non-unique changes the index-type component and therefore creates a distinct physical identity.
-
-Application-assigned table names exclude `:`, reserving derived namespaces for RedbDber. Derived index components must be nonempty ASCII without `:` and the complete name must fit the physical-name bound. Derived names never truncate or guess.
-
-The authoritative database declaration rejects overlapping derived physical identities within its complete schema. Stable Rust cannot provide a global compile-time registry across unrelated macro invocations or separately compiled crates, so persisted catalog and typed-open validation remain runtime backstops.
-
-## Migrations
-
-Applications own migrations between table versions. RedbDber can detect an incompatible table definition, but it cannot infer how old data maps to a new logical schema or comparator.
-
-A migration normally opens the old physical version using its old declaration, creates the new physical version using its new declaration, and copies transformed records in application-controlled batches. It commits the new data before removing the old physical table.
-
-The version number itself performs none of these operations. It merely lets both physical tables coexist under stable, explicit names while application code carries out the migration.
-
-## Design decisions to make
-
-- Define the exact framing and reversible encoding for derived index physical names.
-- Define how owned and archived field positions become standalone `Storable` keys, including the required relationship between a field value and `Storable::Input`.
-- Define old-value extraction for update and removal.
-- Define uniqueness-failure behavior within a larger write transaction.
-- Define creation, backfill, verification, repair, drop, and orphan handling for indexes.
-- Define sparse semantics for optional fields.
-- Define corruption behavior for dangling primary-key references.
-- Define the read-transaction and write-transaction map handle split.
-
-## Research questions to resolve
-
-- Measure transaction and batch sizes for migration and index backfill.
-- Measure the cost of index verification and repair strategies.
+- how record metadata remains reachable and sufficiently private across crate
+  boundaries.
