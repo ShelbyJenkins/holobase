@@ -6,7 +6,6 @@
 //! logical values to redb.
 
 pub mod map;
-pub mod map_identity;
 pub mod native;
 pub mod schema;
 pub mod storable;
