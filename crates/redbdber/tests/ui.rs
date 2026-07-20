@@ -1,5 +1,7 @@
-use std::path::Path;
-use std::process::{Command, Output};
+use std::{
+    path::Path,
+    process::{Command, Output},
+};
 
 const FAIL_CASES: &[(&str, &[(&str, usize)])] = &[
     (

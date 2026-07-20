@@ -10,12 +10,6 @@ pub mod native;
 pub mod schema;
 pub mod storable;
 
-// #[allow(dead_code, unreachable_pub)]
-// pub(crate) mod v1;
-
-// #[allow(dead_code, unreachable_pub)]
-// pub(crate) mod v2;
-
 use core::marker::PhantomData;
 pub use schema::*;
 pub use storable::*;
