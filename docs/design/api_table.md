@@ -1,6 +1,6 @@
-# RedbDber record tables and indexes
+RedbDber record tables and indexes
 
-## Scope and vocabulary
+# Scope and vocabulary
 
 This design defines record-field selectors, per-table index enrollment, and
 the compile-time evidence that connects them. The database declaration grammar
@@ -17,17 +17,19 @@ evaluation and own physical naming. Each index identity is namespaced beneath
 its record table's physical identity and inherits that table's version, so
 enrollment has no per-index version.
 
-## Record fields and selectors
+# Record fields and selectors
 
 ```rust
 #[redbdber]
 struct Human {
-    #[redbdber(unique)]
+    #[redbdber(unique, 3)]
     email: String,
-    #[redbdber(many)]
+    #[redbdber(many, 1)]
     created: u64,
-    #[redbdber(many)]
+    #[redbdber(many, 2)]
     updated: u64,
+    #[redbdber(payload)]
+    photo: Vec<u8>
 }
 ```
 
@@ -59,7 +61,7 @@ A record declaration never supplies a table name, version, or primary-key
 type. A record may back several tables and may also be reused as a key or value
 elsewhere, so persistent table identity belongs to the database declaration.
 
-## Database-declared enrollment
+# Database-declared enrollment
 
 One authoritative database item contains every managed table. Each table has
 one entry in that item, and its enrolled fields are edited locally within the
@@ -93,7 +95,7 @@ use ordinary Rust APIs. Stable Rust has no compile-time registry across
 independent declarations or crates, so the single database item is also the
 only place to reject cross-table identity conflicts at compile time.
 
-## Compile-time index evidence
+# Compile-time index evidence
 
 The query type is determined by two independent facts:
 
@@ -122,7 +124,7 @@ bounded array, a type-level structure, or generated static data. Const-created
 function pointers to monomorphized projection and encoding functions allow
 entries to be erased without allocation. The representation remains open.
 
-## Validation and schema identity
+# Validation and schema identity
 
 Identity construction and value-level validation run during const evaluation;
 runtime database operations do not. Const validation rejects invalid policy
@@ -137,7 +139,7 @@ retire physical index tables for that entry. Changing a field's cardinality
 moves each enrolled index between the `single` and `multimap` physical
 identities.
 
-## Consequences
+# Consequences
 
 - Distinct entries allow old and new physical versions to coexist during a
   migration. Removing the old entry retires that version after copying.
@@ -149,7 +151,7 @@ identities.
 - The database layout is concentrated in one item. Macro diagnostics must make
   conflicts and invalid enrollment easy to locate.
 
-## Excluded alternatives
+# Excluded alternatives
 
 - Consumer-maintained table identity types split one table across a value,
   marker, and synchronized trait implementations. Ordinary persistent identity
@@ -172,9 +174,9 @@ identities.
   call-site macro provides weaker completion and diagnostics than
   `Record::FIELDS.field()`.
 
-## Outstanding questions
+# Outstanding questions
 
-### Design decisions to make
+## Design decisions to make
 
 - database declaration grammar, table-name defaults, explicit name overrides,
   distinct entry naming for coexisting versions, and whether handle aliases are
@@ -187,7 +189,7 @@ identities.
 - catalog representation, capacity, and open-time validation;
 - exact evidence trait shapes.
 
-### Research questions to resolve
+## Research questions to resolve
 
 - how record metadata remains reachable and sufficiently private across crate
   boundaries.
