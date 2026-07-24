@@ -1,49 +1,64 @@
-/// <{name}:{version}>record:{single:[{field}:{single|multimap},...]|multimap}
-pub enum RecordParse {
-    Set(SetRecord),
-    Map(MapRecord),
+use super::*;
+
+#[derive(Debug, thiserror::Error)]
+pub enum RecordParseErr {
+    #[error("map record cannot have indexes")]
+    MapHasIndexes,
+
+    #[error(
+        "invalid physical table kind: only '{0}' or '{1}' are valid record kinds",
+        super::SET_KEY,
+        super::MAP_KEY
+    )]
+    InvalidPhysicalTableKind,
+
+    #[error("failed to parse record set: {0}")]
+    RecordSet(#[from] RecordSetParseErr),
 }
 
-impl RecordParse {
-    /// Decodes the portion of a record in the format of '{single:[{field}:{single|multimap},...]|multimap}'.
-    fn decode(record_str: &str) -> Self {
-        match RecordKindParse::decode(record_str) {
+pub enum RecordParse<'a> {
+    Set(RecordSet<'a>),
+    Map,
+}
+
+impl<'a> RecordParse<'a> {
+    /// Decodes a record as a set or a map from a record manifest:
+    /// `record:{set:[{field}:{set|map},...]|map}`
+    pub fn decode(record_str: &'a str) -> Result<Self, RecordParseErr> {
+        match RecordKindParse::decode(record_str)? {
             RecordKindParse::Set(indexes_str) => {
-                let record = SetRecord::new(physical_table_name, &indexes_str)?;
+                let record = RecordSet::decode(&indexes_str)?;
                 Ok(Self::Set(record))
             }
-            RecordKindParse::Map => {
-                let record = MapRecord::new(physical_table_name)?;
-                Ok(Self::Map(record))
-            }
+            RecordKindParse::Map => Ok(Self::Map),
         }
     }
 }
 
-enum RecordKindParse {
-    Set(String),
+enum RecordKindParse<'a> {
+    Set(&'a str),
     Map,
 }
 
-impl RecordKindParse {
-    const SINGLE: &str = "single";
-    const MULTIMAP: &str = "multimap";
-
-    fn decode(record_str: &str) -> Self {
-        let (kind, indexes) = match record_str.split_once(':') {
-            Some((kind, indexes)) => (kind, Some(indexes)),
-            None => (record_str, None),
-        };
-        match kind {
-            Self::SINGLE => {
-                if let Some(indexes) = indexes {
-                    Ok(Self::Set(indexes.to_owned()))
+impl<'a> RecordKindParse<'a> {
+    fn decode(record_str: &'a str) -> Result<Self, RecordParseErr> {
+        match record_str.split_once(':') {
+            Some((kind, indexes)) => {
+                if kind == SET_KEY {
+                    Ok(Self::Set(indexes))
+                } else if kind == MAP_KEY {
+                    Err(RecordParseErr::MapHasIndexes)
                 } else {
-                    todo!("required :[] at a min")
+                    Err(RecordParseErr::InvalidPhysicalTableKind)
                 }
             }
-            Self::MULTIMAP => Ok(Self::Map),
-            _ => todo!("invalid record kind"),
+            None => {
+                if record_str == MAP_KEY {
+                    Ok(Self::Map)
+                } else {
+                    Err(RecordParseErr::InvalidPhysicalTableKind)
+                }
+            }
         }
     }
 }

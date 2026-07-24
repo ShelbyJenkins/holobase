@@ -66,12 +66,12 @@ Because indexes are managed, the relationship between them must also be encoded 
 
 Record table identity includes the user created name, a user supplied version, the record type, and any indexes.
 ```text
-{name}:v{version}:record:{single:indexes:[{field}:{single|multimap},...]|multimap}
+<{name}:{version}>record:{set:[{field}:{set|map},...]|map}
 ```
 
 A managed index's table identity is derived from and includes everything from the record table, except the indexes. It also encodes the index types.
 ```text
-{name}:v{version}:index:{field}:{single|multimap}
+<{name}:{version}>index:{field}:{set|map}
 ```
 
 The version is a naming convenience, not a migration state machine. RedbDber does not infer migrations, search sibling versions, or choose a version automatically. Changing the version deliberately selects a different physical table. A table shares it's version number across all managed indexes.
