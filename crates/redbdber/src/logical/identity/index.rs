@@ -5,7 +5,7 @@ pub enum IndexParseErr {
 
     #[error(
         "index manifest entry is missing its '{0}' separator",
-        IndexRef::SEPARATOR
+        Index::SEPARATOR
     )]
     MissingIndexSep,
 
@@ -21,12 +21,12 @@ pub enum IndexParseErr {
 }
 
 #[derive(Debug, Eq, PartialEq)]
-pub struct IndexRef<'a> {
+pub struct Index<'a> {
     pub field: IndexField<'a>,
     pub kind: IndexKind,
 }
 
-impl<'a> IndexRef<'a> {
+impl<'a> Index<'a> {
     const SEPARATOR: char = ':';
 
     pub fn decode(index_str: &'a str) -> Result<Self, IndexParseErr> {

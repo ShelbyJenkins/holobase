@@ -1,3 +1,4 @@
+// turn index field ordering into a const function to be used for const sorting and runtime validation
 use super::*;
 
 #[derive(Debug, thiserror::Error)]
@@ -21,7 +22,7 @@ pub enum RecordSetParseErr {
 #[derive(Debug, Eq, PartialEq)]
 pub struct RecordSet<'a> {
     indexes_str: &'a str,
-    indexes: Option<Vec<IndexRef<'a>>>,
+    indexes: Option<Vec<Index<'a>>>,
 }
 
 impl<'a> RecordSet<'a> {
@@ -47,7 +48,7 @@ impl<'a> RecordSet<'a> {
         let mut indexes = Vec::new();
 
         for index_str in indexes_str.split(',') {
-            let index = IndexRef::decode(index_str)?;
+            let index = Index::decode(index_str)?;
 
             if let Some(previous_field) = previous_field {
                 match previous_field.cmp(&index.field) {
@@ -111,9 +112,9 @@ pub enum RecordSetReconciliationErr {
 
 pub struct DeclaredRecordSet<'a> {
     indexes_str: &'a str,
-    declared_indexes: Option<Vec<IndexRef<'a>>>,
+    declared_indexes: Option<Vec<Index<'a>>>,
     existing_records: Option<Vec<RecordSet<'a>>>,
-    existing_indexes: Option<Vec<IndexRef<'a>>>,
+    existing_indexes: Option<Vec<Index<'a>>>,
 }
 
 impl<'a> DeclaredRecordSet<'a> {
@@ -125,7 +126,7 @@ impl<'a> DeclaredRecordSet<'a> {
         }
     }
 
-    pub fn insert_index(&mut self, existing: IndexRef<'a>) {
+    pub fn insert_index(&mut self, existing: Index<'a>) {
         if let Some(existing_indexes) = &mut self.existing_indexes {
             existing_indexes.push(existing);
         } else {
@@ -133,7 +134,7 @@ impl<'a> DeclaredRecordSet<'a> {
         }
     }
 
-    fn reconcile(&self) -> Option<Vec<RecordSetReconciliationErr>> {
+    pub fn reconcile(&self) -> Option<Vec<RecordSetReconciliationErr>> {
         let mut errs = Vec::new();
 
         if let Err(err) = self.reconcile_record() {
@@ -289,7 +290,7 @@ impl<'a> DeclaredRecordSet<'a> {
 pub struct IndexSetOwned(std::collections::BTreeSet<(String, IndexKind)>);
 
 impl IndexSetOwned {
-    pub fn from_refs<'a, 'b: 'a>(refs: impl IntoIterator<Item = &'a IndexRef<'b>>) -> Self {
+    pub fn from_refs<'a, 'b: 'a>(refs: impl IntoIterator<Item = &'a Index<'b>>) -> Self {
         let mut set = std::collections::BTreeSet::new();
 
         for index in refs {

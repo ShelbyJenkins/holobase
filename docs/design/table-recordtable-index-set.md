@@ -16,28 +16,27 @@ surface of one enrolled index.
 `Map` refers only to the internal `logical/map` layer beneath those APIs and
 does not appear in a public signature.
 
-The design uses the existing `RecordMapIdentity`, `IndexIdentity`, and
-`MultimapIndexIdentity` types. They are constructed and validated during const
+ hey are constructed and validated during const
 evaluation and own physical naming. Each index identity is namespaced beneath
 its record table's physical identity and inherits that table's version, so an
 index has no independent version.
 
 ## Record fields and selectors
 
+
 ```rust
 #[redbdber]
 struct Human {
-    #[redbdber(unique)]
+    #[redbdber(unique, 3)]
     email: String,
-    #[redbdber(many)]
+    #[redbdber(many, 1)]
     created: u64,
-    #[redbdber(many)]
+    #[redbdber(many, 2)]
     updated: u64,
     #[redbdber(payload)]
-    photo: Vec<u8>,
+    photo: Vec<u8>
 }
 ```
-
 A field attribute declares the cardinality policy an index must use if a table
 enrolls that field. It does not create an index. A record may back tables that
 enroll none, some, or all of its attributed fields, and an unenrolled
@@ -286,8 +285,7 @@ database API design.
 
 ## Validation and schema identity
 
-`RecordMapIdentity`, `IndexIdentity`, and `MultimapIndexIdentity` construction
-and value validation run during const evaluation. Runtime database operations
+Runtime database operations
 consume already validated identities.
 
 The record macro and table attribute divide validation by authority:

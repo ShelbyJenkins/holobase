@@ -11,8 +11,7 @@ and record types. `RecordIndex` names the public surface of an enrolled index.
 `Map` refers only to the internal `logical/map` layer beneath those APIs and
 does not appear in a public signature.
 
-The design uses the existing `RecordMapIdentity`, `IndexIdentity`, and
-`MultimapIndexIdentity` types. They are constructed and validated during const
+They are constructed and validated during const
 evaluation and own physical naming. Each index identity is namespaced beneath
 its record table's physical identity and inherits that table's version, so
 enrollment has no per-index version.

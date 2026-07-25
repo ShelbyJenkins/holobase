@@ -5,7 +5,8 @@
 //! implementations, table access, and managed map/index contracts used to adapt
 //! logical values to redb.
 
-pub mod map_identity;
+pub mod identity;
+pub mod map;
 pub mod native;
 pub mod schema;
 pub mod storable;

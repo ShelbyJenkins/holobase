@@ -62,7 +62,7 @@ impl<'a> PhysicalTable<'a> {
 
 pub enum LogicalTableType<'a> {
     Record(RecordParse<'a>),
-    Index(IndexRef<'a>),
+    Index(Index<'a>),
 }
 
 impl<'a> LogicalTableType<'a> {
@@ -74,7 +74,7 @@ impl<'a> LogicalTableType<'a> {
             let record_parse = RecordParse::decode(rest)?;
             Ok(LogicalTableType::Record(record_parse))
         } else if let Some(rest) = logical_table_str.strip_prefix(Self::INDEX_PREFIX) {
-            let index = IndexRef::decode(rest)?;
+            let index = Index::decode(rest)?;
             Ok(LogicalTableType::Index(index))
         } else {
             Err(PhysicalTableParseErr::LogicalTableType)
