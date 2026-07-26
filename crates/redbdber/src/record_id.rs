@@ -13,15 +13,16 @@ pub enum RecordIdParseErr {
     RecordVersion(#[from] RecordVersionErr),
 }
 
-pub struct RecordIdentifier<'a> {
-    pub name: RecordName<'a>,
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RecordIdentifier {
+    pub name: RecordName,
     pub version: RecordVersion,
 }
 
-impl<'a> RecordIdentifier<'a> {
+impl RecordIdentifier {
     /// Decodes a record identifier from it's manifest:
     /// '<{name}:{version}>'
-    pub fn decode(id_str: &'a str) -> Result<Self, RecordIdParseErr> {
+    pub fn decode(id_str: &str) -> Result<Self, RecordIdParseErr> {
         if id_str.is_empty() {
             return Err(RecordIdParseErr::Empty);
         }
@@ -44,17 +45,18 @@ pub enum RecordNameErr {
     NameExceedsMaxLen { len: usize },
 }
 
-pub struct RecordName<'a>(&'a str);
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RecordName(String);
 
-impl<'a> RecordName<'a> {
+impl RecordName {
     const MAX_LEN: usize = 64;
 
-    fn decode(name_str: &'a str) -> Result<Self, RecordNameErr> {
+    fn decode(name_str: &str) -> Result<Self, RecordNameErr> {
         Self::validate(name_str)?;
-        Ok(Self(name_str))
+        Ok(Self(name_str.to_owned()))
     }
 
-    pub fn validate(name_str: &'a str) -> Result<(), RecordNameErr> {
+    pub fn validate(name_str: &str) -> Result<(), RecordNameErr> {
         match name_str.len() {
             0 => return Err(RecordNameErr::Empty),
             len if len > Self::MAX_LEN => {
@@ -80,7 +82,7 @@ pub enum RecordVersionErr {
     Zero,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RecordVersion(std::num::NonZeroU64);
 
 impl RecordVersion {

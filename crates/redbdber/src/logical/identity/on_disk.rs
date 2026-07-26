@@ -1,44 +1,81 @@
-// reconcile errs
-// declared but does not exist errs:
-//   - no matching record id's found
-//   - matching id's found but missing an index that was declared
-//   - matching id's found for indexes but missing the owning record
-
 #[derive(Debug, thiserror::Error)]
-pub enum ReconciliationErr {
-    #[error("an existing index does not match any declared indexes: {field}:{kind:?}")]
-    ExistingNotDeclared { field: String, kind: IndexKind },
+pub enum PhysicalTableParseErr {
+    #[error("physical_table_name_str cannot be empty")]
+    Empty,
+
+    #[error(
+        "physical_table_name_str is missing a record identifier open '{0}' or closing '{1}' delimiter",
+        PhysicalTable::RECORD_ID_OPEN,
+        PhysicalTable::RECORD_ID_CLOSE
+    )]
+    RecordIdDelimter,
+
+    #[error("invalid record identifier: {0}")]
+    RecordId(#[from] RecordIdParseErr),
+
+    #[error("invalid logical table type")]
+    LogicalTableType,
+
+    #[error("invalid record parse: {0}")]
+    RecordParse(#[from] RecordParseErr),
+
+    #[error("invalid index: {0}")]
+    Index(#[from] IndexParseErr),
 }
 
-struct OnDiskTables {
-    declared_records: HashMap<RecordIdentifier, DeclaredRecord>,
+pub struct PhysicalTable<'a> {
+    pub physical_table_name_str: &'a str,
+    pub record_id: RecordIdentifier<'a>,
+    pub table: LogicalTableType<'a>,
 }
 
-impl OnDiskTables {
-    // errs:
-    // - no matching record id's found
-    fn reconcile(&mut self, physical: PhysicalTable) {
-        if let Some(declared_record) = self.records.get_mut(&physical.record_id) {
-        } else {
-            todo!("handle the case where the physical record does not match any declared record");
+impl<'a> PhysicalTable<'a> {
+    const RECORD_ID_OPEN: &'static str = "<";
+    const RECORD_ID_CLOSE: &'static str = ">";
+
+    pub fn decode(physical_table_name_str: &'a str) -> Result<Self, PhysicalTableParseErr> {
+        if physical_table_name_str.is_empty() {
+            return Err(PhysicalTableParseErr::Empty);
         }
+
+        let Some(rest) = physical_table_name_str.strip_prefix(Self::RECORD_ID_OPEN) else {
+            return Err(PhysicalTableParseErr::RecordIdDelimter);
+        };
+
+        let Some((id, logical_table_str)) = rest.split_once(Self::RECORD_ID_CLOSE) else {
+            return Err(PhysicalTableParseErr::RecordIdDelimter);
+        };
+
+        let record_id = RecordIdentifier::decode(id)?;
+
+        let table = LogicalTableType::decode(logical_table_str)?;
+
+        Ok(Self {
+            physical_table_name_str,
+            record_id,
+            table,
+        })
     }
 }
 
-struct DeclaredRecord {
-    physical_table_name_str: String,
-    record_id: RecordIdentifier,
-    record: DeclaredLogicalTableType,
+pub enum LogicalTableType<'a> {
+    Record(RecordParse<'a>),
+    Index(Index<'a>),
 }
 
-impl DeclaredRecord {
-    // errs:
-    // - id's match but logical table type does not match
-    // - if both are sets AND records physical table name str must match
-    fn reconcile(&mut self, physical: PhysicalTable) -> Result<(), ReconcileErr> {}
-}
+impl<'a> LogicalTableType<'a> {
+    const RECORD_PREFIX: &'static str = "record:";
+    const INDEX_PREFIX: &'static str = "index:";
 
-enum DeclaredLogicalTableType {
-    Set(DeclaredRecordSet),
-    Map,
+    fn decode(logical_table_str: &'a str) -> Result<Self, PhysicalTableParseErr> {
+        if let Some(rest) = logical_table_str.strip_prefix(Self::RECORD_PREFIX) {
+            let record_parse = RecordParse::decode(rest)?;
+            Ok(LogicalTableType::Record(record_parse))
+        } else if let Some(rest) = logical_table_str.strip_prefix(Self::INDEX_PREFIX) {
+            let index = Index::decode(rest)?;
+            Ok(LogicalTableType::Index(index))
+        } else {
+            Err(PhysicalTableParseErr::LogicalTableType)
+        }
+    }
 }
