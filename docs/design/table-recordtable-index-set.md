@@ -7,19 +7,9 @@ index-set state carried by a record table, and the compile-time evidence that
 connects them. The database registration grammar and the complete query surface
 remain open.
 
-`RecordTable` is the public declaration and handle type. Its complete form is
-`RecordTable<Key, Record, Indexes>`, with `Indexes = ()` as the no-index
-default. The index-set parameter is both type-level enrollment evidence and the
-runtime value traversed by managed writes. `RecordIndex` names the public
-surface of one enrolled index.
+`RecordTable` is the public declaration and handle type. `RecordIndex` names the public
+surface of one enrolled index. `Map` refers only to the internal `logical/map` layer beneath those APIs and does not appear in a public signature.
 
-`Map` refers only to the internal `logical/map` layer beneath those APIs and
-does not appear in a public signature.
-
- hey are constructed and validated during const
-evaluation and own physical naming. Each index identity is namespaced beneath
-its record table's physical identity and inherits that table's version, so an
-index has no independent version.
 
 ## Record fields and selectors
 
@@ -51,13 +41,7 @@ ordering-position and `payload` helpers continue to describe the record's own
 structural comparator. They do not assign index identity or enroll a field in a
 table.
 
-The record macro restores an associated field namespace:
-
-```rust
-Human::FIELDS.email()
-Human::FIELDS.created()
-Human::FIELDS.updated()
-```
+ 
 
 Each method returns a typed field descriptor. The descriptor's concrete type
 encodes both the record and one exact direct named field, so same-typed sibling
@@ -116,12 +100,7 @@ Conceptually, the indexed declaration expands to a type shaped like:
 
 ```rust
 RecordTable<
-    UserId,
-    Human,
-    (
-        Field<Human, EMAIL>,
-        (Field<Human, CREATED>, ()),
-    ),
+   tbd
 >
 ```
 
@@ -349,58 +328,3 @@ persistent compatibility tokens.
   one physical table. Passing or selecting a table declaration is the general
   form.
 
-## Excluded alternatives
-
-- A consumer-authored table ZST creates a second application concept whose only
-  purpose is type identity.
-- A generated hidden per-entry marker is unnecessary for index enrollment when
-  the enrolled set itself is present in `RecordTable`'s type.
-- A database macro that owns every table declaration, application struct,
-  accessor, and constructor hides ordinary Rust structure behind one large
-  expansion.
-- A record-owned table prevents one record from backing several tables or
-  serving other storage roles.
-- Enrollment syntax that repeats `unique` or `many` creates a second authority
-  for cardinality.
-- Treating the field attribute as enrollment forces every table of a record to
-  maintain every attributed index.
-- A value-only erased index list cannot make unenrolled lookup fail during trait
-  resolution.
-- Separate type-level membership and runtime index catalogs can drift unless
-  both are generated from another shared authority. Storing one structural
-  index set in `RecordTable` removes that duplication.
-- Imperative registration permits declared and maintained indexes to diverge
-  and cannot provide one const-validated table value.
-- Order-sensitive enrollment gives irrelevant source ordering semantic weight
-  and causes gratuitous type changes.
-- A fully private or opaque selector type cannot serve as a cross-crate element
-  of a public table's `Indexes` type. The compiler-facing descriptor must be
-  nameable even though normal users construct it only through `Record::FIELDS`.
-
-## Outstanding questions
-
-### Design decisions to make
-
-- exact table attribute spelling and whether an indexed const must use the
-  direct `RecordTable<Key, Record>` annotation;
-- whether expanded index-set types are shown directly or hidden behind generated
-  documentation aliases;
-- exact field-identity representation and evidence trait shapes;
-- database registration grammar and how database membership is enforced at a
-  table-open call;
-- query method names, range and iteration behavior, and the concrete
-  `RecordIndex` surface;
-- sparse enrollment for optional fields and field-value-to-key conversion;
-- creation, backfill, verification, repair, retirement, and orphan handling for
-  changed index sets;
-- migration and versioning workflow;
-- database-wide erased catalog representation and open-time validation.
-
-### Research questions to resolve
-
-- verify cross-crate privacy, reexport, rustdoc, and diagnostic behavior for the
-  documentation-hidden field identities carried by public table constants;
-- measure compile-time and binary-size costs for recursive index-set
-  monomorphization;
-- measure whether database-wide erasure through one monomorphized callback per
-  table is sufficient for open and validation workloads.

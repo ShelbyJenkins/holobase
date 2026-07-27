@@ -11,10 +11,7 @@ and record types. `RecordIndex` names the public surface of an enrolled index.
 `Map` refers only to the internal `logical/map` layer beneath those APIs and
 does not appear in a public signature.
 
-They are constructed and validated during const
-evaluation and own physical naming. Each index identity is namespaced beneath
-its record table's physical identity and inherits that table's version, so
-enrollment has no per-index version.
+They are constructed and validated during const evaluation and own physical naming. Each index identity is namespaced beneath its record table's physical identity and inherits that table's version, so enrollment has no per-index version.
 
 # Record fields and selectors
 
@@ -41,21 +38,6 @@ Cardinality has one authority: `unique` or `many` appears only on the field.
 Enrollment and query APIs derive cardinality from the selector and never
 restate it.
 
-The record macro generates:
-
-- one private nominal field identity and one selector for every direct named
-  field;
-- cardinality evidence for every attributed field, including a sealed
-  cardinality state, its standalone `Storable` index key type, canonical field
-  name, and owned and archived key projections;
-- companion metadata through which the database declaration resolves a field
-  name to its generated evidence.
-
-Selectors are record-led and use the settled spelling
-`Human::FIELDS.email()`. A selector identifies both the record and the exact
-field, including same-typed sibling fields. Keeping its concrete type private
-is preferred, and the associated method can return an opaque value.
-
 A record declaration never supplies a table name, version, or primary-key
 type. A record may back several tables and may also be reused as a key or value
 elsewhere, so persistent table identity belongs to the database declaration.
@@ -72,7 +54,7 @@ Each entry supplies:
 - an entry name;
 - the key and record types;
 - the persistent table name and version;
-- enrolled fields, named without cardinality.
+- enrolled fields, named without cardinality. (why?)
 
 The record macro supplies field evidence. The database declaration generates:
 
@@ -138,57 +120,5 @@ retire physical index tables for that entry. Changing a field's cardinality
 moves each enrolled index between the `single` and `multimap` physical
 identities.
 
-# Consequences
+ 
 
-- Distinct entries allow old and new physical versions to coexist during a
-  migration. Removing the old entry retires that version after copying.
-- Access by record type alone is ambiguous when a record backs more than one
-  entry. Entry-named accessors are the general form.
-- Handle types contain a generated marker, so helper functions remain generic
-  unless a generated-alias design is selected. Marker names must be readable
-  when they appear in diagnostics.
-- The database layout is concentrated in one item. Macro diagnostics must make
-  conflicts and invalid enrollment easy to locate.
-
-# Excluded alternatives
-
-- Consumer-maintained table identity types split one table across a value,
-  marker, and synchronized trait implementations. Ordinary persistent identity
-  values such as names and versions remain valid.
-- A record-owned table prevents one record from backing several tables or
-  serving other storage roles.
-- Enrollment syntax that repeats `unique` or `many` creates a second authority
-  for cardinality.
-- Treating the field attribute as enrollment forces every table of a record to
-  maintain every attributed index.
-- A macro-free type-state builder forces generated marker types into the
-  constant's annotation. A value builder cannot make unenrolled lookup fail at
-  compile time.
-- Separate per-table macros cannot validate invariants across the complete
-  database declaration.
-- Imperative registration loses the single const-validated declaration and
-  permits declared and maintained indexes to drift.
-- A public associated selector field exposes its concrete descriptor type. A
-  fields function adds a call without improving discovery, and a selector
-  call-site macro provides weaker completion and diagnostics than
-  `Record::FIELDS.field()`.
-
-# Outstanding questions
-
-## Design decisions to make
-
-- database declaration grammar, table-name defaults, explicit name overrides,
-  distinct entry naming for coexisting versions, and whether handle aliases are
-  generated;
-- concrete selector visibility and cardinality attribute grammar;
-- query method names, range and iteration behavior, and the concrete
-  `RecordIndex` surface;
-- sparse enrollment for optional fields and field-value-to-key conversion;
-- migration and versioning workflow;
-- catalog representation, capacity, and open-time validation;
-- exact evidence trait shapes.
-
-## Research questions to resolve
-
-- how record metadata remains reachable and sufficiently private across crate
-  boundaries.

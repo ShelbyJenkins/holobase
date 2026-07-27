@@ -66,7 +66,7 @@ Because indexes are managed, the relationship between them must also be encoded 
 
 Record table identity includes the user created name, a user supplied version, the record type, and any indexes.
 ```text
-<{name}:{version}>record:{set:[{field}:{set|map},...]|map}
+<{name}:{version}>record:{unindexed_set|indexed_set:[{field}:{set|map},...]|map}
 ```
 
 A managed index's table identity is derived from and includes everything from the record table, except the indexes. It also encodes the index types.
@@ -133,14 +133,5 @@ A migration normally opens the old physical version using its old declaration, c
 
 The version number itself performs none of these operations. It merely lets both physical tables coexist under stable, explicit names while application code carries out the migration.
 
-# Design decisions to make
 
-- Define old-value extraction for update and removal.
-- Define uniqueness-failure behavior within a larger write transaction.
-- Define creation, backfill, verification, repair, drop, and orphan handling for indexes.
-- Define corruption behavior for dangling primary-key references.
 
-# Research questions to resolve
-
-- Measure transaction and batch sizes for migration and index backfill.
-- Measure the cost of index verification and repair strategies.

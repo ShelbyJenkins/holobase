@@ -73,8 +73,6 @@ However, types *anywhere* in the archived graph must implement `RkyvAdmitted`. T
 
 Writes cannot be zero-copy because redb copies inserted bytes into its own pages, and archived values must first serialize into a separate buffer; avoiding that copy would require a reserve-based write path with the exact serialized length known up front.
 
- 
-
 # Nominal newtypes with transparent encoding
 
 `#[redbdber::value(newtype)]` defines a nominal root wrapper around exactly one
