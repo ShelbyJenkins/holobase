@@ -20,6 +20,19 @@ use redbdber::{
     redbdber,
 };
 
+macro_rules! schema_entry {
+    ($name:expr, $schema:expr) => {
+        const {
+            match SchemaEntry::try_new($name, $schema) {
+                ::core::result::Result::Ok(entry) => entry,
+                ::core::result::Result::Err(_) => {
+                    ::core::panic!("test schema entry name must be valid")
+                }
+            }
+        }
+    };
+}
+
 #[redbdber]
 struct EmptyUnit;
 
@@ -326,10 +339,7 @@ fn logical_schema_renderer_owns_the_persistent_grammar() {
         (
             Schema::Order(
                 1,
-                &Schema::Fields(&[SchemaEntry {
-                    name: "id",
-                    schema: &Schema::Leaf("u64"),
-                }]),
+                &Schema::Fields(&[schema_entry!("id", &Schema::Leaf("u64"))]),
             ),
             "order(1,<(id:u64)>)",
         ),
@@ -354,43 +364,25 @@ fn logical_schema_renderer_owns_the_persistent_grammar() {
         ),
         (Schema::Fields(&[]), "<>"),
         (
-            Schema::Fields(&[SchemaEntry {
-                name: "id",
-                schema: &Schema::Leaf("u64"),
-            }]),
+            Schema::Fields(&[schema_entry!("id", &Schema::Leaf("u64"))]),
             "<(id:u64)>",
         ),
         (
             Schema::Fields(&[
-                SchemaEntry {
-                    name: "id",
-                    schema: &Schema::Leaf("u64"),
-                },
-                SchemaEntry {
-                    name: "cache",
-                    schema: &Schema::Payload(&Schema::Leaf("string")),
-                },
+                schema_entry!("id", &Schema::Leaf("u64")),
+                schema_entry!("cache", &Schema::Payload(&Schema::Leaf("string"))),
             ]),
             "<(id:u64),(cache:payload(string))>",
         ),
         (Schema::Variants(&[]), "[]"),
         (
-            Schema::Variants(&[SchemaEntry {
-                name: "None",
-                schema: &Schema::Leaf("unit"),
-            }]),
+            Schema::Variants(&[schema_entry!("None", &Schema::Leaf("unit"))]),
             "[None:unit]",
         ),
         (
             Schema::Variants(&[
-                SchemaEntry {
-                    name: "None",
-                    schema: &Schema::Leaf("unit"),
-                },
-                SchemaEntry {
-                    name: "Some",
-                    schema: &Schema::Tuple(&[&Schema::Leaf("u8")]),
-                },
+                schema_entry!("None", &Schema::Leaf("unit")),
+                schema_entry!("Some", &Schema::Tuple(&[&Schema::Leaf("u8")])),
             ]),
             "[None:unit|Some:(u8,)]",
         ),
@@ -416,19 +408,11 @@ fn invalid_schema_text_is_rejected_before_rendering() {
         Schema::Newtype("domain::::Id", &Schema::Leaf("u8")),
         Schema::Newtype("domain:Id", &Schema::Leaf("u8")),
         Schema::Newtype("domain::r#Id", &Schema::Leaf("u8")),
-        Schema::Fields(&[SchemaEntry {
-            name: "",
-            schema: &Schema::Leaf("u8"),
-        }]),
-        Schema::Fields(&[SchemaEntry {
-            name: "id:value",
-            schema: &Schema::Leaf("u8"),
-        }]),
-        Schema::Variants(&[SchemaEntry {
-            name: "r#Value",
-            schema: &Schema::Leaf("unit"),
-        }]),
+        Schema::Fields(&[schema_entry!("id:value", &Schema::Leaf("u8"))]),
+        Schema::Variants(&[schema_entry!("r#Value", &Schema::Leaf("unit"))]),
     ];
+
+    assert!(SchemaEntry::try_new("", &Schema::Leaf("u8")).is_err());
 
     for schema in invalid {
         assert!(

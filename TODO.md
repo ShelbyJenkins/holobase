@@ -14,3 +14,18 @@ AI, LLMs, and coding agents are not to edit this file. It is for user notes.
 
  
 
+
+#[redbdber]
+struct Human {
+    #[redbdber(unique, 3)]
+    email: String,
+
+    #[redbdber(many, 1)]
+    created: u64,
+
+    #[redbdber(many, 2)]
+    updated: u64,
+
+    #[redbdber(payload)]
+    photo: Vec<u8>,
+}

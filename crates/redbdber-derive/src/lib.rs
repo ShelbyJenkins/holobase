@@ -859,7 +859,14 @@ fn logical_schema_tokens(
                     schema
                 };
                 quote! {
-                    #runtime::__private::SchemaEntry { name: #name, schema: #schema }
+                    const {
+                        match #runtime::__private::SchemaEntry::try_new(#name, #schema) {
+                            ::core::result::Result::Ok(entry) => entry,
+                            ::core::result::Result::Err(_) => {
+                                ::core::panic!("generated schema entry name must be valid")
+                            }
+                        }
+                    }
                 }
             });
 
@@ -895,9 +902,13 @@ fn struct_logical_schema(
                 let position = ordering.and_then(|ordering| ordering.position(index));
                 let schema = field_logical_schema(field, payload, position, item_name, runtime);
                 quote! {
-                    #runtime::__private::SchemaEntry {
-                        name: #name,
-                        schema: #schema,
+                    const {
+                        match #runtime::__private::SchemaEntry::try_new(#name, #schema) {
+                            ::core::result::Result::Ok(entry) => entry,
+                            ::core::result::Result::Err(_) => {
+                                ::core::panic!("generated schema entry name must be valid")
+                            }
+                        }
                     }
                 }
             });

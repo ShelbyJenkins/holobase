@@ -5,32 +5,39 @@
 //! records the complete stored shape plus occurrence metadata for payload
 //! exclusion and non-default local comparison precedence.
 
+use crate::field::{Field, FieldErr};
+
 /// Persistent logical type schema.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[doc(hidden)]
 pub enum Schema {
-    /// A nominal root wrapper.
+    /// A nominal root wrapper, rendered as `!name(inner)`, such as
+    /// `!domain::UserId(u64)`.
     Newtype(&'static str, &'static Schema),
-    /// A project-owned terminal token.
+    /// A project-owned terminal token, rendered directly, such as `u64`.
     Leaf(&'static str),
-    /// An out-of-line boxed child.
+    /// An out-of-line boxed child, rendered as `box(inner)`, such as `box(u8)`.
     Boxed(&'static Schema),
-    /// A repeated child whose length is not part of the schema.
+    /// A repeated child whose length is not part of the schema, rendered as `(inner)`, such as
+    /// `(u8)`.
     Sequence(&'static Schema),
-    /// An optional child.
+    /// An optional child, rendered as `?(inner)`, such as `?(string)`.
     Optional(&'static Schema),
-    /// A fixed-length repeated child.
+    /// A fixed-length repeated child, rendered as `(inner;length)`, such as `(u8;4)`.
     Array(u64, &'static Schema),
-    /// Positional children in declaration order.
+    /// Positional children in declaration order, rendered as `()`, `(u8,)`, or `(u8,string)`.
     Tuple(&'static [&'static Schema]),
-    /// Named fields.
+    /// Named fields, rendered as `<(name:schema),...>`, such as `<(id:u64),(name:string)>`.
     Fields(&'static [SchemaEntry]),
-    /// Named variants and their payloads.
+    /// Named variants and their payloads, rendered as `[name:schema|...]`, such as
+    /// `[None:unit|Some:(u8,)]`.
     Variants(&'static [SchemaEntry]),
     /// A stored child occurrence in a sibling group whose resolved comparison
-    /// order differs from declaration order. The integer is its local rank.
+    /// order differs from declaration order. The integer is its local rank. Renders as
+    /// `order(rank,inner)`, such as `order(1,u64)`.
     Order(u64, &'static Schema),
-    /// A stored child occurrence excluded from comparison.
+    /// A stored child occurrence excluded from comparison, rendered as `payload(inner)`, such as
+    /// `payload(string)`.
     Payload(&'static Schema),
 }
 
@@ -39,9 +46,27 @@ pub enum Schema {
 #[doc(hidden)]
 pub struct SchemaEntry {
     /// Persistent field or variant name.
-    pub name: &'static str,
+    name: Field,
     /// Schema of the field or variant payload.
-    pub schema: &'static Schema,
+    schema: &'static Schema,
+}
+
+impl SchemaEntry {
+    #[doc(hidden)]
+    pub const fn try_new(name: &str, schema: &'static Schema) -> Result<Self, FieldErr> {
+        match Field::try_new(name) {
+            Ok(name) => Ok(Self { name, schema }),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub const fn name(&self) -> &Field {
+        &self.name
+    }
+
+    pub const fn schema(&self) -> &'static Schema {
+        self.schema
+    }
 }
 
 impl Schema {
@@ -72,7 +97,7 @@ impl Schema {
             Self::Fields(entries) | Self::Variants(entries) => {
                 let mut index = 0;
                 while index < entries.len() {
-                    Self::validate_entry_name(entries[index].name);
+                    Self::validate_entry_name(entries[index].name.encode());
                     entries[index].schema.validate();
                     index += 1;
                 }
@@ -122,7 +147,11 @@ impl Schema {
                 entries
                     .iter()
                     .map(|entry| {
-                        format!("({}:{})", entry.name, entry.schema.render_validated())
+                        format!(
+                            "({}:{})",
+                            entry.name.encode(),
+                            entry.schema.render_validated()
+                        )
                     })
                     .collect::<Vec<_>>()
                     .join(",")
@@ -131,7 +160,13 @@ impl Schema {
                 "[{}]",
                 entries
                     .iter()
-                    .map(|entry| { format!("{}:{}", entry.name, entry.schema.render_validated()) })
+                    .map(|entry| {
+                        format!(
+                            "{}:{}",
+                            entry.name.encode(),
+                            entry.schema.render_validated()
+                        )
+                    })
                     .collect::<Vec<_>>()
                     .join("|")
             ),

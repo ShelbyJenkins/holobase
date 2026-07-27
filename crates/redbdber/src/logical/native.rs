@@ -696,13 +696,17 @@ impl<T: ArchivedOrd> ArchivedOrd for Option<T> {
 // Result
 unsafe impl<T: RkyvAdmitted, E: RkyvAdmitted> RkyvAdmitted for Result<T, E> {
     const SCHEMA: &'static Schema = &Schema::Variants(&[
-        SchemaEntry {
-            name: "Ok",
-            schema: &Schema::Tuple(&[<T as RkyvAdmitted>::SCHEMA]),
+        const {
+            match SchemaEntry::try_new("Ok", &Schema::Tuple(&[<T as RkyvAdmitted>::SCHEMA])) {
+                Ok(entry) => entry,
+                Err(_) => panic!("native Result schema entry name must be valid"),
+            }
         },
-        SchemaEntry {
-            name: "Err",
-            schema: &Schema::Tuple(&[<E as RkyvAdmitted>::SCHEMA]),
+        const {
+            match SchemaEntry::try_new("Err", &Schema::Tuple(&[<E as RkyvAdmitted>::SCHEMA])) {
+                Ok(entry) => entry,
+                Err(_) => panic!("native Result schema entry name must be valid"),
+            }
         },
     ]);
 

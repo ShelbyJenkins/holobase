@@ -1,5 +1,4 @@
 use super::*;
-use std::collections::HashSet;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PhysicalParseErr {
@@ -68,7 +67,7 @@ pub enum PhysicalParseErr {
     MissingIndexSep,
 
     #[error("invalid index field: {0}")]
-    IndexField(#[from] IndexFieldErr),
+    IndexField(#[from] FieldErr),
 
     #[error(
         "invalid physical table kind: only '{0}' or '{1}' are valid record kinds",
@@ -77,7 +76,8 @@ pub enum PhysicalParseErr {
     )]
     InvalidIndexKind,
 }
-pub(super) enum PhysicalDecode {
+
+pub enum PhysicalDecode {
     Decoded(Physical),
     Scoped {
         record_id: RecordIdentifier,
@@ -90,66 +90,67 @@ pub(super) enum PhysicalDecode {
 }
 
 impl PhysicalDecode {
-    pub(super) fn decode(redb_map_kind: MapKind, physical_table_name_str: &str) -> Self {
-        match Physical::decode(redb_map_kind, physical_table_name_str) {
-            Ok(physical) => Self::Decoded(physical),
+    pub fn decode(redb_map_kind: MapKind, physical_table_name_str: &str) -> Self {
+        if physical_table_name_str.is_empty() {
+            return Self::Unscoped {
+                physical_table_name: physical_table_name_str.to_owned(),
+                source: PhysicalParseErr::PhysicalTableNameEmpty,
+            };
+        }
+
+        let Some(rest) = physical_table_name_str.strip_prefix(Physical::RECORD_ID_OPEN) else {
+            return Self::Unscoped {
+                physical_table_name: physical_table_name_str.to_owned(),
+                source: PhysicalParseErr::RecordIdDelimter,
+            };
+        };
+
+        let Some((record_id_str, logical_table_str)) = rest.split_once(Physical::RECORD_ID_CLOSE)
+        else {
+            return Self::Unscoped {
+                physical_table_name: physical_table_name_str.to_owned(),
+                source: PhysicalParseErr::RecordIdDelimter,
+            };
+        };
+
+        let record_id = match RecordIdentifier::decode(record_id_str) {
+            Ok(record_id) => record_id,
             Err(source) => {
-                let record_id = physical_table_name_str
-                    .strip_prefix(Physical::RECORD_ID_OPEN)
-                    .and_then(|rest| {
-                        rest.split_once(Physical::RECORD_ID_CLOSE)
-                            .map(|(record_id, _)| record_id)
-                    })
-                    .and_then(|record_id| RecordIdentifier::decode(record_id).ok());
-
-                let Some(record_id) = record_id else {
-                    return Self::Unscoped {
-                        physical_table_name: physical_table_name_str.to_owned(),
-                        source,
-                    };
+                return Self::Unscoped {
+                    physical_table_name: physical_table_name_str.to_owned(),
+                    source: source.into(),
                 };
-
-                Self::Scoped { record_id, source }
             }
+        };
+
+        match LogicalType::decode(redb_map_kind, logical_table_str) {
+            Ok(logical) => Self::Decoded(Physical { record_id, logical }),
+            Err(source) => Self::Scoped { record_id, source },
         }
     }
 }
 
-pub(super) struct Physical {
-    pub(super) record_id: RecordIdentifier,
-    pub(super) logical: LogicalType,
+pub struct Physical {
+    pub record_id: RecordIdentifier,
+    pub logical: LogicalType,
 }
 
 impl Physical {
     const RECORD_ID_OPEN: &'static str = "<";
     const RECORD_ID_CLOSE: &'static str = ">";
 
-    /// Decodes a `PhysicalTableName` string into a `Physical` from:
-    /// `<{name}:{version}>record:{unindexed_set|indexed_set:[{field}:{set|map},...]|map}`
-    pub(super) fn decode(
-        redb_map_kind: MapKind,
-        physical_table_name_str: &str,
-    ) -> Result<Self, PhysicalParseErr> {
-        if physical_table_name_str.is_empty() {
-            return Err(PhysicalParseErr::PhysicalTableNameEmpty);
-        }
-        let Some(rest) = physical_table_name_str.strip_prefix(Self::RECORD_ID_OPEN) else {
-            return Err(PhysicalParseErr::RecordIdDelimter);
-        };
-
-        let Some((id, logical_table_str)) = rest.split_once(Self::RECORD_ID_CLOSE) else {
-            return Err(PhysicalParseErr::RecordIdDelimter);
-        };
-
-        let record_id = RecordIdentifier::decode(id)?;
-
-        let logical = LogicalType::decode(redb_map_kind, logical_table_str)?;
-
-        Ok(Self { record_id, logical })
+    pub fn encode(&self) -> String {
+        format!(
+            "{}{}{}{}",
+            Self::RECORD_ID_OPEN,
+            self.record_id.encode(),
+            Self::RECORD_ID_CLOSE,
+            self.logical.encode()
+        )
     }
 }
 
-pub(super) enum LogicalType {
+pub enum LogicalType {
     Record(Record),
     Index(Index),
 }
@@ -157,6 +158,13 @@ pub(super) enum LogicalType {
 impl LogicalType {
     const RECORD_PREFIX: &'static str = "record:";
     const INDEX_PREFIX: &'static str = "index:";
+
+    fn encode(&self) -> String {
+        match self {
+            LogicalType::Record(record) => format!("{}{}", Self::RECORD_PREFIX, record.encode()),
+            LogicalType::Index(index) => format!("{}{}", Self::INDEX_PREFIX, index.encode()),
+        }
+    }
 
     /// Decodes logical_type_str into a `LogicalType` from either:
     /// `record:{unindexed_set|indexed_set:[{field}:{set|map},...]|map}`
@@ -208,8 +216,8 @@ impl LogicalType {
     }
 }
 
-pub(super) enum Record {
-    IndexedSet { indexes: HashSet<Index> },
+pub enum Record {
+    IndexedSet { indexes: IndexSet },
     UnindexedSet,
     Map,
 }
@@ -218,6 +226,21 @@ impl Record {
     const INDEX_MANIFEST_SEPARATOR: char = ':';
     const INDEX_MANIFEST_OPEN: char = '[';
     const INDEX_MANIFEST_CLOSE: char = ']';
+
+    fn encode(&self) -> String {
+        match self {
+            Record::UnindexedSet => RecordKind::UNINDEXED_SET.to_owned(),
+            Record::Map => RecordKind::MAP.to_owned(),
+            Record::IndexedSet { indexes } => format!(
+                "{}{}{}{}{}",
+                RecordKind::INDEXED_SET,
+                Self::INDEX_MANIFEST_SEPARATOR,
+                Self::INDEX_MANIFEST_OPEN,
+                indexes.encode(),
+                Self::INDEX_MANIFEST_CLOSE
+            ),
+        }
+    }
 
     /// Decodes a record as a set or a map from a record manifest:
     /// `unindexed_set|indexed_set:[{field}:{set|map},...]|map}`
@@ -256,13 +279,34 @@ impl Record {
             return Err(PhysicalParseErr::IndexedSetHasNoIndexes);
         }
 
-        let mut previous_field: Option<IndexField> = None;
-        let mut indexes = HashSet::new();
+        let indexes = IndexSet::decode(indexes_str)?;
+
+        Ok(Self::IndexedSet { indexes })
+    }
+}
+
+/// A non-empty collection of `Index`es, deduplicated by field and always
+/// stored in one canonical order (ascending by field). This is the only
+/// place "canonical order" is defined -- nothing else sorts or compares
+/// fields, whether building one in code or parsing one from a manifest.
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub struct IndexSet(Vec<Index>);
+
+impl IndexSet {
+    /// Decodes an `IndexSet` from a manifest body, e.g. `age:set,name:map`.
+    /// Unlike `new`, entries must *already* appear in ascending field order
+    /// in the text -- that's what makes the encoded manifest canonical, so
+    /// out-of-order input is a parse error rather than something we
+    /// silently fix up.
+    fn decode(indexes_str: &str) -> Result<Self, PhysicalParseErr> {
+        let mut previous_field: Option<Field> = None;
+        let mut indexes = Vec::new();
 
         for index_str in indexes_str.split(',') {
             let index = Index::decode(index_str)?;
+
             if let Some(previous_field) = previous_field.as_ref() {
-                match previous_field.cmp(&index.field()) {
+                match previous_field.cmp(index.field()) {
                     core::cmp::Ordering::Less => {}
                     core::cmp::Ordering::Equal => {
                         return Err(PhysicalParseErr::IndexManifestDuplicate);
@@ -274,26 +318,58 @@ impl Record {
             }
 
             previous_field = Some(index.field().clone());
-            indexes.insert(index);
+            indexes.push(index);
         }
 
         debug_assert!(
             !indexes.is_empty(),
-            "proves that a Some result is always non-empty"
+            "splitting a non-empty str on ',' always yields at least one item"
         );
 
-        Ok(Self::IndexedSet { indexes })
+        Ok(Self(indexes))
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Index> {
+        self.0.iter()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn encode(&self) -> String {
+        self.0
+            .iter()
+            .map(Index::encode)
+            .collect::<Vec<_>>()
+            .join(",")
     }
 }
 
-#[derive(Eq, Hash, PartialEq)]
-pub(super) enum Index {
-    Set(IndexField),
-    Map(IndexField),
+impl<'a> IntoIterator for &'a IndexSet {
+    type Item = &'a Index;
+    type IntoIter = std::slice::Iter<'a, Index>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+#[derive(Debug, Eq, Hash, PartialEq)]
+pub enum Index {
+    Set(Field),
+    Map(Field),
 }
 
 impl Index {
     const SEPARATOR: char = ':';
+
+    fn encode(&self) -> String {
+        match self {
+            Index::Set(field) => format!("{}{}{}", field.encode(), Self::SEPARATOR, MapKind::SET),
+            Index::Map(field) => format!("{}{}{}", field.encode(), Self::SEPARATOR, MapKind::MAP),
+        }
+    }
 
     /// Decodes index_str into an `Index` from:
     /// `{field}:{set|map}`
@@ -304,7 +380,7 @@ impl Index {
         let Some((field, kind)) = index_str.split_once(Self::SEPARATOR) else {
             return Err(PhysicalParseErr::MissingIndexSep);
         };
-        let field = IndexField::decode(field)?;
+        let field = Field::decode(field)?;
 
         match MapKind::decode(kind) {
             Some(MapKind::Set) => Ok(Index::Set(field)),
@@ -313,10 +389,17 @@ impl Index {
         }
     }
 
-    pub(super) fn field(&self) -> &IndexField {
+    pub fn field(&self) -> &Field {
         match self {
             Index::Set(field) => field,
             Index::Map(field) => field,
+        }
+    }
+
+    pub fn map_kind(&self) -> MapKind {
+        match self {
+            Self::Set(_) => MapKind::Set,
+            Self::Map(_) => MapKind::Map,
         }
     }
 }

@@ -4,16 +4,22 @@ extern crate self as redbdber;
 
 pub use redbdber_derive::{RkyvAdmitted, redbdber};
 
-pub mod catalog;
+pub mod field;
 pub mod logical;
+pub mod map_catalog;
 pub mod record_id;
 
+use core::marker::PhantomData;
+use field::*;
 use record_id::*;
 
 /// Re-exports for macro-emitted code. Not public API.
 #[doc(hidden)]
 pub mod __private {
-    pub use crate::logical::{ArchivedOrd, Schema, SchemaEntry};
+    pub use crate::{
+        field::*,
+        logical::{ArchivedOrd, Schema, SchemaEntry},
+    };
     pub use ::rkyv;
 }
 
@@ -53,7 +59,7 @@ impl core::fmt::Display for RecordKind {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum MapKind {
+pub enum MapKind {
     Set,
     Map,
 }
@@ -79,84 +85,5 @@ impl core::fmt::Display for MapKind {
             MapKind::Set => write!(f, "{}", Self::SET),
             MapKind::Map => write!(f, "{}", Self::MAP),
         }
-    }
-}
-
-#[derive(Debug)]
-pub enum IndexFieldErr {
-    Empty,
-    TooLong { max: usize, length: usize },
-}
-
-const_format::impl_fmt! {
-    impl IndexFieldErr;
-
-    pub const fn const_display_fmt(
-        &self,
-        formatter: &mut const_format::Formatter<'_>,
-    ) -> Result<(), const_format::Error> {
-        match self {
-            Self::Empty => {
-                formatter.write_str("index field must not be empty")
-            }
-            Self::TooLong { max, length } => const_format::writec!(
-                formatter,
-                "index field exceeds {} bytes (length: {})",
-                *max,
-                *length,
-            ),
-        }
-    }
-}
-
-impl IndexFieldErr {
-    const fn message(&self) -> const_format::StrWriter<[u8; 128]> {
-        let mut writer = const_format::StrWriter::new([0; 128]);
-
-        {
-            let writer_ref: &mut const_format::StrWriter = &mut writer;
-            let mut formatter = writer_ref.make_formatter(const_format::FormattingFlags::NEW);
-
-            const_format::unwrap!(self.const_display_fmt(&mut formatter));
-        }
-
-        writer
-    }
-}
-
-impl core::fmt::Display for IndexFieldErr {
-    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let message = self.message();
-        let message: &const_format::StrWriter = &message;
-        formatter.write_str(message.as_str())
-    }
-}
-
-impl core::error::Error for IndexFieldErr {}
-
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct IndexField(pub String);
-
-impl IndexField {
-    const MAX_LEN: usize = 128;
-
-    fn decode(field_str: &str) -> Result<Self, IndexFieldErr> {
-        Self::validate(field_str)?;
-        Ok(Self(field_str.to_owned()))
-    }
-
-    const fn validate(field_str: &str) -> Result<(), IndexFieldErr> {
-        match field_str.len() {
-            0 => return Err(IndexFieldErr::Empty),
-            len if len > Self::MAX_LEN => {
-                return Err(IndexFieldErr::TooLong {
-                    max: Self::MAX_LEN,
-                    length: len,
-                });
-            }
-            _ => {}
-        }
-
-        Ok(())
     }
 }

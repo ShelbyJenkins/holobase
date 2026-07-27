@@ -1,5 +1,6 @@
 [workspace]
-members=["crates/redbdber", "crates/redbdber-derive"]
+# members=["crates/redbdber", "crates/redbdber-derive"]
+members=["crates/redbdber"]
 resolver="3"
 
 [workspace.dependencies]
