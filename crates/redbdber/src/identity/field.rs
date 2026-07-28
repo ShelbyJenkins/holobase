@@ -1,5 +1,3 @@
-use core::num::NonZeroU8;
-
 #[derive(Debug)]
 pub enum FieldErr {
     Empty,
@@ -14,9 +12,7 @@ const_format::impl_fmt! {
         formatter: &mut const_format::Formatter<'_>,
     ) -> Result<(), const_format::Error> {
         match self {
-            Self::Empty => {
-                formatter.write_str("field must not be empty")
-            }
+            Self::Empty => formatter.write_str("field must not be empty"),
             Self::TooLong { max, length } => const_format::writec!(
                 formatter,
                 "field exceeds {} bytes (length: {})",
@@ -46,6 +42,7 @@ impl core::fmt::Display for FieldErr {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let message = self.message();
         let message: &const_format::StrWriter = &message;
+
         formatter.write_str(message.as_str())
     }
 }
@@ -53,47 +50,59 @@ impl core::fmt::Display for FieldErr {
 impl core::error::Error for FieldErr {}
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct Field {
-    bytes: [u8; Self::MAX_LEN],
-    length: NonZeroU8,
+pub struct Field<'a> {
+    value: &'a str,
 }
 
-impl Field {
-    const MAX_LEN: usize = 128;
+impl<'a> Field<'a> {
+    pub const MAX_LEN: usize = 128;
 
-    pub const fn try_new(field_str: &str) -> Result<Self, FieldErr> {
-        let field_len = field_str.len();
-        if field_len > Self::MAX_LEN {
+    pub const fn try_new(field_str: &'a str) -> Result<Self, FieldErr> {
+        let length = field_str.len();
+
+        if length == 0 {
+            return Err(FieldErr::Empty);
+        }
+
+        if length > Self::MAX_LEN {
             return Err(FieldErr::TooLong {
                 max: Self::MAX_LEN,
-                length: field_len,
+                length,
             });
         }
 
-        let Some(length) = NonZeroU8::new(field_len as u8) else {
-            return Err(FieldErr::Empty);
-        };
+        Ok(Self { value: field_str })
+    }
 
-        let mut bytes = [0; Self::MAX_LEN];
-        let input = field_str.as_bytes();
+    pub const fn len(&self) -> usize {
+        self.value.len()
+    }
+
+    pub const fn const_eq(&self, other: &Self) -> bool {
+        let left = self.value.as_bytes();
+        let right = other.value.as_bytes();
+
+        if left.len() != right.len() {
+            return false;
+        }
+
         let mut index = 0;
-        while index < field_len {
-            bytes[index] = input[index];
+        while index < left.len() {
+            if left[index] != right[index] {
+                return false;
+            }
+
             index += 1;
         }
 
-        Ok(Self { bytes, length })
+        true
     }
 
-    pub const fn encode(&self) -> &str {
-        let (bytes, _) = self.bytes.split_at(self.length.get() as usize);
-
-        // SAFETY: construction copies bytes from a valid `str`, and callers
-        // can access neither the bytes nor the length independently.
-        unsafe { core::str::from_utf8_unchecked(bytes) }
+    pub const fn encode(&self) -> &'a str {
+        self.value
     }
 
-    pub fn decode(field_str: &str) -> Result<Self, FieldErr> {
+    pub const fn decode(field_str: &'a str) -> Result<Self, FieldErr> {
         Self::try_new(field_str)
     }
 }

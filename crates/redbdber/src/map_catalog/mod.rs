@@ -10,6 +10,8 @@ use physical_catalog::*;
 use physical_types::*;
 use planned_catalog::*;
 
+pub use physical_types::{Index, IndexSet, LogicalType, Physical, Record};
+
 // Record table:
 // <{name}:{version}>record:{unindexed_set|indexed_set:[{field}:{set|map},...]|map}
 // Index table:

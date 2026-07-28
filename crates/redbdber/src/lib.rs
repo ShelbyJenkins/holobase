@@ -4,24 +4,29 @@ extern crate self as redbdber;
 
 pub use redbdber_derive::{RkyvAdmitted, redbdber};
 
-pub mod field;
-pub mod logical;
-pub mod map_catalog;
-pub mod record_id;
+// pub mod logical;
+pub mod identity;
+pub mod logical_new;
+// pub mod map_catalog;
+pub mod new_api;
+// pub mod record_id_old;
 
 use core::marker::PhantomData;
-use field::*;
-use record_id::*;
+// use record_id_old::*;
+use identity::*;
+use logical_new::*;
+use tstr::TS;
 
-/// Re-exports for macro-emitted code. Not public API.
-#[doc(hidden)]
-pub mod __private {
-    pub use crate::{
-        field::*,
-        logical::{ArchivedOrd, Schema, SchemaEntry},
-    };
-    pub use ::rkyv;
-}
+// /// Re-exports for macro-emitted code. Not public API.
+// #[doc(hidden)]
+// pub mod __private {
+//     pub use crate::{
+//         field::*,
+//         logical::{ArchivedOrd, Schema, SchemaEntry},
+//     };
+//     pub use rkyv;
+//     pub use tstr;
+// }
 
 #[derive(Debug)]
 enum RecordKind {

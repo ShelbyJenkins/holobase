@@ -18,4 +18,5 @@ redb.workspace=true
 redbdber-derive={path="../redbdber-derive", version="0.1.0"}
 rkyv.workspace=true
 thiserror.workspace=true
+tstr.workspace=true
 uuid.workspace=true

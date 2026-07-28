@@ -1039,6 +1039,15 @@ fn expand_storable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenStr
                 })
             }
         }
+
+        #[allow(non_local_definitions)]
+        impl #runtime::logical_new::ArchivedView for #name {
+            fn as_archived<'view>(
+                view: <Self as #runtime::logical_new::Storable>::View<'view>,
+            ) -> &'view <Self as #rkyv::Archive>::Archived {
+                view
+            }
+        }
     }
 }
 

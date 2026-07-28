@@ -293,6 +293,25 @@ impl Record {
 pub struct IndexSet(Vec<Index>);
 
 impl IndexSet {
+    /// Builds an `IndexSet` from a record's declared indexes, sorting them
+    /// into the same ascending-by-field canonical order `decode` requires a
+    /// manifest to already be in.
+    ///
+    /// Declaring the same field twice is a programmer error, not malformed
+    /// input, so it's a `debug_assert` rather than a parse error.
+    pub fn new(mut indexes: Vec<Index>) -> Self {
+        indexes.sort_by(|left, right| left.field().cmp(right.field()));
+
+        debug_assert!(
+            indexes
+                .windows(2)
+                .all(|pair| pair[0].field() != pair[1].field()),
+            "declared indexes must not repeat a field"
+        );
+
+        Self(indexes)
+    }
+
     /// Decodes an `IndexSet` from a manifest body, e.g. `age:set,name:map`.
     /// Unlike `new`, entries must *already* appear in ascending field order
     /// in the text -- that's what makes the encoded manifest canonical, so
