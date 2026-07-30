@@ -104,15 +104,10 @@ impl Field<'_> {
 
 /// A type's persistent schema id.
 ///
-/// Implemented by every shape below and by each stored type, so a shape's
-/// member may be either another shape or a stored type. A trait rather than a
-/// generic because a member is reached through a type parameter, and an
-/// inherent method on a generic is not reachable that way; the shape types
-/// below carry everything a wrapper would have.
-///
-/// A stored type's implementation names exactly one shape and does nothing
-/// else, so a type cannot render as two shapes and nothing selects a shape on
-/// its behalf.
+/// Implemented by the schema-description shapes below. A stored type names one
+/// shape through [`Storable::Schema`], while schema-only composition remains in
+/// this trait. This keeps representation-bearing types under `Storable` without
+/// requiring schema-description types to implement storage behavior.
 pub trait SchemaId {
     /// Appends this id to `output`.
     ///
@@ -253,7 +248,7 @@ where
 impl<Name, Inner> SchemaId for Newtype<Name, Inner>
 where
     Name: tstr::IsTStr + ?Sized,
-    Inner: SchemaId + ?Sized,
+    Inner: Storable,
 {
     fn write_schema_id(output: &mut String) {
         const { Self::validate_name() };
@@ -269,7 +264,7 @@ where
 /// An out-of-line boxed child, rendered as `box(inner)`.
 pub struct Boxed<Inner: ?Sized>(PhantomData<fn() -> *const Inner>);
 
-impl<Inner: SchemaId + ?Sized> SchemaId for Boxed<Inner> {
+impl<Inner: Storable> SchemaId for Boxed<Inner> {
     fn write_schema_id(output: &mut String) {
         output.push_str("box(");
         Inner::write_schema_id(output);
@@ -281,7 +276,7 @@ impl<Inner: SchemaId + ?Sized> SchemaId for Boxed<Inner> {
 /// `(inner)`.
 pub struct Sequence<Item: ?Sized>(PhantomData<fn() -> *const Item>);
 
-impl<Item: SchemaId + ?Sized> SchemaId for Sequence<Item> {
+impl<Item: Storable> SchemaId for Sequence<Item> {
     fn write_schema_id(output: &mut String) {
         output.push('(');
         Item::write_schema_id(output);
@@ -292,7 +287,7 @@ impl<Item: SchemaId + ?Sized> SchemaId for Sequence<Item> {
 /// An optional child, rendered as `?(inner)`.
 pub struct Optional<Inner: ?Sized>(PhantomData<fn() -> *const Inner>);
 
-impl<Inner: SchemaId + ?Sized> SchemaId for Optional<Inner> {
+impl<Inner: Storable> SchemaId for Optional<Inner> {
     fn write_schema_id(output: &mut String) {
         output.push_str("?(");
         Inner::write_schema_id(output);
@@ -301,9 +296,9 @@ impl<Inner: SchemaId + ?Sized> SchemaId for Optional<Inner> {
 }
 
 /// A fixed-length repeated child, rendered as `(inner;length)`.
-pub struct Array<Item: ?Sized, const LENGTH: u64>(PhantomData<fn() -> *const Item>);
+pub struct Array<Item: ?Sized, const LENGTH: usize>(PhantomData<fn() -> *const Item>);
 
-impl<Item: SchemaId + ?Sized, const LENGTH: u64> SchemaId for Array<Item, LENGTH> {
+impl<Item: Storable, const LENGTH: usize> SchemaId for Array<Item, LENGTH> {
     fn write_schema_id(output: &mut String) {
         output.push('(');
         Item::write_schema_id(output);
@@ -400,9 +395,9 @@ pub struct ElementDesc {
 
 impl ElementDesc {
     /// Describes an element stored as `T`.
-    pub const fn of<T: SchemaId + ?Sized>() -> Self {
+    pub const fn of<T: Storable>() -> Self {
         Self {
-            write_id: <T as SchemaId>::write_schema_id,
+            write_id: <T as Storable>::write_schema_id,
         }
     }
 

@@ -2,13 +2,11 @@
 //! ===================================================
 //!
 //! Defines root encoding, decoding, reconstruction, comparison, and persistent
-//! logical schema identity. [`RkyvAdmitted`] separately establishes that an
-//! archived type and everything reachable from it require only byte alignment.
+//! logical schema identity. Hidden implementation traits establish archived
+//! placement safety and comparison.
 //!
-//! [`schema`] owns the schema vocabulary, this module owns root storage and
-//! admission contracts, and [`native`](super::native) owns the audited
-//! foreign-type floor. `#[redbdber]` emits the structural contracts, while
-//! `#[redbdber(admitted)]` emits controlled admission only.
+//! [`schema`] owns the schema vocabulary, this module owns root storage, and
+//! [`native`](super::native) owns the audited foreign-type floor.
 //!
 //! Structural roots omit their Rust type name from [`SchemaId`]. Newtype roots
 //! include their definition-qualified name while encoding the inner root bytes.
@@ -22,10 +20,28 @@ use super::*;
 /// remains deliberately unsealed; manual implementations must keep their schema,
 /// codecs, and comparators consistent.
 ///
-/// [`SchemaId`] is a supertrait because every stored root has a persistent
-/// identity: it is what redb validates the column against on open. Nothing can
-/// be stored without being able to say what it is.
-pub trait Storable: SchemaId + 'static {
+/// Every stored root names exactly one schema shape. That identity is what redb
+/// validates when opening a column.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` does not implement `Storable`",
+    label = "this representation-bearing type must implement `Storable`"
+)]
+pub trait Storable: crate::__private::RkyvAdmitted + 'static {
+    /// The one persistent schema shape of this type.
+    type Schema: SchemaId;
+
+    /// Appends this type's persistent schema id to `output`.
+    fn write_schema_id(output: &mut String) {
+        Self::Schema::write_schema_id(output);
+    }
+
+    /// Renders this type's persistent schema id.
+    fn schema_id() -> String {
+        let mut output = String::new();
+        Self::write_schema_id(&mut output);
+        output
+    }
+
     /// Caller-facing payload: what `insert`/`get` traffic in. With no codec
     /// wrapper in the design this is always `Self` today; it stays an
     /// associated type so a future type-level tag (versioning, an
@@ -43,9 +59,17 @@ pub trait Storable: SchemaId + 'static {
     /// Compares two decoded standalone roots.
     ///
     /// The comparison must be deterministic, total, antisymmetric, and
-    /// transitive. When `Self` also implements [`ArchivedOrd`], root and
-    /// archived comparison must agree.
+    /// transitive. Root and archived comparison must agree.
     fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering;
+
+    /// Compares two archived occurrences of this type.
+    ///
+    /// `Equal` means logical comparison equality, not archived-byte equality.
+    #[doc(hidden)]
+    fn cmp_archived(
+        left: &::rkyv::Archived<Self>,
+        right: &::rkyv::Archived<Self>,
+    ) -> core::cmp::Ordering;
 
     fn fixed_width() -> Option<usize> {
         None
@@ -80,5 +104,4 @@ pub trait Storable: SchemaId + 'static {
             Err(error) => panic!("{error}"),
         }
     }
-
 }

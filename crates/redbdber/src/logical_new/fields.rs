@@ -40,9 +40,9 @@ use super::*;
     label = "no such field on this record",
     note = "fields are declared by `#[redbdber]` on the record; check the spelling"
 )]
-pub trait FieldSchema<Name: tstr::IsTStr + ?Sized>: RkyvAdmitted {
+pub trait FieldSchema<Name: tstr::IsTStr + ?Sized>: Storable {
     /// The field's stored value type.
-    type Value: SchemaId + RkyvAdmitted;
+    type Value: Storable;
 
     /// Borrows this field out of the record.
     fn project(&self) -> &Self::Value;
@@ -95,7 +95,7 @@ impl<Owner: ?Sized> FieldDesc<Owner> {
         Self {
             name: field_name::<Name>(),
             compared: true,
-            write_value_id: <FieldValue<Owner, Name> as SchemaId>::write_schema_id,
+            write_value_id: <FieldValue<Owner, Name> as Storable>::write_schema_id,
             owner: core::marker::PhantomData,
         }
     }
@@ -109,7 +109,7 @@ impl<Owner: ?Sized> FieldDesc<Owner> {
         Self {
             name: field_name::<Name>(),
             compared: false,
-            write_value_id: <FieldValue<Owner, Name> as SchemaId>::write_schema_id,
+            write_value_id: <FieldValue<Owner, Name> as Storable>::write_schema_id,
             owner: core::marker::PhantomData,
         }
     }
@@ -199,6 +199,17 @@ pub const fn assert_compared_field_count<Owner: FieldsSchema + ?Sized, const COU
         "\nactual: ",
         actual,
     );
+}
+
+/// Checks a complete field catalog's names and expected counts.
+pub const fn assert_fields<
+    Owner: FieldsSchema + ?Sized,
+    const FIELD_COUNT: usize,
+    const COMPARED_COUNT: usize,
+>() {
+    assert_unique_field_names::<Owner>();
+    assert_field_count::<Owner, FIELD_COUNT>();
+    assert_compared_field_count::<Owner, COMPARED_COUNT>();
 }
 
 /// Checks one descriptor's persistent name, position, and compared role.

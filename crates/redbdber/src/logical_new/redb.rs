@@ -120,18 +120,6 @@ impl<'guard, S: Storable + ?Sized> StorableAccess<'guard, S> {
     }
 }
 
-impl<'guard, S: ArchivedView> StorableAccess<'guard, S> {
-    /// Projects one archived field without reconstructing its owner.
-    pub fn field<Name>(&self) -> Result<&::rkyv::Archived<FieldValue<S, Name>>, CodecErr>
-    where
-        S: FieldSchema<Name>,
-        Name: tstr::IsTStr + ?Sized,
-    {
-        let archived = S::as_archived(self.view()?);
-        Ok(S::project_archived(archived))
-    }
-}
-
 /// Guarded access to bytes read from an ordered key or multimap-member position.
 ///
 /// These bytes are a persisted representative of values that compare equal,
@@ -165,17 +153,5 @@ impl<'guard, S: Storable + ?Sized> KeyAccess<'guard, S> {
     #[track_caller]
     pub fn to_owned_or_panic(&self) -> S::Owned {
         S::to_owned_or_panic(self.view_or_panic())
-    }
-}
-
-impl<'guard, S: ArchivedView> KeyAccess<'guard, S> {
-    /// Projects one archived field without reconstructing its owner.
-    pub fn field<Name>(&self) -> Result<&::rkyv::Archived<FieldValue<S, Name>>, CodecErr>
-    where
-        S: FieldSchema<Name>,
-        Name: tstr::IsTStr + ?Sized,
-    {
-        let archived = S::as_archived(self.view()?);
-        Ok(S::project_archived(archived))
     }
 }

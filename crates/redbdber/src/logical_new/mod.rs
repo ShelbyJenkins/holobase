@@ -5,21 +5,27 @@
 //! implementations, table access, and managed map/index contracts used to adapt
 //! logical values to redb.
 
-// pub mod native;
+pub mod native;
 // pub mod old_linked_fields;
 pub mod fields;
 pub mod redb;
-pub mod rkyv;
+mod rkyv;
 pub mod schema;
 pub mod storable;
+pub mod table;
+
+#[doc(hidden)]
+pub mod __private {
+    pub use super::rkyv::{assert_archived_size_sum, assert_storable, cmp_field_at, RkyvAdmitted};
+}
 
 use super::*;
 
+pub use self::redb::*;
 pub use fields::*;
-// `self::` disambiguates these modules from the `redb` and `rkyv` crates.
-pub use self::{redb::*, rkyv::*};
 pub use schema::*;
 pub use storable::*;
+pub use table::*;
 
 /// Which leg of the round-trip a serialization error occurred on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

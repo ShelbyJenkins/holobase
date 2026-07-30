@@ -4,12 +4,18 @@ extern crate self as redbdber;
 
 pub use redbdber_derive::{RkyvAdmitted, redbdber};
 
-// pub mod logical;
 pub mod identity;
 pub mod logical_new;
 // pub mod map_catalog;
-pub mod new_api;
-// pub mod record_id_old;
+pub mod example_api;
+
+/// Implementation support for generated storage contracts.
+#[doc(hidden)]
+pub mod __private {
+    pub use crate::logical_new::__private::{
+        RkyvAdmitted, assert_archived_size_sum, assert_storable, cmp_field_at,
+    };
+}
 
 use core::marker::PhantomData;
 // use record_id_old::*;
