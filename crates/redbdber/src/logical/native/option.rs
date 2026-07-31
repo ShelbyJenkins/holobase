@@ -101,7 +101,7 @@ where
     }
 }
 
-impl<T: Ordered> Ordered for Option<T>
+impl<T: Orderable> Orderable for Option<T>
 where
     Self: ::rkyv::Archive<Archived = ::rkyv::option::ArchivedOption<::rkyv::Archived<T>>>,
 {

@@ -86,7 +86,7 @@ where
     }
 }
 
-impl<T: Ordered, const N: usize> Ordered for [T; N]
+impl<T: Orderable, const N: usize> Orderable for [T; N]
 where
     Self: ::rkyv::Archive<Archived = [::rkyv::Archived<T>; N]>,
 {

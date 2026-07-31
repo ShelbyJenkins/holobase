@@ -138,7 +138,7 @@ impl<'a> Frame<'a> {
 ///
 /// The element is decoded only when it is reached, so a comparison that is
 /// already decided never looks at what follows it.
-pub(super) fn cmp_next<T: Ordered>(
+pub(super) fn cmp_next<T: Orderable>(
     left: &mut Frame<'_>,
     right: &mut Frame<'_>,
 ) -> core::cmp::Ordering {
@@ -242,7 +242,7 @@ mod tests {
 
     fn agree<T>(left: T, right: T, expected: core::cmp::Ordering)
     where
-        T: Ordered + for<'a> ::rkyv::Serialize<Serializer<'a>>,
+        T: Orderable + for<'a> ::rkyv::Serialize<Serializer<'a>>,
     {
         let left_frame = T::bytes(left.as_input()).unwrap();
         let right_frame = T::bytes(right.as_input()).unwrap();

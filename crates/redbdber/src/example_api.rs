@@ -1,7 +1,7 @@
 use super::*;
 use crate::__private::{RkyvAdmitted, assert_archived_size_sum, assert_storable, cmp_field_at};
 
-pub use crate::logical_new::table::*;
+pub use crate::logical::table::*;
 
 mod table_example {
     use super::*;
@@ -213,7 +213,7 @@ unsafe impl RkyvAdmitted for Human {
 // cannot outlive the fields that justify it. Making every field a payload
 // removes these two lines and with them every ordered position the record could
 // occupy.
-impl Ordered for Human {
+impl Orderable for Human {
     const ORDER_CHECK: () = FieldDesc::<Self>::assert_any_compared();
 
     // Validation walks the whole archived record, so leaving it on this path
@@ -338,7 +338,7 @@ unsafe impl RkyvAdmitted for HumanStatus {
 
 // Variant order already separates `Active` from `Suspended`, so an enum is
 // ordered as soon as every payload its comparator descends into is.
-impl Ordered for HumanStatus {
+impl Orderable for HumanStatus {
     const ORDER_CHECK: () = {
         assert_ordered::<String>();
     };

@@ -52,7 +52,7 @@ unsafe impl RkyvAdmitted for bool {
     const STRUCTURE_CHECK: () = ();
 }
 
-impl Ordered for bool {
+impl Orderable for bool {
     const ORDER_CHECK: () = ();
 
     fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {

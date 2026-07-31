@@ -13,14 +13,14 @@ pub fn cmp_field_at<Owner, Name, const POSITION: usize>(
 where
     Owner: FieldsSchema + FieldSchema<Name>,
     Name: tstr::IsTStr + ?Sized,
-    FieldValue<Owner, Name>: Ordered,
+    FieldValue<Owner, Name>: Orderable,
 {
     const {
         FieldDesc::<Owner>::assert_at::<Name, POSITION, true>();
         assert_ordered::<FieldValue<Owner, Name>>();
     }
 
-    <FieldValue<Owner, Name> as Ordered>::cmp_archived(
+    <FieldValue<Owner, Name> as Orderable>::cmp_archived(
         <Owner as FieldSchema<Name>>::project_archived(left),
         <Owner as FieldSchema<Name>>::project_archived(right),
     )

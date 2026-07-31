@@ -63,7 +63,7 @@ unsafe impl RkyvAdmitted for char {
     const STRUCTURE_CHECK: () = ();
 }
 
-impl Ordered for char {
+impl Orderable for char {
     const ORDER_CHECK: () = ();
 
     fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {

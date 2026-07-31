@@ -113,7 +113,7 @@ where
     }
 }
 
-impl<T: Ordered, E: Ordered> Ordered for Result<T, E>
+impl<T: Orderable, E: Orderable> Orderable for Result<T, E>
 where
     Self: ::rkyv::Archive<
             Archived = ::rkyv::result::ArchivedResult<::rkyv::Archived<T>, ::rkyv::Archived<E>>,

@@ -82,7 +82,7 @@ where
     }
 }
 
-impl<T: Ordered> Ordered for Vec<T>
+impl<T: Orderable> Orderable for Vec<T>
 where
     Self: ::rkyv::Archive<Archived = ::rkyv::vec::ArchivedVec<::rkyv::Archived<T>>>,
 {

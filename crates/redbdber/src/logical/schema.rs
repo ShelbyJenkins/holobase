@@ -1,184 +1,46 @@
-//! RedbDber - Logical schema
-//! ==========================
-//!
-//! Defines the persistent logical schema vocabulary and renderer. A schema
-//! records the complete stored shape plus occurrence metadata for payload
-//! exclusion and non-default local comparison precedence.
+use super::*;
+use crate::identity::grammar::{
+    is_schema_delimiter, is_whitespace_or_control, validate_schema_text,
+};
 
-use crate::field::{Field, FieldErr};
-
-/// Persistent logical type schema.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[doc(hidden)]
-pub enum Schema {
-    /// A nominal root wrapper, rendered as `!name(inner)`, such as
-    /// `!domain::UserId(u64)`.
-    Newtype(&'static str, &'static Schema),
-    /// A project-owned terminal token, rendered directly, such as `u64`.
-    Leaf(&'static str),
-    /// An out-of-line boxed child, rendered as `box(inner)`, such as `box(u8)`.
-    Boxed(&'static Schema),
-    /// A repeated child whose length is not part of the schema, rendered as `(inner)`, such as
-    /// `(u8)`.
-    Sequence(&'static Schema),
-    /// An optional child, rendered as `?(inner)`, such as `?(string)`.
-    Optional(&'static Schema),
-    /// A fixed-length repeated child, rendered as `(inner;length)`, such as `(u8;4)`.
-    Array(u64, &'static Schema),
-    /// Positional children in declaration order, rendered as `()`, `(u8,)`, or `(u8,string)`.
-    Tuple(&'static [&'static Schema]),
-    /// Named fields, rendered as `<(name:schema),...>`, such as `<(id:u64),(name:string)>`.
-    Fields(&'static [SchemaEntry]),
-    /// Named variants and their payloads, rendered as `[name:schema|...]`, such as
-    /// `[None:unit|Some:(u8,)]`.
-    Variants(&'static [SchemaEntry]),
-    /// A stored child occurrence in a sibling group whose resolved comparison
-    /// order differs from declaration order. The integer is its local rank. Renders as
-    /// `order(rank,inner)`, such as `order(1,u64)`.
-    Order(u64, &'static Schema),
-    /// A stored child occurrence excluded from comparison, rendered as `payload(inner)`, such as
-    /// `payload(string)`.
-    Payload(&'static Schema),
-}
-
-/// One named field or variant schema member.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[doc(hidden)]
-pub struct SchemaEntry {
-    /// Persistent field or variant name.
-    name: Field,
-    /// Schema of the field or variant payload.
-    schema: &'static Schema,
-}
-
-impl SchemaEntry {
-    #[doc(hidden)]
-    pub const fn try_new(name: &str, schema: &'static Schema) -> Result<Self, FieldErr> {
-        match Field::try_new(name) {
-            Ok(name) => Ok(Self { name, schema }),
-            Err(error) => Err(error),
-        }
-    }
-
-    pub const fn name(&self) -> &Field {
-        &self.name
-    }
-
-    pub const fn schema(&self) -> &'static Schema {
-        self.schema
-    }
-}
-
-impl Schema {
-    /// Validates every text component before this schema becomes persistent.
+/// A type's persistent schema id.
+///
+/// Implemented by the schema-description shapes below. A stored type names one
+/// shape through [`Storable::Schema`], while schema-only composition remains in
+/// this trait. This keeps representation-bearing types under `Storable` without
+/// requiring schema-description types to implement storage behavior.
+pub trait SchemaId: Sealed {
+    /// Appends this id to `output`.
     ///
-    /// This is a `const` operation so generated schemas fail at their eager
-    /// admission witnesses instead of reaching table creation at runtime.
-    #[doc(hidden)]
-    pub const fn validate(&self) {
-        match self {
-            Self::Newtype(name, inner) => {
-                Self::validate_newtype_name(name);
-                inner.validate();
-            }
-            Self::Leaf(token) => Self::validate_leaf(token),
-            Self::Boxed(inner)
-            | Self::Sequence(inner)
-            | Self::Optional(inner)
-            | Self::Payload(inner) => inner.validate(),
-            Self::Array(_, inner) | Self::Order(_, inner) => inner.validate(),
-            Self::Tuple(elements) => {
-                let mut index = 0;
-                while index < elements.len() {
-                    elements[index].validate();
-                    index += 1;
-                }
-            }
-            Self::Fields(entries) | Self::Variants(entries) => {
-                let mut index = 0;
-                while index < entries.len() {
-                    Self::validate_entry_name(entries[index].name.encode());
-                    entries[index].schema.validate();
-                    index += 1;
-                }
-            }
-        }
+    /// The writing form is the primitive so that a nested member costs no
+    /// intermediate allocation.
+    fn write_schema_id(output: &mut String);
+
+    /// Renders this id.
+    fn schema_id() -> String {
+        let mut output = String::new();
+        Self::write_schema_id(&mut output);
+        output
     }
+}
 
-    /// Renders this schema as the persistent payload for its owning ID.
-    ///
-    /// Every composite construct renders as one balanced delimited group.
-    /// Terminals are non-empty and contain no grammar characters. The payload
-    /// grammar reserves `!`, `(`, `)`, `?`, `;`, `,`, `:`, `<`, `>`, `[`,
-    /// `]`, and `|`; the `box`, `order`, and `payload` tokens and ID envelopes
-    /// are also reserved.
-    pub fn render(&self) -> String {
-        self.validate();
-        self.render_validated()
-    }
+// ------------------------------------------------------------------------- //
+// Shapes
+// ------------------------------------------------------------------------- //
+//
+// Each shape is a type whose parameters are its members and whose
+// implementation owns its delimiters, so no caller can supply the punctuation
+// and a member always travels with the shape containing it.
 
-    fn render_validated(&self) -> String {
-        match self {
-            Self::Newtype(name, inner) => {
-                format!("!{name}({})", inner.render_validated())
-            }
-            Self::Leaf(token) => (*token).to_owned(),
-            Self::Boxed(inner) => format!("box({})", inner.render_validated()),
-            Self::Sequence(inner) => format!("({})", inner.render_validated()),
-            Self::Optional(inner) => format!("?({})", inner.render_validated()),
-            Self::Array(length, inner) => {
-                format!("({};{})", inner.render_validated(), length)
-            }
-            Self::Tuple(elements) => {
-                let inner = elements
-                    .iter()
-                    .map(|element| element.render_validated())
-                    .collect::<Vec<_>>()
-                    .join(",");
+/// A project-owned terminal token, such as `u64`.
+pub struct Leaf<Token: ?Sized>(PhantomData<fn() -> *const Token>);
 
-                if elements.len() == 1 {
-                    format!("({inner},)")
-                } else {
-                    format!("({inner})")
-                }
-            }
-            Self::Fields(entries) => format!(
-                "<{}>",
-                entries
-                    .iter()
-                    .map(|entry| {
-                        format!(
-                            "({}:{})",
-                            entry.name.encode(),
-                            entry.schema.render_validated()
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join(",")
-            ),
-            Self::Variants(entries) => format!(
-                "[{}]",
-                entries
-                    .iter()
-                    .map(|entry| {
-                        format!(
-                            "{}:{}",
-                            entry.name.encode(),
-                            entry.schema.render_validated()
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("|")
-            ),
-            Self::Order(position, inner) => {
-                format!("order({position},{})", inner.render_validated())
-            }
-            Self::Payload(inner) => format!("payload({})", inner.render_validated()),
-        }
-    }
+impl<Token: ?Sized> Sealed for Leaf<Token> {}
 
-    const fn validate_leaf(token: &str) {
-        Self::validate_text(token, "schema leaf token");
+impl<Token: tstr::IsTStr + ?Sized> Leaf<Token> {
+    const fn validate_token() {
+        let token = Token::STR;
+        validate_schema_text(token, "schema leaf token");
 
         let bytes = token.as_bytes();
         let is_box = bytes.len() == 3 && bytes[0] == b'b' && bytes[1] == b'o' && bytes[2] == b'x';
@@ -205,51 +67,30 @@ impl Schema {
             );
         }
     }
+}
 
-    const fn validate_entry_name(name: &str) {
-        Self::validate_text(name, "schema field or variant name");
+impl<Token: tstr::IsTStr + ?Sized> SchemaId for Leaf<Token> {
+    fn write_schema_id(output: &mut String) {
+        const { Self::validate_token() };
+
+        output.push_str(Token::STR);
     }
+}
 
-    const fn validate_text(text: &str, description: &str) {
-        let bytes = text.as_bytes();
-        if bytes.is_empty() {
-            ::const_panic::concat_panic!("\n", description, " must not be empty");
-        }
+/// A nominal wrapper, rendered as `!name(inner)`.
+///
+/// `Name` is definition-qualified, which is what makes the wrapper nominal.
+pub struct Newtype<Name: ?Sized, Inner: ?Sized>(PhantomData<fn() -> (*const Name, *const Inner)>);
 
-        let mut index = 0;
-        while index < bytes.len() {
-            let byte = bytes[index];
-            if Self::is_schema_delimiter(byte) || byte == b'#' {
-                ::const_panic::concat_panic!(
-                    "\n",
-                    description,
-                    " contains a reserved schema character",
-                    "\nvalue: ",
-                    text,
-                    "\nbyte index: ",
-                    index,
-                    "\nbyte: ",
-                    byte,
-                );
-            }
+impl<Name: ?Sized, Inner: ?Sized> Sealed for Newtype<Name, Inner> {}
 
-            let (character, width) = Self::decode_utf8(bytes, index);
-            if Self::is_whitespace_or_control(character) {
-                ::const_panic::concat_panic!(
-                    "\n",
-                    description,
-                    " contains whitespace or a control character",
-                    "\nvalue: ",
-                    text,
-                    "\nbyte index: ",
-                    index,
-                );
-            }
-            index += width;
-        }
-    }
-
-    const fn validate_newtype_name(name: &str) {
+impl<Name, Inner> Newtype<Name, Inner>
+where
+    Name: tstr::IsTStr + ?Sized,
+    Inner: ?Sized,
+{
+    const fn validate_name() {
+        let name = Name::STR;
         let bytes = name.as_bytes();
         if bytes.is_empty() {
             ::const_panic::concat_panic!("\nschema newtype name must not be empty");
@@ -282,7 +123,7 @@ impl Schema {
                 continue;
             }
 
-            if Self::is_schema_delimiter_other_than_colon(byte) || byte == b'#' {
+            if (byte != b':' && is_schema_delimiter(byte)) || byte == b'#' {
                 ::const_panic::concat_panic!(
                     "\nschema newtype name contains a reserved schema character",
                     "\nname: ",
@@ -294,8 +135,7 @@ impl Schema {
                 );
             }
 
-            let (character, width) = Self::decode_utf8(bytes, index);
-            if Self::is_whitespace_or_control(character) {
+            if is_whitespace_or_control(byte) {
                 ::const_panic::concat_panic!(
                     "\nschema newtype name contains whitespace or a control character",
                     "\nname: ",
@@ -304,68 +144,273 @@ impl Schema {
                     index,
                 );
             }
-            index += width;
+            index += 1;
+        }
+    }
+}
+
+impl<Name, Inner> SchemaId for Newtype<Name, Inner>
+where
+    Name: tstr::IsTStr + ?Sized,
+    Inner: Storable,
+{
+    fn write_schema_id(output: &mut String) {
+        const { Self::validate_name() };
+
+        output.push('!');
+        output.push_str(Name::STR);
+        output.push('(');
+        Inner::write_schema_id(output);
+        output.push(')');
+    }
+}
+
+/// An out-of-line boxed child, rendered as `box(inner)`.
+pub struct Boxed<Inner: ?Sized>(PhantomData<fn() -> *const Inner>);
+
+impl<Inner: ?Sized> Sealed for Boxed<Inner> {}
+
+impl<Inner: Storable> SchemaId for Boxed<Inner> {
+    fn write_schema_id(output: &mut String) {
+        output.push_str("box(");
+        Inner::write_schema_id(output);
+        output.push(')');
+    }
+}
+
+/// A repeated child whose length is not part of the schema, rendered as
+/// `(inner)`.
+pub struct Sequence<Item: ?Sized>(PhantomData<fn() -> *const Item>);
+
+impl<Item: ?Sized> Sealed for Sequence<Item> {}
+
+impl<Item: Storable> SchemaId for Sequence<Item> {
+    fn write_schema_id(output: &mut String) {
+        output.push('(');
+        Item::write_schema_id(output);
+        output.push(')');
+    }
+}
+
+/// An optional child, rendered as `?(inner)`.
+pub struct Optional<Inner: ?Sized>(PhantomData<fn() -> *const Inner>);
+
+impl<Inner: ?Sized> Sealed for Optional<Inner> {}
+
+impl<Inner: Storable> SchemaId for Optional<Inner> {
+    fn write_schema_id(output: &mut String) {
+        output.push_str("?(");
+        Inner::write_schema_id(output);
+        output.push(')');
+    }
+}
+
+/// A fixed-length repeated child, rendered as `(inner;length)`.
+pub struct Array<Item: ?Sized, const LENGTH: usize>(PhantomData<fn() -> *const Item>);
+
+impl<Item: ?Sized, const LENGTH: usize> Sealed for Array<Item, LENGTH> {}
+
+impl<Item: Storable, const LENGTH: usize> SchemaId for Array<Item, LENGTH> {
+    fn write_schema_id(output: &mut String) {
+        output.push('(');
+        Item::write_schema_id(output);
+        output.push(';');
+        output.push_str(&LENGTH.to_string());
+        output.push(')');
+    }
+}
+
+/// Positional children, rendered as `()`, `(u8,)`, or `(u8,string)`.
+///
+/// A one-element tuple keeps a trailing comma so it cannot be read back as a
+/// parenthesized single schema.
+pub struct Tuple<Elements: ?Sized>(PhantomData<fn() -> *const Elements>);
+
+impl<Elements: ?Sized> Sealed for Tuple<Elements> {}
+
+impl<Elements: TupleSchema + ?Sized> SchemaId for Tuple<Elements> {
+    fn write_schema_id(output: &mut String) {
+        output.push('(');
+        for (position, element) in Elements::ELEMENTS.iter().enumerate() {
+            if position != 0 {
+                output.push(',');
+            }
+            element.write_id(output);
+        }
+        if Elements::ELEMENTS.len() == 1 {
+            output.push(',');
+        }
+        output.push(')');
+    }
+}
+
+/// Named fields, rendered as `<(name:id),...>`, where a field comparison skips
+/// renders `(name|id)` instead of `(name:id)`.
+pub struct Fields<Owner: ?Sized>(PhantomData<fn() -> *const Owner>);
+
+impl<Owner: ?Sized> Sealed for Fields<Owner> {}
+
+impl<Owner: FieldsSchema + ?Sized> SchemaId for Fields<Owner> {
+    fn write_schema_id(output: &mut String) {
+        const { FieldDesc::<Owner>::assert_unique_names() };
+
+        output.push('<');
+        for (position, field) in Owner::FIELDS.iter().enumerate() {
+            if position != 0 {
+                output.push(',');
+            }
+
+            output.push('(');
+            output.push_str(field.name().encode());
+            output.push(if field.is_compared() { ':' } else { '|' });
+            field.write_value_id(output);
+            output.push(')');
+        }
+        output.push('>');
+    }
+}
+
+/// Named variants and their payloads, rendered as `[name:id|...]`.
+pub struct Variants<Owner: ?Sized>(PhantomData<fn() -> *const Owner>);
+
+impl<Owner: ?Sized> Sealed for Variants<Owner> {}
+
+impl<Owner: VariantsSchema + ?Sized> SchemaId for Variants<Owner> {
+    fn write_schema_id(output: &mut String) {
+        const { VariantDesc::<Owner>::assert_unique_names() };
+
+        output.push('[');
+        for (position, variant) in Owner::VARIANTS.iter().enumerate() {
+            if position != 0 {
+                output.push('|');
+            }
+            output.push_str(variant.name().encode());
+            output.push(':');
+            variant.write_payload_id(output);
+        }
+        output.push(']');
+    }
+}
+
+// `FieldsSchema` lives in [`fields`](super::fields) with the field declarations
+// it orders. [`Fields`] is only one of its readers. `TupleSchema` and
+// `VariantsSchema` are declared below because, unlike fields, nothing outside
+// rendering reads them yet.
+
+/// A tuple's positional elements.
+///
+/// Positional members have no names to be keyed by, so an element carries only
+/// its schema. Native tuple arities implement this in
+/// [`native`](super::native).
+pub trait TupleSchema: Sealed + 'static {
+    const ELEMENTS: &'static [ElementDesc];
+}
+
+/// One positional element of a tuple, with its type erased.
+pub struct ElementDesc {
+    write_id: fn(&mut String),
+}
+
+impl ElementDesc {
+    /// Describes an element stored as `T`.
+    pub const fn of<T: Storable>() -> Self {
+        Self {
+            write_id: <T as Storable>::write_schema_id,
         }
     }
 
-    const fn is_schema_delimiter(byte: u8) -> bool {
-        matches!(
-            byte,
-            b'!' | b'('
-                | b')'
-                | b'?'
-                | b';'
-                | b','
-                | b':'
-                | b'<'
-                | b'>'
-                | b'['
-                | b']'
-                | b'|'
-                | b'{'
-                | b'}'
-        )
+    /// Appends this element's schema id to `output`.
+    pub fn write_id(&self, output: &mut String) {
+        (self.write_id)(output)
     }
+}
 
-    const fn is_schema_delimiter_other_than_colon(byte: u8) -> bool {
-        byte != b':' && Self::is_schema_delimiter(byte)
-    }
+/// One declared variant of an enum, keyed by its persistent name.
+///
+/// The mirror of [`FieldSchema`](super::fields::FieldSchema) for enums: the
+/// implementation is the only declaration of the variant's payload, so a
+/// variant list can name a variant but cannot invent its shape. A unit variant
+/// declares `Payload = Leaf<TS!(unit)>`.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no variant with this name",
+    label = "no such variant on this enum"
+)]
+pub trait VariantSchema<Name: tstr::IsTStr + ?Sized>: Sealed {
+    /// The variant's stored payload shape.
+    type Payload: SchemaId + ?Sized;
+}
 
-    const fn decode_utf8(bytes: &[u8], index: usize) -> (u32, usize) {
-        let first = bytes[index] as u32;
-        if first < 0x80 {
-            (first, 1)
-        } else if first < 0xe0 {
-            (((first & 0x1f) << 6) | (bytes[index + 1] as u32 & 0x3f), 2)
-        } else if first < 0xf0 {
-            (
-                ((first & 0x0f) << 12)
-                    | ((bytes[index + 1] as u32 & 0x3f) << 6)
-                    | (bytes[index + 2] as u32 & 0x3f),
-                3,
-            )
-        } else {
-            (
-                ((first & 0x07) << 18)
-                    | ((bytes[index + 1] as u32 & 0x3f) << 12)
-                    | ((bytes[index + 2] as u32 & 0x3f) << 6)
-                    | (bytes[index + 3] as u32 & 0x3f),
-                4,
-            )
+/// An enum's variants, in declared order.
+///
+/// The counterpart of [`FieldsSchema`](super::fields::FieldsSchema): variant
+/// declaration order is the comparison order of the discriminants and is
+/// recorded in the persistent id.
+pub trait VariantsSchema: Sealed + 'static {
+    const VARIANTS: &'static [VariantDesc<Self>];
+}
+
+/// One variant of `Owner` in its declared position, with its payload erased.
+pub struct VariantDesc<Owner: ?Sized> {
+    name: Ident<'static>,
+    write_payload_id: fn(&mut String),
+    owner: PhantomData<fn(&Owner)>,
+}
+
+impl<Owner: ?Sized> VariantDesc<Owner> {
+    /// Describes the variant named `Name`, taking its payload from the owner's
+    /// [`VariantSchema`] implementation.
+    pub const fn of<Name>() -> Self
+    where
+        Owner: VariantSchema<Name>,
+        Name: tstr::IsTStr + ?Sized,
+    {
+        Self {
+            name: Ident::from_type_name::<Name>(),
+            write_payload_id:
+                <<Owner as VariantSchema<Name>>::Payload as SchemaId>::write_schema_id,
+            owner: PhantomData,
         }
     }
 
-    const fn is_whitespace_or_control(character: u32) -> bool {
-        character <= 0x1f
-            || (character >= 0x7f && character <= 0x9f)
-            || character == 0x20
-            || character == 0xa0
-            || character == 0x1680
-            || (character >= 0x2000 && character <= 0x200a)
-            || character == 0x2028
-            || character == 0x2029
-            || character == 0x202f
-            || character == 0x205f
-            || character == 0x3000
+    /// Returns the persistent variant name.
+    pub const fn name(&self) -> &Ident<'static> {
+        &self.name
+    }
+
+    /// Appends this variant's payload schema id to `output`.
+    pub fn write_payload_id(&self, output: &mut String) {
+        (self.write_payload_id)(output)
+    }
+}
+
+/// The check an enum's variant list has to pass.
+///
+/// Inherent for the same reason [`FieldDesc`](super::fields::FieldDesc)'s
+/// checks are: it reads a list of these, it stays `const`, and the enum being
+/// checked cannot supply it.
+impl<Owner: VariantsSchema + ?Sized> VariantDesc<Owner> {
+    /// Rejects an enum that declares one variant name twice.
+    ///
+    /// A duplicate would render an ambiguous id and give two variants the same
+    /// discriminant position. [`Variants`] evaluates this for every enum it
+    /// renders, so no enum reaches storage unchecked.
+    pub const fn assert_unique_names() {
+        let variants = Owner::VARIANTS;
+
+        let mut left = 0;
+        while left < variants.len() {
+            let mut right = left + 1;
+            while right < variants.len() {
+                if variants[left].name.const_eq(&variants[right].name) {
+                    ::const_panic::concat_panic!(
+                        "\nenum declares the same variant name twice",
+                        "\nname: ",
+                        variants[left].name.encode(),
+                    );
+                }
+                right += 1;
+            }
+            left += 1;
+        }
     }
 }

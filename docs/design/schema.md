@@ -1,6 +1,8 @@
-# RedbDber logical schema design
+RedbDber logical schema design
 
-## Purpose
+todo: most of this is documented in the schema module itself, so we can link there. This document should just explain why it exists, and what it does. It should not explain the actual syntax or implementation details.
+
+# Purpose
 
 `Schema` is the single persistent language for a logical column type. One schema describes the complete stored structure and records the occurrence-level metadata needed to recover that type's structural comparison.
 
@@ -13,9 +15,9 @@ The distinction between storage and comparison still matters operationally:
 - ordering metadata records non-default local precedence without changing declaration shape;
 - global codec and comparator algorithms remain persistent rules even when they are not represented by a separate schema node.
 
-This document is normative for schema vocabulary, rendering, canonicalization, and identity. The storage and ordering documents refer here rather than maintaining duplicate grammar sections.
+This document is normative for schema vocabulary, rendering, canonicalization, and identity. The storage and dering documents refer here rather than maintaining duplicate grammar sections.
 
-## Vocabulary
+# Vocabulary
 
 The schema language contains the union of nodes needed to describe stored structure and comparison metadata.
 
@@ -36,9 +38,9 @@ The schema language contains the union of nodes needed to describe stored struct
 
 `Order` and `Payload` are edge markers around a child schema. They describe one occurrence in its parent rather than changing the child type everywhere that type appears. A single occurrence cannot be both ordered and payload because a payload child has no local comparison rank.
 
-The schema value has no column-role flag. Its associated constant establishes the owning type, while the table role determines whether redb uses the comparator.
+The schema value has no column-role flag. Its associated constant establishes the owning type, while the ble role determines whether redb uses the comparator.
 
-## Rendering grammar
+# Rendering grammar
 
 `Schema::render` is the sole renderer. It emits no whitespace and maps schema values to the following persistent text.
 
@@ -65,11 +67,11 @@ Names such as `inner`, `position`, `first`, and `length` in the table are metava
 
 Leaf tokens, newtype names, field names, and variant names are non-empty. They do not contain the punctuation reserved by the grammar: `!`, `(`, `)`, `?`, `;`, `,`, `:`, `<`, `>`, `[`, `]`, or `|`. Identity envelopes additionally reserve `{` and `}`. The words `order` and `payload` are reserved schema operators and are not available as unescaped terminal tokens or identifiers.
 
-Every composite child remains within its own balanced group. Rendering never flattens a nested field, tuple, variant, payload, or ordering group. This makes the grammar stable and injective: two distinct schema trees do not intentionally share a rendering.
+Every composite child remains within its own balanced group. Rendering never flattens a nested field, tuple, variant, payload, or ordering group. This makes the grammar stable and injective: two distinct schema trees  not intentionally share a rendering.
 
-## Structural rules
+#tructural rules
 
-### Complete stored shape
+## Complete stored shape
 
 Every stored field and every enum variant payload remains in the schema. A payload wrapper changes comparison participation; it does not remove bytes, admission requirements, validation, source position, or reconstruction behavior.
 
@@ -77,17 +79,17 @@ Named and positional children remain in declaration order. The schema never reor
 
 Field names, variant names, and declaration order are persistent. They preserve logical meaning when two components have the same child schema and ensure that a declaration reorder is not mistaken for an unchanged format.
 
-Structural root type names are not recorded. Renaming a structurally derived struct or enum without changing its declaration shape does not change identity. A nominal root newtype is the deliberate exception because `Newtype` records the wrapper's stable identifier.
+Structural root type names are not recorded. Renaming a structurally derived struct or enum without changing its declaration shape does not change identity. A nominal root newtype is the deliberate exception because `wtype` records the wrapper's stable identifier.
 
-### Payload occurrences
+## Payload occurrences
 
 `Payload(inner)` marks one stored field occurrence that the enclosing structural comparator skips. The child schema remains complete inside the wrapper.
 
 A payload occurrence may therefore contain ordering or payload metadata of its own. That nested metadata remains part of the recursively stored type identity even though the parent occurrence does not consult the child while comparing the parent.
 
-Marking or unmarking a field as payload changes the schema identity in every column role, including ordinary values whose comparator redb never invokes. The schema describes one logical type, not one role-specific projection.
+Marking or unmarking a field as payload changes the schema identity in every column role, including ordinary values whose comparator redb never invokes. The schema describes one logical type, not one role-specific pjection.
 
-### Local comparison precedence
+## Local comparison precedence
 
 Comparison order is resolved independently for each sibling group:
 
@@ -102,9 +104,9 @@ Ordering wrappers appear only when the resolved precedence differs from the defa
 
 A canonical group has no `Order` wrappers. Explicit positions that reproduce declaration order therefore render exactly like an unannotated declaration and do not create a compatibility change.
 
-Ordering metadata does not alter archived layout, byte encoding, admission, or declaration order. It only determines the sequence in which the comparator consults participating children.
+Ordering metadata does not alter archived layout, byte encoding, admission, or declaration order. It only dermines the sequence in which the comparator consults participating children.
 
-### Structural distinctions
+## Structural distinctions
 
 The empty forms carry different persistent meanings.
 
@@ -119,9 +121,9 @@ A sequence containing `x` renders as `(x)`. A one-element positional group rende
 
 Fixed arrays use `Array` because length is part of stored compatibility. Variable sequences use `Sequence`. Their comparison may follow the same lexicographic rule, but their stored structures are not interchangeable.
 
-The tuple admission floor covers arities one through twelve in nested archived positions. Bare tuples do not thereby become standalone `Storable` roots. A derived tuple struct remains a supported structural root because its enclosing declaration supplies the root contract and schema.
+The tuple admission floor covers arities one through twelve in nested archived positions. Bare tuples do not thereby become standalone `Storable` roots. A derived tuple struct remains a supported structural root cause its enclosing declaration supplies the root contract and schema.
 
-## Examples
+# Examples
 
 A structural value with declaration-order comparison has no ordering wrappers:
 
@@ -184,15 +186,9 @@ struct UserId(u64);
 !UserId(u64)
 ```
 
-The wrapper uses the inner root's bytes and comparison but remains a different logical column type.
+e wrapper uses the inner root's bytes and comparison but remains a different logical column type.
 
-## Persistent identity
-
-A schema rendering is wrapped exactly once as:
-
-```text
-{SCHEMA_ID:rendered-schema}
-```
+# Persistent identity
 
 That envelope is the redb type identity used for the logical column. The same type name is supplied when the column appears as an ordinary value, ordinary-table key, multimap key, or multimap member.
 

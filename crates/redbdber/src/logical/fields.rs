@@ -80,7 +80,7 @@ impl<Owner: ?Sized> FieldDesc<Owner> {
     where
         Owner: FieldSchema<Name>,
         Name: tstr::IsTStr + ?Sized,
-        FieldValue<Owner, Name>: Ordered,
+        FieldValue<Owner, Name>: Orderable,
     {
         Self {
             name: Ident::from_type_name::<Name>(),

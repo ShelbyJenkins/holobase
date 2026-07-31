@@ -17,6 +17,8 @@ Ordinary tables and multimap tables apply this rule differently:
 
 `Key::compare` has no error channel. Invalid key bytes therefore cannot be reported as an ordinary codec error during comparison. Validation or decoding failure is treated as an invariant violation and causes comparison to panic.
 
+todo: insert note about unsafe related to this (the unsafe function)
+
 # Zero-copy archived comparison and short-circuiting
 
 A conventional encoded key must usually be fully deserialized before its Rust `Ord` implementation can run. This is costly because ordering is hot-path work: lookups, inserts, removals, range scans, cursor movement, and tree maintenance may compare a key many times during one logical operation. A lot of those bytes moved around might never even be used for actual ordering operations.
@@ -56,42 +58,6 @@ Changes cannot be detected at compile time, so they will be detected and returne
 
 This rule is recursive. If type `Bar` changes its ordering, than `Foo(Bar)` also changes it's ordering.
 
-# Ordering roles
-
-`Storable` is the standalone root contract. It owns the root schema, codec, validated or decoded view, owned reconstruction, and `cmp_view` comparator.
-
-`ArchivedOrd` defines comparison for a value embedded inside an rkyv archive. Generated structural comparison calls it recursively only for participating children.
-
-`RkyvAdmitted` owns archived placement admission and the complete nested schema. Every archived field requires admission, including payload fields. A field used only as payload does not need `ArchivedOrd`.
-
-`#[redbdber(admitted)]` provides this admission-only role for a nested type without making it a standalone root or generating archived comparison. Such a type can appear as payload, but it cannot participate in structural comparison unless it separately provides `ArchivedOrd`.
-
-The internal `ValueBytes` adapter presents every `Storable` column to redb as opaque bytes and implements both redb's `Value` and `Key` traits. Its key comparator constructs both root views and delegates to `Storable::cmp_view`.
-
-Root and archived-field comparison remain distinct even for simple types. A `u64` standalone root is decoded from RedbDber's little-endian root encoding before comparison. The same `u64` inside an archive is compared through rkyv's archived scalar representation.
-
-# Root newtypes
-
-A `#[redbdber(newtype)]` root is a module-scope, one-field nominal wrapper around an owned `Storable` root. It delegates encoding, fixed width, view construction, owned reconstruction, and root comparison to the inner type.
-
-The unified schema wraps the inner schema with the wrapper's definition-qualified name. Two newtypes around the same inner root therefore compare the same way and use the same bytes, but remain distinct logical column types. Renaming the wrapper or moving its definition to another module changes its schema identity; a re-export does not.
-
-Newtype mode does not produce `RkyvAdmitted` or `ArchivedOrd` for the wrapper. It is a transparent standalone root adapter and accepts no ordering or payload helpers.
-
-# Ordering for native roots
-
-Ordering for supported native roots is defined by RedbDber:
-
-- signed and unsigned fixed-width integers, including their supported `NonZero` forms, compare by numeric value;
-- `f32` and `f64` use Rust's `total_cmp`, including NaNs, signed zero, and infinities;
-- `bool` compares `false` before `true`;
-- `char` compares by Unicode scalar value;
-- `String` and `str` compare their borrowed UTF-8 views lexicographically;
-- `Vec<u8>`, `[u8]`, and `[u8; N]` compare their borrowed bytes lexicographically;
-- unit has one logical value, so every valid unit representation compares equal.
-
-These root comparisons are allocation-free. The supported fixed-width integer set excludes pointer-width integers.
-
 # Ordering for archived and composite types
 
 Composite archived values compare recursively without reconstructing their owned values. Comparison stops at the first unequal participating component.
@@ -120,6 +86,23 @@ A struct with no participating fields compares equal for every valid stored repr
 
 Payload remains in the unified schema in every column role, including ordinary values that redb never compares. Marking or unmarking a payload field changes schema identity.
 
+# Ordering roles
+
+All members of tables and all nested children within them must implement the base storage traits, and ordering is derived as part of this.
+
+However, because the `payload` tag, not all members are guaranteed to be orderable.
+
+Therefore, the `Orderable` trait is nessecary to prove that a type is capable of being a key or value in multimap table.
+
+
+# Root newtypes
+
+A `#[redbdber(newtype)]` root is a module-scope, one-field nominal wrapper around an owned root. It delegates encoding, fixed width, view construction, owned reconstruction, and root comparison to the inner type.
+
+The unified schema wraps the inner schema with the wrapper's definition-qualified name. Two newtypes around the same inner root therefore compare the same way and use the same bytes, but remain distinct logical column types. Renaming the wrapper or moving its definition to another module changes its schema identity; a re-export does not.
+
+It is a transparent standalone root adapter and accepts no ordering or payload helpers.
+
 # `Ord` is a black box
 
 It would be nice if we could reuse an `Ord` trait implementation. However, `Ord` does not expose the field sequence or decision points used by the implementation, and it cannot be injected with archived-field access. It is a black box, and cannot be reused for here for incremental comparisons.
@@ -128,9 +111,11 @@ While we *could* use it by first deserializing and materalizing the entire objec
 
 # Persistent compatibility
 
-There is no separate storage identity or ordering identity. `Storable::SCHEMA` describes the complete logical column, and its rendering is wrapped once as `{SCHEMA_ID:...}` for ordinary values, ordinary-table keys, multimap keys, and multimap members. 
+There is no separate storage identity or ordering identity. `SchemaId` describes the complete logical column.
  
 For structural types, the schema records complete stored structure in declaration order, field and variant names, payload markers, non-default resolved precedence, and nested schemas while omitting structural type names. 
+
+todo: check for accuracy, remove information duplicated in redbdber/docs/design/schema.md, and link to it instead.
  
 A nominal newtype instead records its definition-qualified name and inner root schema. Non-default precedence annotates child occurrences without reordering the stored shape, and explicit positions that reproduce declaration order are canonicalized away.
 

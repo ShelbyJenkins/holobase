@@ -68,7 +68,7 @@ macro_rules! native_scalar_storage {
                 const STRUCTURE_CHECK: () = ();
             }
 
-            impl Ordered for $type {
+            impl Orderable for $type {
                 const ORDER_CHECK: () = ();
 
                 fn cmp_view(

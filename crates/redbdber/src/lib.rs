@@ -5,7 +5,7 @@ extern crate self as redbdber;
 pub use redbdber_derive::{RkyvAdmitted, redbdber};
 
 pub mod identity;
-pub mod logical_new;
+pub mod logical;
 // pub mod map_catalog;
 pub mod example_api;
 
@@ -18,7 +18,7 @@ pub mod example_api;
 /// impl through.
 #[doc(hidden)]
 pub mod __private {
-    pub use crate::logical_new::__private::*;
+    pub use crate::logical::__private::*;
     pub use rkyv;
     pub use tstr;
 }
@@ -26,7 +26,7 @@ pub mod __private {
 use core::marker::PhantomData;
 // use record_id_old::*;
 use identity::*;
-use logical_new::*;
+use logical::*;
 use tstr::TS;
 
 // /// Re-exports for macro-emitted code. Not public API.

@@ -88,7 +88,7 @@ macro_rules! native_nonzero {
                 const STRUCTURE_CHECK: () = ();
             }
 
-            impl Ordered for $nonzero {
+            impl Orderable for $nonzero {
                 const ORDER_CHECK: () = ();
 
                 fn cmp_view(

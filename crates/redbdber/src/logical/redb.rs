@@ -83,7 +83,7 @@ impl<S: Storable + ?Sized> ::redb::Value for ValueBytes<S> {
 // keys, multimap keys, and multimap members through this impl, so restricting
 // it is what makes an unordered column unrepresentable rather than silently
 // collapsed to one entry.
-impl<S: Ordered> ::redb::Key for ValueBytes<S> {
+impl<S: Orderable> ::redb::Key for ValueBytes<S> {
     fn compare(left: &[u8], right: &[u8]) -> ::core::cmp::Ordering {
         const {
             assert_ordered::<S>();

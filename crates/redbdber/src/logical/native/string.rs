@@ -48,7 +48,7 @@ unsafe impl RkyvAdmitted for String {
     const STRUCTURE_CHECK: () = ();
 }
 
-impl Ordered for String {
+impl Orderable for String {
     const ORDER_CHECK: () = ();
 
     fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {

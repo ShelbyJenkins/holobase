@@ -14,8 +14,10 @@
 //! Each module documents what its type needs that the others do not.
 
 use self::frame::Frame;
-use super::__private::{RkyvAdmitted, assert_storable};
-use super::*;
+use super::{
+    __private::{RkyvAdmitted, assert_storable},
+    *,
+};
 
 mod frame;
 

@@ -58,7 +58,7 @@ where
     }
 }
 
-impl<T: Ordered> Ordered for Box<T>
+impl<T: Orderable> Orderable for Box<T>
 where
     Self: ::rkyv::Archive<Archived = ::rkyv::boxed::ArchivedBox<::rkyv::Archived<T>>>,
 {

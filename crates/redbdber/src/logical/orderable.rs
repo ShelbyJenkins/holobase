@@ -41,7 +41,7 @@ use super::*;
     label = "this type cannot be compared, so it cannot go here",
     note = "keys, index keys, and multimap members are ordered; a record whose fields are all `#[redbdber(payload)]` has nothing to compare and can only be a value"
 )]
-pub trait Ordered: Storable {
+pub trait Orderable: Storable {
     /// Proves the claim this trait makes.
     ///
     /// Leaf roots have nothing to prove and use `()`. A record points this at
@@ -101,8 +101,8 @@ pub trait Ordered: Storable {
 }
 
 /// Checks the ordering proof required of a key, index key, or multimap member.
-pub const fn assert_ordered<T: Ordered>() {
+pub const fn assert_ordered<T: Orderable>() {
     const {
-        let () = <T as Ordered>::ORDER_CHECK;
+        let () = <T as Orderable>::ORDER_CHECK;
     }
 }

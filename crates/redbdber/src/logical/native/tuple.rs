@@ -93,7 +93,7 @@ macro_rules! native_tuple {
 
             // A tuple has no payload marker, so every element participates and
             // every element has to carry its own order.
-            impl<$($element: Ordered),+> Ordered for ($($element,)+)
+            impl<$($element: Orderable),+> Orderable for ($($element,)+)
             where
                 Self: ::rkyv::Archive<
                     Archived = ::rkyv::tuple::$archived<
@@ -127,7 +127,7 @@ macro_rules! native_tuple {
                     right: &::rkyv::Archived<Self>,
                 ) -> core::cmp::Ordering {
                     $(
-                        let ordering = <$element as Ordered>::cmp_archived(
+                        let ordering = <$element as Orderable>::cmp_archived(
                             &left.$field,
                             &right.$field,
                         );

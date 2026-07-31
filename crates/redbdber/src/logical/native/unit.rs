@@ -60,7 +60,7 @@ unsafe impl RkyvAdmitted for () {
 // Unit compares `Equal` for every representation, but it has one logical value,
 // so equality is still identity. A table keyed by unit holds one entry because
 // there is one key to hold, not because distinct keys collapsed.
-impl Ordered for () {
+impl Orderable for () {
     const ORDER_CHECK: () = ();
 
     fn cmp_view(_left: &Self::View<'_>, _right: &Self::View<'_>) -> core::cmp::Ordering {
