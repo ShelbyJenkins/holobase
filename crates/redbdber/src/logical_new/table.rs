@@ -5,21 +5,28 @@
 //! logical-to-redb query adapters.
 
 use super::{
-    fields::{field_name, FieldSchema, FieldValue, FieldsSchema},
+    CodecErr,
+    fields::{FieldSchema, FieldValue, FieldsSchema},
+    order::Ordered,
     redb::{KeyAccess, StorableAccess, ValueBytes},
     storable::Storable,
-    CodecErr,
 };
 use crate::{
-    identity::{Field, RecordIdentifier},
     MapKind,
+    identity::{Ident, RecordIdentifier},
+    logical_new::Sealed,
 };
 use core::marker::PhantomData;
 
 type IndexedValue<T, Name> = FieldValue<<T as RecordTable>::Record, Name>;
 
-pub trait RecordTable: Copy + 'static {
-    type Key: Storable;
+pub trait RecordTable: Sealed + Copy + 'static {
+    /// The primary key.
+    ///
+    /// A key is compared, so it must be [`Ordered`]. The record is not: an
+    /// ordinary table's value is stored and returned but never compared, so a
+    /// record with nothing to compare is a legal value here.
+    type Key: Ordered;
     type Record: Storable + FieldsSchema;
 
     const ID: RecordIdentifier<'static>;
@@ -46,35 +53,43 @@ pub trait IndexedRecordTable: RecordTable {
 
 /// One declared index, with its independently storable field type erased.
 pub struct IndexSpec<Record: ?Sized> {
-    name: Field<'static>,
+    name: Ident<'static>,
     kind: MapKind,
     record: PhantomData<fn(&Record)>,
 }
 
 impl<Record: ?Sized> IndexSpec<Record> {
     /// Declares a unique index over the field named `Name`.
+    ///
+    /// The indexed field becomes the index table's key, so its value type must
+    /// be [`Ordered`]. That is a property of the field's type, not of its role
+    /// in the record: a payload field is excluded from the record's own
+    /// comparison but still indexable.
     pub const fn unique<Name>() -> Self
     where
         Record: FieldSchema<Name>,
         Name: tstr::IsTStr + ?Sized,
-        FieldValue<Record, Name>: Storable,
+        FieldValue<Record, Name>: Ordered,
     {
         Self {
-            name: field_name::<Name>(),
+            name: Ident::from_type_name::<Name>(),
             kind: MapKind::Set,
             record: PhantomData,
         }
     }
 
     /// Declares a non-unique index over the field named `Name`.
+    ///
+    /// The indexed field is the multimap's key and the primary key is its
+    /// member, so both are compared and both must be [`Ordered`].
     pub const fn multi<Name>() -> Self
     where
         Record: FieldSchema<Name>,
         Name: tstr::IsTStr + ?Sized,
-        FieldValue<Record, Name>: Storable,
+        FieldValue<Record, Name>: Ordered,
     {
         Self {
-            name: field_name::<Name>(),
+            name: Ident::from_type_name::<Name>(),
             kind: MapKind::Map,
             record: PhantomData,
         }
@@ -161,7 +176,7 @@ where
     T: RecordTable,
     Name: tstr::IsTStr + ?Sized,
     T::Record: FieldSchema<Name>,
-    IndexedValue<T, Name>: Storable,
+    IndexedValue<T, Name>: Ordered,
 {
     record: RecordIdentifier<'static>,
     table: PhantomData<fn() -> *const T>,
@@ -173,7 +188,7 @@ where
     T: RecordTable,
     Name: tstr::IsTStr + ?Sized,
     T::Record: FieldSchema<Name>,
-    IndexedValue<T, Name>: Storable,
+    IndexedValue<T, Name>: Ordered,
 {
     pub const fn new() -> Self {
         Self {
@@ -184,8 +199,8 @@ where
     }
 
     /// Returns the persistent name of this index's field.
-    pub const fn name(&self) -> Field<'static> {
-        field_name::<Name>()
+    pub const fn name(&self) -> Ident<'static> {
+        Ident::from_type_name::<Name>()
     }
 
     /// Returns the physical redb table name backing this index.
@@ -223,7 +238,7 @@ where
     T: RecordTable,
     Name: tstr::IsTStr + ?Sized,
     T::Record: FieldSchema<Name>,
-    IndexedValue<T, Name>: Storable,
+    IndexedValue<T, Name>: Ordered,
 {
     table: ::redb::ReadOnlyTable<ValueBytes<IndexedValue<T, Name>>, ValueBytes<T::Key>>,
     field: PhantomData<fn() -> *const Name>,
@@ -234,7 +249,7 @@ where
     T: RecordTable,
     Name: tstr::IsTStr + ?Sized,
     T::Record: FieldSchema<Name>,
-    IndexedValue<T, Name>: Storable,
+    IndexedValue<T, Name>: Ordered,
 {
     /// Looks up a primary key without decoding the stored value.
     pub fn get(
@@ -268,7 +283,7 @@ where
     T: RecordTable,
     Name: tstr::IsTStr + ?Sized,
     T::Record: FieldSchema<Name>,
-    IndexedValue<T, Name>: Storable,
+    IndexedValue<T, Name>: Ordered,
 {
     record: RecordIdentifier<'static>,
     table: PhantomData<fn() -> *const T>,
@@ -280,7 +295,7 @@ where
     T: RecordTable,
     Name: tstr::IsTStr + ?Sized,
     T::Record: FieldSchema<Name>,
-    IndexedValue<T, Name>: Storable,
+    IndexedValue<T, Name>: Ordered,
 {
     pub const fn new() -> Self {
         Self {
@@ -291,8 +306,8 @@ where
     }
 
     /// Returns the persistent name of this index's field.
-    pub const fn name(&self) -> Field<'static> {
-        field_name::<Name>()
+    pub const fn name(&self) -> Ident<'static> {
+        Ident::from_type_name::<Name>()
     }
 
     /// Returns the physical redb multimap name backing this index.
@@ -333,7 +348,7 @@ where
     T: RecordTable,
     Name: tstr::IsTStr + ?Sized,
     T::Record: FieldSchema<Name>,
-    IndexedValue<T, Name>: Storable,
+    IndexedValue<T, Name>: Ordered,
 {
     table: ::redb::ReadOnlyMultimapTable<ValueBytes<IndexedValue<T, Name>>, ValueBytes<T::Key>>,
     field: PhantomData<fn() -> *const Name>,
@@ -344,7 +359,7 @@ where
     T: RecordTable,
     Name: tstr::IsTStr + ?Sized,
     T::Record: FieldSchema<Name>,
-    IndexedValue<T, Name>: Storable,
+    IndexedValue<T, Name>: Ordered,
 {
     /// Returns a lazy iterator over matching primary-key members.
     pub fn get(
@@ -373,11 +388,11 @@ where
 }
 
 /// A lazy guarded iterator over multimap members.
-pub struct MultimapValues<'reader, S: Storable> {
+pub struct MultimapValues<'reader, S: Ordered> {
     members: ::redb::MultimapValue<'reader, ValueBytes<S>>,
 }
 
-impl<'reader, S: Storable> Iterator for MultimapValues<'reader, S> {
+impl<'reader, S: Ordered> Iterator for MultimapValues<'reader, S> {
     type Item = Result<KeyAccess<'reader, S>, QueryErr>;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -389,7 +404,7 @@ impl<'reader, S: Storable> Iterator for MultimapValues<'reader, S> {
     }
 }
 
-impl<S: Storable> DoubleEndedIterator for MultimapValues<'_, S> {
+impl<S: Ordered> DoubleEndedIterator for MultimapValues<'_, S> {
     fn next_back(&mut self) -> Option<Self::Item> {
         self.members.next_back().map(|member| {
             member

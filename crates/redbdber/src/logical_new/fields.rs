@@ -57,21 +57,6 @@ pub trait FieldSchema<Name: tstr::IsTStr + ?Sized>: Storable {
 /// restates, so it cannot drift from the declaration.
 pub type FieldValue<Owner, Name> = <Owner as FieldSchema<Name>>::Value;
 
-/// Validates a type-level field name into its persistent form.
-///
-/// Every persistent name reaches storage through this function, so a name that
-/// would corrupt the id grammar fails at compile time rather than being written
-/// to a table.
-pub const fn field_name<Name: tstr::IsTStr + ?Sized>() -> Field<'static> {
-    let field = match Field::try_new(Name::STR) {
-        Ok(field) => field,
-        Err(_) => const_panic::concat_panic!("\ninvalid record field name", "\nname: ", Name::STR,),
-    };
-
-    field.validate_schema_name();
-    field
-}
-
 /// One field of `Owner` in its declared position, with its value type erased.
 ///
 /// Erasure is what makes the order a plain slice. The value type survives as
@@ -79,7 +64,7 @@ pub const fn field_name<Name: tstr::IsTStr + ?Sized>() -> Field<'static> {
 /// [`FieldSchema::Value`], so an entry cannot claim a schema its field does not
 /// have.
 pub struct FieldDesc<Owner: ?Sized> {
-    name: Field<'static>,
+    name: Ident<'static>,
     compared: bool,
     write_value_id: fn(&mut String),
     owner: core::marker::PhantomData<fn(&Owner)>,
@@ -87,13 +72,18 @@ pub struct FieldDesc<Owner: ?Sized> {
 
 impl<Owner: ?Sized> FieldDesc<Owner> {
     /// Declares that comparison reads this field.
+    ///
+    /// The field's value type must be [`Ordered`]. A compared field whose type
+    /// compares `Equal` for everything would silently contribute nothing to the
+    /// record's order while still making the record look ordered.
     pub const fn compared<Name>() -> Self
     where
         Owner: FieldSchema<Name>,
         Name: tstr::IsTStr + ?Sized,
+        FieldValue<Owner, Name>: Ordered,
     {
         Self {
-            name: field_name::<Name>(),
+            name: Ident::from_type_name::<Name>(),
             compared: true,
             write_value_id: <FieldValue<Owner, Name> as Storable>::write_schema_id,
             owner: core::marker::PhantomData,
@@ -107,7 +97,7 @@ impl<Owner: ?Sized> FieldDesc<Owner> {
         Name: tstr::IsTStr + ?Sized,
     {
         Self {
-            name: field_name::<Name>(),
+            name: Ident::from_type_name::<Name>(),
             compared: false,
             write_value_id: <FieldValue<Owner, Name> as Storable>::write_schema_id,
             owner: core::marker::PhantomData,
@@ -115,7 +105,7 @@ impl<Owner: ?Sized> FieldDesc<Owner> {
     }
 
     /// Returns the persistent field name.
-    pub const fn name(&self) -> &Field<'static> {
+    pub const fn name(&self) -> &Ident<'static> {
         &self.name
     }
 
@@ -136,129 +126,158 @@ impl<Owner: ?Sized> FieldDesc<Owner> {
 /// lines, and whether comparison reads a field is stated here rather than on
 /// the field, because it is a property of the record's order and not of the
 /// field itself.
-pub trait FieldsSchema: 'static {
+pub trait FieldsSchema: Sealed + 'static {
     const FIELDS: &'static [FieldDesc<Self>];
 }
 
-/// Rejects a record that declares one name twice.
+/// The checks a record's descriptor list has to pass.
 ///
-/// A duplicate would render an ambiguous id and give two fields the same index
-/// target. [`Fields`](super::schema::Fields) evaluates this for every record it
-/// renders, so no record reaches storage unchecked.
-pub const fn assert_unique_field_names<Owner: FieldsSchema + ?Sized>() {
-    let fields = Owner::FIELDS;
+/// These read `Owner::FIELDS`, which is a list of these, so they belong to the
+/// descriptor rather than to a free function beside it. An inherent impl also
+/// keeps them `const`, which a trait cannot, and keeps them out of reach of the
+/// records they check: a record supplies the list and this crate supplies the
+/// judgement of it.
+impl<Owner: FieldsSchema + ?Sized> FieldDesc<Owner> {
+    /// Rejects a record that declares one name twice.
+    ///
+    /// A duplicate would render an ambiguous id and give two fields the same
+    /// index target. [`Fields`](super::schema::Fields) evaluates this for every
+    /// record it renders, so no record reaches storage unchecked.
+    pub const fn assert_unique_names() {
+        let fields = Owner::FIELDS;
 
-    let mut left = 0;
-    while left < fields.len() {
-        let mut right = left + 1;
-        while right < fields.len() {
-            if fields[left].name.const_eq(&fields[right].name) {
-                const_panic::concat_panic!(
-                    "\nrecord declares the same field name twice",
-                    "\nname: ",
-                    fields[left].name.encode(),
-                );
+        let mut left = 0;
+        while left < fields.len() {
+            let mut right = left + 1;
+            while right < fields.len() {
+                if fields[left].name.const_eq(&fields[right].name) {
+                    const_panic::concat_panic!(
+                        "\nrecord declares the same field name twice",
+                        "\nname: ",
+                        fields[left].name.encode(),
+                    );
+                }
+                right += 1;
             }
-            right += 1;
+            left += 1;
         }
-        left += 1;
-    }
-}
-
-/// Rejects a record whose descriptor list has an unexpected length.
-pub const fn assert_field_count<Owner: FieldsSchema + ?Sized, const COUNT: usize>() {
-    let actual = Owner::FIELDS.len();
-    ::const_panic::concat_assert!(
-        actual == COUNT,
-        "\nrecord field count does not match its declaration",
-        "\nexpected: ",
-        COUNT,
-        "\nactual: ",
-        actual,
-    );
-}
-
-/// Rejects a record whose descriptor list has an unexpected compared count.
-pub const fn assert_compared_field_count<Owner: FieldsSchema + ?Sized, const COUNT: usize>() {
-    let fields = Owner::FIELDS;
-    let mut actual = 0;
-    let mut position = 0;
-
-    while position < fields.len() {
-        if fields[position].compared {
-            actual += 1;
-        }
-        position += 1;
     }
 
-    ::const_panic::concat_assert!(
-        actual == COUNT,
-        "\nrecord compared field count does not match its declaration",
-        "\nexpected: ",
-        COUNT,
-        "\nactual: ",
-        actual,
-    );
-}
+    /// Rejects an [`Ordered`] record that compares nothing.
+    ///
+    /// A record with no compared field returns `Equal` for every pair of stored
+    /// values, which redb reads as one key. Nothing here rejects the record
+    /// itself, only its claim to an order: as an ordinary table's value it is
+    /// never compared and remains legal.
+    pub const fn assert_any_compared() {
+        let fields = Owner::FIELDS;
 
-/// Checks a complete field catalog's names and expected counts.
-pub const fn assert_fields<
-    Owner: FieldsSchema + ?Sized,
-    const FIELD_COUNT: usize,
-    const COMPARED_COUNT: usize,
->() {
-    assert_unique_field_names::<Owner>();
-    assert_field_count::<Owner, FIELD_COUNT>();
-    assert_compared_field_count::<Owner, COMPARED_COUNT>();
-}
+        let mut position = 0;
+        while position < fields.len() {
+            if fields[position].compared {
+                return;
+            }
+            position += 1;
+        }
 
-/// Checks one descriptor's persistent name, position, and compared role.
-pub const fn assert_field_at<Owner, Name, const POSITION: usize, const COMPARED: bool>()
-where
-    Owner: FieldsSchema + FieldSchema<Name>,
-    Name: tstr::IsTStr + ?Sized,
-{
-    let fields = Owner::FIELDS;
-    ::const_panic::concat_assert!(
-        POSITION < fields.len(),
-        "\nrecord field position is outside its descriptor list",
-        "\nfield: ",
-        Name::STR,
-        "\nposition: ",
-        POSITION,
-        "\nfield count: ",
-        fields.len(),
-    );
+        const_panic::concat_panic!(
+            "\nrecord claims an order but declares no compared field",
+            "\nfield count: ",
+            fields.len(),
+        );
+    }
 
-    let field = &fields[POSITION];
-    let expected_name = field_name::<Name>();
-    ::const_panic::concat_assert!(
-        field.name.const_eq(&expected_name),
-        "\nrecord field position does not match its declaration",
-        "\nposition: ",
-        POSITION,
-        "\nexpected field: ",
-        expected_name.encode(),
-        "\nactual field: ",
-        field.name.encode(),
-    );
+    /// Rejects a record whose descriptor list has an unexpected length.
+    pub const fn assert_count<const COUNT: usize>() {
+        let actual = Owner::FIELDS.len();
+        ::const_panic::concat_assert!(
+            actual == COUNT,
+            "\nrecord field count does not match its declaration",
+            "\nexpected: ",
+            COUNT,
+            "\nactual: ",
+            actual,
+        );
+    }
 
-    let expected_role = if COMPARED { "compared" } else { "payload" };
-    let actual_role = if field.compared {
-        "compared"
-    } else {
-        "payload"
-    };
-    ::const_panic::concat_assert!(
-        field.compared == COMPARED,
-        "\nrecord field comparison role does not match its declaration",
-        "\nfield: ",
-        expected_name.encode(),
-        "\nposition: ",
-        POSITION,
-        "\nexpected role: ",
-        expected_role,
-        "\nactual role: ",
-        actual_role,
-    );
+    /// Rejects a record whose descriptor list has an unexpected compared count.
+    pub const fn assert_compared_count<const COUNT: usize>() {
+        let fields = Owner::FIELDS;
+        let mut actual = 0;
+        let mut position = 0;
+
+        while position < fields.len() {
+            if fields[position].compared {
+                actual += 1;
+            }
+            position += 1;
+        }
+
+        ::const_panic::concat_assert!(
+            actual == COUNT,
+            "\nrecord compared field count does not match its declaration",
+            "\nexpected: ",
+            COUNT,
+            "\nactual: ",
+            actual,
+        );
+    }
+
+    /// Checks a complete field catalog's names and expected counts.
+    pub const fn assert_all<const FIELD_COUNT: usize, const COMPARED_COUNT: usize>() {
+        Self::assert_unique_names();
+        Self::assert_count::<FIELD_COUNT>();
+        Self::assert_compared_count::<COMPARED_COUNT>();
+    }
+
+    /// Checks one descriptor's persistent name, position, and compared role.
+    pub const fn assert_at<Name, const POSITION: usize, const COMPARED: bool>()
+    where
+        Owner: FieldSchema<Name>,
+        Name: tstr::IsTStr + ?Sized,
+    {
+        let fields = Owner::FIELDS;
+        ::const_panic::concat_assert!(
+            POSITION < fields.len(),
+            "\nrecord field position is outside its descriptor list",
+            "\nfield: ",
+            Name::STR,
+            "\nposition: ",
+            POSITION,
+            "\nfield count: ",
+            fields.len(),
+        );
+
+        let field = &fields[POSITION];
+        let expected_name = Ident::from_type_name::<Name>();
+        ::const_panic::concat_assert!(
+            field.name.const_eq(&expected_name),
+            "\nrecord field position does not match its declaration",
+            "\nposition: ",
+            POSITION,
+            "\nexpected field: ",
+            expected_name.encode(),
+            "\nactual field: ",
+            field.name.encode(),
+        );
+
+        let expected_role = if COMPARED { "compared" } else { "payload" };
+        let actual_role = if field.compared {
+            "compared"
+        } else {
+            "payload"
+        };
+        ::const_panic::concat_assert!(
+            field.compared == COMPARED,
+            "\nrecord field comparison role does not match its declaration",
+            "\nfield: ",
+            expected_name.encode(),
+            "\nposition: ",
+            POSITION,
+            "\nexpected role: ",
+            expected_role,
+            "\nactual role: ",
+            actual_role,
+        );
+    }
 }

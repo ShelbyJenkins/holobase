@@ -1,24 +1,34 @@
-//! RedbDber - Root storage and archived comparison
-//! ===================================================
+//! RedbDber - Root storage
+//! =========================
 //!
-//! Defines root encoding, decoding, reconstruction, comparison, and persistent
-//! logical schema identity. Hidden implementation traits establish archived
-//! placement safety and comparison.
+//! Defines root encoding, decoding, reconstruction, and persistent logical
+//! schema identity. Hidden implementation traits establish archived placement
+//! safety.
 //!
-//! [`schema`] owns the schema vocabulary, this module owns root storage, and
-//! [`native`](super::native) owns the audited foreign-type floor.
+//! [`schema`] owns the schema vocabulary, [`order`](super::order) owns
+//! comparison, this module owns root storage, and [`native`](super::native)
+//! owns the audited foreign-type floor.
 //!
 //! Structural roots omit their Rust type name from [`SchemaId`]. Newtype roots
 //! include their definition-qualified name while encoding the inner root bytes.
 
 use super::*;
 
-/// How one table-column root is stored, read, reconstructed, and compared.
+/// How one table-column root is stored, read, and reconstructed.
+///
+/// Comparison is [`Ordered`](super::order::Ordered), which a stored type
+/// implements only when it has something to compare.
 ///
 /// Native roots are implemented in [`native`](super::native). The
-/// `#[redbdber]` attribute emits this impl for archived user roots. The trait
-/// remains deliberately unsealed; manual implementations must keep their schema,
-/// codecs, and comparators consistent.
+/// `#[redbdber]` attribute emits this impl for archived user roots. Those two
+/// are the whole population: the trait is [sealed](super::sealed), so a foreign
+/// type is stored by wrapping it in a record rather than by implementing this
+/// by hand.
+///
+/// The seal is what makes the [`RkyvAdmitted`](crate::__private::RkyvAdmitted)
+/// safety claim mechanical. Its `STRUCTURE_CHECK` is the one thing no assertion
+/// can verify, and a hand-written impl was the only way to get that wrong, so
+/// closing this trait moves the claim from author-promised to macro-derived.
 ///
 /// Every stored root names exactly one schema shape. That identity is what redb
 /// validates when opening a column.
@@ -26,7 +36,20 @@ use super::*;
     message = "`{Self}` does not implement `Storable`",
     label = "this representation-bearing type must implement `Storable`"
 )]
-pub trait Storable: crate::__private::RkyvAdmitted + 'static {
+pub trait Storable: crate::__private::RkyvAdmitted + Sealed + 'static {
+    /// Caller-facing payload: what `insert`/`get` traffic in. Usually `Self`;
+    /// `String` accepts `str` so a caller never has to own one to look one up.
+    /// It stays an associated type so a future type-level tag (versioning, an
+    /// aligned-copy opt-in) can split the stored type from the payload
+    /// without changing the table API.
+    type Input: ?Sized + 'static;
+    type Owned: 'static;
+    type View<'a>: 'a
+    where
+        Self: 'a;
+    type Bytes<'a>: AsRef<[u8]> + 'a
+    where
+        Self: 'a;
     /// The one persistent schema shape of this type.
     type Schema: SchemaId;
 
@@ -42,35 +65,20 @@ pub trait Storable: crate::__private::RkyvAdmitted + 'static {
         output
     }
 
-    /// Caller-facing payload: what `insert`/`get` traffic in. With no codec
-    /// wrapper in the design this is always `Self` today; it stays an
-    /// associated type so a future type-level tag (versioning, an
-    /// aligned-copy opt-in) can split the stored type from the payload
-    /// without changing the table API.
-    type Input: ?Sized + 'static;
-    type Owned: 'static;
-    type View<'a>: 'a
-    where
-        Self: 'a;
-    type Bytes<'a>: AsRef<[u8]> + 'a
-    where
-        Self: 'a;
-
-    /// Compares two decoded standalone roots.
+    /// Borrows a stored value as the payload [`bytes`](Self::bytes) accepts.
     ///
-    /// The comparison must be deterministic, total, antisymmetric, and
-    /// transitive. Root and archived comparison must agree.
-    fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering;
+    /// A container holds elements as `Self`, but encodes each one through its
+    /// `Input`, so it needs this bridge to get from one to the other. For a
+    /// type whose `Input` is `Self` this is the identity; `String` hands back
+    /// its `str`.
+    fn as_input(&self) -> &Self::Input;
 
-    /// Compares two archived occurrences of this type.
+    /// The encoded byte length, when every value of this type shares one.
     ///
-    /// `Equal` means logical comparison equality, not archived-byte equality.
-    #[doc(hidden)]
-    fn cmp_archived(
-        left: &::rkyv::Archived<Self>,
-        right: &::rkyv::Archived<Self>,
-    ) -> core::cmp::Ordering;
-
+    /// redb takes this as a page-layout parameter, not a hint: a fixed-width
+    /// column stores no per-entry offsets. A container also reads it to decide
+    /// whether its elements need length prefixes, so a type that reports a
+    /// width must encode to exactly that many bytes.
     fn fixed_width() -> Option<usize> {
         None
     }

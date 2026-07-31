@@ -79,11 +79,21 @@ impl<S: Storable + ?Sized> ::redb::Value for ValueBytes<S> {
     }
 }
 
-impl<S: Storable + ?Sized> ::redb::Key for ValueBytes<S> {
+// Only an ordered root reaches a redb key position. redb keys ordinary-table
+// keys, multimap keys, and multimap members through this impl, so restricting
+// it is what makes an unordered column unrepresentable rather than silently
+// collapsed to one entry.
+impl<S: Ordered> ::redb::Key for ValueBytes<S> {
     fn compare(left: &[u8], right: &[u8]) -> ::core::cmp::Ordering {
-        // redb can supply disk-derived bytes and its comparator has no error
-        // channel, so both roots are fully validated before comparison.
-        S::cmp_view(&S::view_or_panic(left), &S::view_or_panic(right))
+        const {
+            assert_ordered::<S>();
+        }
+
+        // SAFETY: redb compares only bytes it holds, and every byte it holds
+        // reached it through `ValueBytes::encode`, which builds it from a live
+        // value. Validation stays on the paths that read foreign bytes:
+        // `Storable::view`, which every caller-facing read goes through.
+        unsafe { S::cmp_view(&S::view_for_cmp(left), &S::view_for_cmp(right)) }
     }
 }
 
