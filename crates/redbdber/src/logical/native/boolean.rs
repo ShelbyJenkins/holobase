@@ -14,7 +14,7 @@ use super::*;
 impl Sealed for bool {}
 
 impl Storable for bool {
-    type Schema = Leaf<TS!(bool)>;
+    const SCHEMA_ID: &'static str = leaf("bool");
     type Input = bool;
     type Owned = bool;
     type View<'a> = bool;

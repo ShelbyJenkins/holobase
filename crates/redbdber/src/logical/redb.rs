@@ -3,7 +3,7 @@ use super::*;
 /// redb sees every storable column as opaque bytes; the [`Storable`] impl
 /// does the rest.
 ///
-/// Its redb type name contains one [`SchemaId`] for every column role. Payload
+/// Its redb type name contains one [schema id](crate::schema) for every column role. Payload
 /// markers and non-default ordering metadata participate in that identity,
 /// while payload values remain ordinary encoded record data and are skipped
 /// only by generated comparison.
@@ -71,11 +71,11 @@ impl<S: Storable + ?Sized> ::redb::Value for ValueBytes<S> {
     }
 
     fn type_name() -> ::redb::TypeName {
-        // Rendering is what runs the grammar checks: every shape validates its
-        // own tokens as it writes them, so an id that reaches redb has already
-        // been checked. The old `Schema::validate()` call site was here because
-        // the data-shaped schema had to be walked separately first.
-        ::redb::TypeName::new(&S::schema_id())
+        // The id arrives already rendered and already checked: every shape
+        // validates its own tokens while building its const, so a type that
+        // reaches redb has passed the grammar at `cargo check` rather than at
+        // the first table open.
+        ::redb::TypeName::new(S::SCHEMA_ID)
     }
 }
 

@@ -23,12 +23,6 @@ macro_rules! native_tuple {
         $(
             impl<$($element),+> Sealed for ($($element,)+) {}
 
-            impl<$($element: Storable),+> TupleSchema for ($($element,)+) {
-                const ELEMENTS: &'static [ElementDesc] = &[
-                    $(ElementDesc::of::<$element>()),+
-                ];
-            }
-
             unsafe impl<$($element: Storable),+> RkyvAdmitted for ($($element,)+)
             where
                 Self: ::rkyv::Archive<Archived = ::rkyv::tuple::$archived<$(::rkyv::Archived<$element>),+>>,
@@ -46,7 +40,8 @@ macro_rules! native_tuple {
                     >,
                 >,
             {
-                type Schema = Tuple<Self>;
+                const ENCODED: Encoded = tuple(&[$($element::SCHEMA_ID),+]);
+                const SCHEMA_ID: &'static str = Self::ENCODED.as_str();
                 type Input = Self;
                 type Owned = ($($element::Owned,)+);
                 type View<'a> = &'a [u8];

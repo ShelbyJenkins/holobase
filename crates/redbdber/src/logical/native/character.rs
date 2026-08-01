@@ -18,7 +18,7 @@ use super::*;
 impl Sealed for char {}
 
 impl Storable for char {
-    type Schema = Leaf<TS!(char)>;
+    const SCHEMA_ID: &'static str = leaf("char");
     type Input = char;
     type Owned = char;
     type View<'a> = char;

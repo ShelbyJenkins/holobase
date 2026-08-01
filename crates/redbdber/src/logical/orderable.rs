@@ -30,7 +30,7 @@ use super::*;
 /// logical value. A container implements it only when its elements do, because
 /// its comparator is written in terms of theirs. `#[redbdber]` implements it
 /// for a record with at least one compared field, and
-/// [`FieldDesc::compared`](super::fields::FieldDesc::compared) admits only
+/// [`FieldDesc::compared`](crate::schema::__private::FieldDesc::compared) admits only
 /// ordered field types, so a compared field always contributes an order of its
 /// own.
 ///

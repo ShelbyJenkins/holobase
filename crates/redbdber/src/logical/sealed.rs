@@ -20,9 +20,9 @@
 //! something this crate can close.
 //!
 //! So the seal states the intent and catches the accident. The const checks in
-//! [`fields`](super::fields), [`schema`](super::schema), and
-//! [`Ident`](crate::identity::Ident) remain the enforcement, because they hold
-//! whether or not a declaration came from the attribute.
+//! [`schema`](crate::schema) and [`Ident`](crate::identity::Ident) remain the
+//! enforcement, because they hold whether or not a declaration came from the
+//! attribute.
 
 /// Restricts who may declare a schema.
 ///

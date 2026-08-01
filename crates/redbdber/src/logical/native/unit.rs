@@ -19,7 +19,7 @@ use super::*;
 impl Sealed for () {}
 
 impl Storable for () {
-    type Schema = Leaf<TS!(unit)>;
+    const SCHEMA_ID: &'static str = leaf("unit");
     type Input = ();
     type Owned = ();
     type View<'a> = ();

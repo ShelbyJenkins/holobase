@@ -36,11 +36,11 @@ fn split(bytes: &[u8]) -> Result<(bool, &[u8]), CodecErr> {
 impl<T, E> Sealed for Result<T, E> {}
 
 impl<T: Storable, E: Storable> VariantSchema<TS!(Ok)> for Result<T, E> {
-    type Payload = Tuple<(T,)>;
+    type Payload = (T,);
 }
 
 impl<T: Storable, E: Storable> VariantSchema<TS!(Err)> for Result<T, E> {
-    type Payload = Tuple<(E,)>;
+    type Payload = (E,);
 }
 
 impl<T: Storable, E: Storable> VariantsSchema for Result<T, E> {
@@ -66,7 +66,8 @@ where
             Archived = ::rkyv::result::ArchivedResult<::rkyv::Archived<T>, ::rkyv::Archived<E>>,
         >,
 {
-    type Schema = Variants<Self>;
+    const ENCODED: Encoded = variants(Self::VARIANTS);
+    const SCHEMA_ID: &'static str = Self::ENCODED.as_str();
     type Input = Self;
     type Owned = Result<T::Owned, E::Owned>;
     type View<'a> = &'a [u8];

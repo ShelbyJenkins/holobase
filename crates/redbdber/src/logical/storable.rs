@@ -5,18 +5,18 @@
 //! schema identity. Hidden implementation traits establish archived placement
 //! safety.
 //!
-//! [`schema`] owns the schema vocabulary, [`order`](super::order) owns
+//! [`schema`](crate::schema) owns the schema vocabulary, [`orderable`](super::orderable) owns
 //! comparison, this module owns root storage, and [`native`](super::native)
 //! owns the audited foreign-type floor.
 //!
-//! Structural roots omit their Rust type name from [`SchemaId`]. Newtype roots
+//! Structural roots omit their Rust type name from their [schema id](crate::schema). Newtype roots
 //! include their definition-qualified name while encoding the inner root bytes.
 
 use super::*;
 
 /// How one table-column root is stored, read, and reconstructed.
 ///
-/// Comparison is [`Ordered`](super::order::Ordered), which a stored type
+/// Comparison is [`Orderable`](super::orderable::Orderable), which a stored type
 /// implements only when it has something to compare.
 ///
 /// Native roots are implemented in [`native`](super::native). The
@@ -50,20 +50,26 @@ pub trait Storable: crate::__private::RkyvAdmitted + Sealed + 'static {
     type Bytes<'a>: AsRef<[u8]> + 'a
     where
         Self: 'a;
-    /// The one persistent schema shape of this type.
-    type Schema: SchemaId;
 
-    /// Appends this type's persistent schema id to `output`.
-    fn write_schema_id(output: &mut String) {
-        Self::Schema::write_schema_id(output);
-    }
+    /// Scratch for an implementation that cannot size its own id.
+    ///
+    /// Only the generic containers use it. `Vec<T>` cannot write `[u8; N]`
+    /// where `N` depends on `T`, so it has nowhere to render but a buffer of
+    /// one fixed width, and it sets [`SCHEMA_ID`](Self::SCHEMA_ID) to
+    /// `Self::ENCODED.as_str()`.
+    ///
+    /// A concrete implementation leaves this alone. Its members are already
+    /// rendered, so it measures them and writes into an array of exactly that
+    /// length — see [`fields_schema_id!`](crate::fields_schema_id) — and never
+    /// touches a buffer or its ceiling.
+    const ENCODED: Encoded = Encoded::new();
 
-    /// Renders this type's persistent schema id.
-    fn schema_id() -> String {
-        let mut output = String::new();
-        Self::write_schema_id(&mut output);
-        output
-    }
+    /// This type's persistent schema id.
+    ///
+    /// Built by one of the shape functions in [`schema`](crate::schema), which
+    /// own the punctuation, so an implementation states its children and its
+    /// name and never a delimiter.
+    const SCHEMA_ID: &'static str;
 
     /// Borrows a stored value as the payload [`bytes`](Self::bytes) accepts.
     ///

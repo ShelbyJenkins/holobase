@@ -31,7 +31,8 @@ impl<T: Storable> Storable for Box<T>
 where
     Self: ::rkyv::Archive<Archived = ::rkyv::boxed::ArchivedBox<::rkyv::Archived<T>>>,
 {
-    type Schema = Boxed<T>;
+    const ENCODED: Encoded = boxed(T::SCHEMA_ID);
+    const SCHEMA_ID: &'static str = Self::ENCODED.as_str();
     type Input = T::Input;
     type Owned = Box<T::Owned>;
     type View<'a> = T::View<'a>;

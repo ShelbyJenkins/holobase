@@ -32,7 +32,8 @@ impl<T: Storable, const N: usize> Storable for [T; N]
 where
     Self: ::rkyv::Archive<Archived = [::rkyv::Archived<T>; N]>,
 {
-    type Schema = Array<T, N>;
+    const ENCODED: Encoded = array(T::SCHEMA_ID, N);
+    const SCHEMA_ID: &'static str = Self::ENCODED.as_str();
     type Input = Self;
     type Owned = [T::Owned; N];
     type View<'a> = &'a [u8];

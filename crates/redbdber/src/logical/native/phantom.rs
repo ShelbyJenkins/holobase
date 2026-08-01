@@ -23,7 +23,7 @@ unsafe impl<T: ?Sized + 'static> RkyvAdmitted for PhantomData<T> {
 impl<T: ?Sized> Sealed for PhantomData<T> {}
 
 impl<T: ?Sized + 'static> Storable for PhantomData<T> {
-    type Schema = Leaf<TS!(phantom)>;
+    const SCHEMA_ID: &'static str = leaf("phantom");
     type Input = Self;
     type Owned = Self;
     type View<'a> = Self;

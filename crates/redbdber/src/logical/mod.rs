@@ -13,8 +13,6 @@
 // The modules stay `#[doc(hidden)] pub` rather than bare `mod` only so the doc
 // links between them keep resolving. Nothing is re-exported from them directly.
 #[doc(hidden)]
-pub mod fields;
-#[doc(hidden)]
 pub mod native;
 #[doc(hidden)]
 pub mod orderable;
@@ -22,8 +20,6 @@ pub mod orderable;
 pub mod redb;
 #[doc(hidden)]
 pub mod rkyv;
-#[doc(hidden)]
-pub mod schema;
 #[doc(hidden)]
 pub mod sealed;
 #[doc(hidden)]
@@ -35,9 +31,7 @@ use super::*;
 
 // Visible to this crate's own modules, which reach each other through
 // `use super::*`. None of these globs is `pub`.
-pub(crate) use fields::*;
 pub(crate) use orderable::*;
-pub(crate) use schema::*;
 pub(crate) use sealed::Sealed;
 
 // ------------------------------------------------------------------------- //
@@ -67,16 +61,12 @@ pub use table::{
 #[doc(hidden)]
 pub mod __private {
     pub use super::{
-        fields::{FieldDesc, FieldSchema, FieldValue, FieldsSchema},
         orderable::assert_ordered,
         rkyv::{RkyvAdmitted, assert_archived_size_sum, assert_storable, cmp_field_at},
-        schema::{
-            Array, Boxed, ElementDesc, Fields, Leaf, Newtype, Optional, SchemaId, Sequence, Tuple,
-            TupleSchema, VariantDesc, VariantSchema, Variants, VariantsSchema,
-        },
         sealed::Sealed,
     };
     pub use crate::identity::{Ident, IdentErr};
+    pub use crate::schema::__private::*;
 }
 
 /// Which leg of the round-trip a serialization error occurred on.

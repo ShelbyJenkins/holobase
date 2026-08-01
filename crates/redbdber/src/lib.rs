@@ -6,8 +6,13 @@ pub use redbdber_derive::{RkyvAdmitted, redbdber};
 
 pub mod identity;
 pub mod logical;
+pub mod schema;
 // pub mod map_catalog;
 pub mod example_api;
+
+// Why `SCHEMA_ID_CAPACITY` exists, as code. Self-contained and referred to by
+// nothing; `--features const-id-fails` turns on the half that cannot compile.
+mod const_schema_id;
 
 /// Implementation support for generated storage contracts.
 ///
@@ -27,6 +32,7 @@ use core::marker::PhantomData;
 // use record_id_old::*;
 use identity::*;
 use logical::*;
+use schema::*;
 use tstr::TS;
 
 // /// Re-exports for macro-emitted code. Not public API.

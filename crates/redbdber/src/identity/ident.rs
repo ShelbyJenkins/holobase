@@ -123,7 +123,7 @@ impl<'a> Ident<'a> {
     /// bounds its alphabet, which the schema id needs and the table name does
     /// not, so the two checks stay separate even though every name passes both.
     pub const fn validate_schema_name(&self) {
-        super::grammar::validate_schema_text(self.encode(), "schema field or variant name");
+        crate::schema::grammar::validate_schema_text(self.encode(), "schema field or variant name");
     }
 
     /// Validates a type-level name into its persistent form.

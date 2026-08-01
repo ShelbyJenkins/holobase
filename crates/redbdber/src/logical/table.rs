@@ -6,15 +6,15 @@
 
 use super::{
     CodecErr,
-    fields::{FieldSchema, FieldValue, FieldsSchema},
     orderable::Orderable,
     redb::{KeyAccess, StorableAccess, ValueBytes},
     storable::Storable,
 };
 use crate::{
-    MapKind,
-    identity::{Ident, RecordIdentifier},
+    MapKind, RecordIdentifier,
+    identity::Ident,
     logical::Sealed,
+    schema::__private::{FieldSchema, FieldValue, FieldsSchema},
 };
 use core::marker::PhantomData;
 
@@ -23,7 +23,7 @@ type IndexedValue<T, Name> = FieldValue<<T as RecordTable>::Record, Name>;
 pub trait RecordTable: Sealed + Copy + 'static {
     /// The primary key.
     ///
-    /// A key is compared, so it must be [`Ordered`]. The record is not: an
+    /// A key is compared, so it must be [`Orderable`]. The record is not: an
     /// ordinary table's value is stored and returned but never compared, so a
     /// record with nothing to compare is a legal value here.
     type Key: Orderable;
@@ -62,7 +62,7 @@ impl<Record: ?Sized> IndexSpec<Record> {
     /// Declares a unique index over the field named `Name`.
     ///
     /// The indexed field becomes the index table's key, so its value type must
-    /// be [`Ordered`]. That is a property of the field's type, not of its role
+    /// be [`Orderable`]. That is a property of the field's type, not of its role
     /// in the record: a payload field is excluded from the record's own
     /// comparison but still indexable.
     pub const fn unique<Name>() -> Self
@@ -81,7 +81,7 @@ impl<Record: ?Sized> IndexSpec<Record> {
     /// Declares a non-unique index over the field named `Name`.
     ///
     /// The indexed field is the multimap's key and the primary key is its
-    /// member, so both are compared and both must be [`Ordered`].
+    /// member, so both are compared and both must be [`Orderable`].
     pub const fn multi<Name>() -> Self
     where
         Record: FieldSchema<Name>,

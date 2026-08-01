@@ -50,7 +50,8 @@ impl<T: Storable> Storable for Option<T>
 where
     Self: ::rkyv::Archive<Archived = ::rkyv::option::ArchivedOption<::rkyv::Archived<T>>>,
 {
-    type Schema = Optional<T>;
+    const ENCODED: Encoded = optional(T::SCHEMA_ID);
+    const SCHEMA_ID: &'static str = Self::ENCODED.as_str();
     type Input = Self;
     type Owned = Option<T::Owned>;
     type View<'a> = &'a [u8];
