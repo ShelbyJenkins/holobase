@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     MapKind, RecordIdentifier,
-    identity::Ident,
+    identity::{Ident, SchemaIdentity},
     logical::Sealed,
     schema::__private::{FieldSchema, FieldValue, FieldsSchema},
 };
@@ -30,6 +30,8 @@ pub trait RecordTable: Sealed + Copy + 'static {
     type Record: Storable + FieldsSchema;
 
     const ID: RecordIdentifier<'static>;
+    const KEY_SCHEMA_ID: &'static str;
+    const RECORD_SCHEMA_ID: &'static str;
 
     /// Returns the physical name of the primary record table.
     fn physical_name() -> String {
@@ -49,6 +51,45 @@ pub trait IndexedRecordTable: RecordTable {
     /// derived by walking it. Each entry is checked against the record's field
     /// declarations when constructed.
     const INDEXES: &'static [IndexSpec<Self::Record>];
+}
+
+/// Supplies the materialized schema id for one declared index field.
+#[doc(hidden)]
+pub trait IndexSchemaIdentity<Name>: RecordTable
+where
+    Name: tstr::IsTStr + ?Sized,
+    Self::Record: FieldSchema<Name>,
+{
+    const SCHEMA_ID: &'static str;
+}
+
+/// Selects a table's materialized primary-key identity.
+#[doc(hidden)]
+pub struct TableKeyIdentity<T>(PhantomData<fn() -> T>);
+
+impl<T: RecordTable> SchemaIdentity<T::Key> for TableKeyIdentity<T> {
+    const REDB_TYPE_NAME: &'static str = T::KEY_SCHEMA_ID;
+}
+
+/// Selects a table's materialized record identity.
+#[doc(hidden)]
+pub struct TableRecordIdentity<T>(PhantomData<fn() -> T>);
+
+impl<T: RecordTable> SchemaIdentity<T::Record> for TableRecordIdentity<T> {
+    const REDB_TYPE_NAME: &'static str = T::RECORD_SCHEMA_ID;
+}
+
+/// Selects a table's materialized identity for one indexed field.
+#[doc(hidden)]
+pub struct TableIndexIdentity<T, Name: ?Sized>(PhantomData<fn() -> (*const T, *const Name)>);
+
+impl<T, Name> SchemaIdentity<IndexedValue<T, Name>> for TableIndexIdentity<T, Name>
+where
+    T: IndexSchemaIdentity<Name>,
+    Name: tstr::IsTStr + ?Sized,
+    T::Record: FieldSchema<Name>,
+{
+    const REDB_TYPE_NAME: &'static str = <T as IndexSchemaIdentity<Name>>::SCHEMA_ID;
 }
 
 /// One declared index, with its independently storable field type erased.
@@ -140,7 +181,10 @@ impl QueryErr {
 
 /// An opened primary record table.
 pub struct RecordReader<T: RecordTable> {
-    table: ::redb::ReadOnlyTable<ValueBytes<T::Key>, ValueBytes<T::Record>>,
+    table: ::redb::ReadOnlyTable<
+        ValueBytes<T::Key, TableKeyIdentity<T>>,
+        ValueBytes<T::Record, TableRecordIdentity<T>>,
+    >,
 }
 
 impl<T: RecordTable> RecordReader<T> {
@@ -158,8 +202,8 @@ impl<T: RecordTable> RecordReader<T> {
     pub fn get(
         &self,
         key: &<T::Key as Storable>::Input,
-    ) -> Result<Option<StorableAccess<'_, T::Record>>, TableErr> {
-        let key = ValueBytes::<T::Key>::encode(key)?;
+    ) -> Result<Option<StorableAccess<'_, T::Record, TableRecordIdentity<T>>>, TableErr> {
+        let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
         let entry = <::redb::ReadOnlyTable<_, _> as ::redb::ReadableTable<_, _>>::get(
             &self.table,
             key.as_ref(),
@@ -173,7 +217,7 @@ impl<T: RecordTable> RecordReader<T> {
 /// A unique index over `T`'s field named `Name`.
 pub struct Index<T, Name>
 where
-    T: RecordTable,
+    T: IndexSchemaIdentity<Name>,
     Name: tstr::IsTStr + ?Sized,
     T::Record: FieldSchema<Name>,
     IndexedValue<T, Name>: Orderable,
@@ -185,7 +229,7 @@ where
 
 impl<T, Name> Index<T, Name>
 where
-    T: RecordTable,
+    T: IndexSchemaIdentity<Name>,
     Name: tstr::IsTStr + ?Sized,
     T::Record: FieldSchema<Name>,
     IndexedValue<T, Name>: Orderable,
@@ -235,18 +279,21 @@ where
 /// An opened unique index from field values to primary keys.
 pub struct IndexReader<T, Name>
 where
-    T: RecordTable,
+    T: IndexSchemaIdentity<Name>,
     Name: tstr::IsTStr + ?Sized,
     T::Record: FieldSchema<Name>,
     IndexedValue<T, Name>: Orderable,
 {
-    table: ::redb::ReadOnlyTable<ValueBytes<IndexedValue<T, Name>>, ValueBytes<T::Key>>,
+    table: ::redb::ReadOnlyTable<
+        ValueBytes<IndexedValue<T, Name>, TableIndexIdentity<T, Name>>,
+        ValueBytes<T::Key, TableKeyIdentity<T>>,
+    >,
     field: PhantomData<fn() -> *const Name>,
 }
 
 impl<T, Name> IndexReader<T, Name>
 where
-    T: RecordTable,
+    T: IndexSchemaIdentity<Name>,
     Name: tstr::IsTStr + ?Sized,
     T::Record: FieldSchema<Name>,
     IndexedValue<T, Name>: Orderable,
@@ -255,8 +302,8 @@ where
     pub fn get(
         &self,
         key: &<IndexedValue<T, Name> as Storable>::Input,
-    ) -> Result<Option<StorableAccess<'_, T::Key>>, QueryErr> {
-        let key = ValueBytes::<IndexedValue<T, Name>>::encode(key)?;
+    ) -> Result<Option<StorableAccess<'_, T::Key, TableKeyIdentity<T>>>, QueryErr> {
+        let key = ValueBytes::<IndexedValue<T, Name>, TableIndexIdentity<T, Name>>::encode(key)?;
         let entry = <::redb::ReadOnlyTable<_, _> as ::redb::ReadableTable<_, _>>::get(
             &self.table,
             key.as_ref(),
@@ -280,7 +327,7 @@ where
 /// A non-unique index over `T`'s field named `Name`.
 pub struct MultimapIndex<T, Name>
 where
-    T: RecordTable,
+    T: IndexSchemaIdentity<Name>,
     Name: tstr::IsTStr + ?Sized,
     T::Record: FieldSchema<Name>,
     IndexedValue<T, Name>: Orderable,
@@ -292,7 +339,7 @@ where
 
 impl<T, Name> MultimapIndex<T, Name>
 where
-    T: RecordTable,
+    T: IndexSchemaIdentity<Name>,
     Name: tstr::IsTStr + ?Sized,
     T::Record: FieldSchema<Name>,
     IndexedValue<T, Name>: Orderable,
@@ -345,18 +392,21 @@ where
 /// An opened multimap index from field values to primary-key members.
 pub struct MultimapIndexReader<T, Name>
 where
-    T: RecordTable,
+    T: IndexSchemaIdentity<Name>,
     Name: tstr::IsTStr + ?Sized,
     T::Record: FieldSchema<Name>,
     IndexedValue<T, Name>: Orderable,
 {
-    table: ::redb::ReadOnlyMultimapTable<ValueBytes<IndexedValue<T, Name>>, ValueBytes<T::Key>>,
+    table: ::redb::ReadOnlyMultimapTable<
+        ValueBytes<IndexedValue<T, Name>, TableIndexIdentity<T, Name>>,
+        ValueBytes<T::Key, TableKeyIdentity<T>>,
+    >,
     field: PhantomData<fn() -> *const Name>,
 }
 
 impl<T, Name> MultimapIndexReader<T, Name>
 where
-    T: RecordTable,
+    T: IndexSchemaIdentity<Name>,
     Name: tstr::IsTStr + ?Sized,
     T::Record: FieldSchema<Name>,
     IndexedValue<T, Name>: Orderable,
@@ -365,8 +415,8 @@ where
     pub fn get(
         &self,
         key: &<IndexedValue<T, Name> as Storable>::Input,
-    ) -> Result<MultimapValues<'_, T::Key>, QueryErr> {
-        let key = ValueBytes::<IndexedValue<T, Name>>::encode(key)?;
+    ) -> Result<MultimapValues<'_, T::Key, TableKeyIdentity<T>>, QueryErr> {
+        let key = ValueBytes::<IndexedValue<T, Name>, TableIndexIdentity<T, Name>>::encode(key)?;
         let members = <::redb::ReadOnlyMultimapTable<_, _> as ::redb::ReadableMultimapTable<
             _,
             _,
@@ -388,12 +438,12 @@ where
 }
 
 /// A lazy guarded iterator over multimap members.
-pub struct MultimapValues<'reader, S: Orderable> {
-    members: ::redb::MultimapValue<'reader, ValueBytes<S>>,
+pub struct MultimapValues<'reader, S: Orderable, I: SchemaIdentity<S>> {
+    members: ::redb::MultimapValue<'reader, ValueBytes<S, I>>,
 }
 
-impl<'reader, S: Orderable> Iterator for MultimapValues<'reader, S> {
-    type Item = Result<KeyAccess<'reader, S>, QueryErr>;
+impl<'reader, S: Orderable, I: SchemaIdentity<S>> Iterator for MultimapValues<'reader, S, I> {
+    type Item = Result<KeyAccess<'reader, S, I>, QueryErr>;
 
     fn next(&mut self) -> Option<Self::Item> {
         self.members.next().map(|member| {
@@ -404,7 +454,7 @@ impl<'reader, S: Orderable> Iterator for MultimapValues<'reader, S> {
     }
 }
 
-impl<S: Orderable> DoubleEndedIterator for MultimapValues<'_, S> {
+impl<S: Orderable, I: SchemaIdentity<S>> DoubleEndedIterator for MultimapValues<'_, S, I> {
     fn next_back(&mut self) -> Option<Self::Item> {
         self.members.next_back().map(|member| {
             member

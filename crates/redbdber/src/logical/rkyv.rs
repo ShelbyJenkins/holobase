@@ -16,7 +16,7 @@ where
     FieldValue<Owner, Name>: Orderable,
 {
     const {
-        FieldDesc::<Owner>::assert_at::<Name, POSITION, true>();
+        FieldDesc::assert_at::<Owner, Name, POSITION, true>();
         assert_ordered::<FieldValue<Owner, Name>>();
     }
 

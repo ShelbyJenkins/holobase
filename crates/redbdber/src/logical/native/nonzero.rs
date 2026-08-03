@@ -35,7 +35,8 @@ macro_rules! native_nonzero {
             impl Sealed for $nonzero {}
 
             impl Storable for $nonzero {
-                const SCHEMA_ID: &'static str = leaf(<$token as ::tstr::IsTStr>::STR);
+                const SCHEMA: &'static Schema =
+                    &Schema::Leaf(<$token as ::tstr::IsTStr>::STR);
                 type Input = $nonzero;
                 type Owned = $nonzero;
                 type View<'a> = $nonzero;

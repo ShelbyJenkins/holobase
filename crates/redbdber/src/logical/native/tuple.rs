@@ -40,8 +40,7 @@ macro_rules! native_tuple {
                     >,
                 >,
             {
-                const ENCODED: Encoded = tuple(&[$($element::SCHEMA_ID),+]);
-                const SCHEMA_ID: &'static str = Self::ENCODED.as_str();
+                const SCHEMA: &'static Schema = &Schema::Tuple(&[$($element::SCHEMA),+]);
                 type Input = Self;
                 type Owned = ($($element::Owned,)+);
                 type View<'a> = &'a [u8];

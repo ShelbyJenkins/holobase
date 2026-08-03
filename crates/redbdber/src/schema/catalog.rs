@@ -17,6 +17,7 @@
 //! The list records that the order exists so it lands in the persistent id; it
 //! does not implement it.
 
+use super::render::Schema;
 use crate::{identity::Ident, logical::Orderable, logical::Sealed, logical::Storable};
 
 // ------------------------------------------------------------------------- //
@@ -57,25 +58,25 @@ pub trait FieldSchema<Name: tstr::IsTStr + ?Sized>: Storable {
 /// restates, so it cannot drift from the declaration.
 pub type FieldValue<Owner, Name> = <Owner as FieldSchema<Name>>::Value;
 
-/// One field of `Owner` in its declared position, with its value type erased.
+/// One field in its declared position, with its owner and value type erased.
 ///
 /// Erasure is what makes the order a plain slice. The value type survives as
-/// `value_id`, which can only have come from the declared [`FieldSchema::Value`],
-/// so an entry cannot claim a schema its field does not have.
-pub struct FieldDesc<Owner: ?Sized> {
+/// `value_schema`, which can only have come from the declared
+/// [`FieldSchema::Value`], so an entry cannot claim a schema its field does not
+/// have.
+pub struct FieldDesc {
     name: Ident<'static>,
     compared: bool,
-    value_id: &'static str,
-    owner: core::marker::PhantomData<fn(&Owner)>,
+    value_schema: &'static Schema,
 }
 
-impl<Owner: ?Sized> FieldDesc<Owner> {
+impl FieldDesc {
     /// Declares that comparison reads this field.
     ///
     /// The field's value type must be [`Orderable`]. A compared field whose type
     /// compares `Equal` for everything would silently contribute nothing to the
     /// record's order while still making the record look ordered.
-    pub const fn compared<Name>() -> Self
+    pub const fn compared<Owner, Name>() -> Self
     where
         Owner: FieldSchema<Name>,
         Name: tstr::IsTStr + ?Sized,
@@ -84,13 +85,12 @@ impl<Owner: ?Sized> FieldDesc<Owner> {
         Self {
             name: Ident::from_type_name::<Name>(),
             compared: true,
-            value_id: <FieldValue<Owner, Name> as Storable>::SCHEMA_ID,
-            owner: core::marker::PhantomData,
+            value_schema: <FieldValue<Owner, Name> as Storable>::SCHEMA,
         }
     }
 
     /// Declares that comparison skips this field.
-    pub const fn payload<Name>() -> Self
+    pub const fn payload<Owner, Name>() -> Self
     where
         Owner: FieldSchema<Name>,
         Name: tstr::IsTStr + ?Sized,
@@ -98,8 +98,7 @@ impl<Owner: ?Sized> FieldDesc<Owner> {
         Self {
             name: Ident::from_type_name::<Name>(),
             compared: false,
-            value_id: <FieldValue<Owner, Name> as Storable>::SCHEMA_ID,
-            owner: core::marker::PhantomData,
+            value_schema: <FieldValue<Owner, Name> as Storable>::SCHEMA,
         }
     }
 
@@ -113,9 +112,9 @@ impl<Owner: ?Sized> FieldDesc<Owner> {
         self.compared
     }
 
-    /// Returns this field's value schema id.
-    pub const fn value_id(&self) -> &'static str {
-        self.value_id
+    /// Returns this field's value schema.
+    pub const fn value_schema(&self) -> &'static Schema {
+        self.value_schema
     }
 }
 
@@ -126,7 +125,7 @@ impl<Owner: ?Sized> FieldDesc<Owner> {
 /// the field, because it is a property of the record's order and not of the
 /// field itself.
 pub trait FieldsSchema: Sealed + 'static {
-    const FIELDS: &'static [FieldDesc<Self>];
+    const FIELDS: &'static [FieldDesc];
 }
 
 /// The checks a record's descriptor list has to pass.
@@ -136,14 +135,14 @@ pub trait FieldsSchema: Sealed + 'static {
 /// keeps them `const`, which a trait cannot, and keeps them out of reach of the
 /// records they check: a record supplies the list and this crate supplies the
 /// judgement of it.
-impl<Owner: FieldsSchema + ?Sized> FieldDesc<Owner> {
+impl FieldDesc {
     /// Rejects a record that declares one name twice.
     ///
     /// A duplicate would render an ambiguous id and give two fields the same
     /// index target. Two distinct Rust names can normalize to one persistent
     /// [`Ident`], so this is not something the macro emitting `FIELDS` can rule
     /// out by construction.
-    pub const fn assert_unique_names() {
+    pub const fn assert_unique_names<Owner: FieldsSchema + ?Sized>() {
         let fields = Owner::FIELDS;
 
         let mut left = 0;
@@ -169,7 +168,7 @@ impl<Owner: FieldsSchema + ?Sized> FieldDesc<Owner> {
     /// values, which redb reads as one key. Nothing here rejects the record
     /// itself, only its claim to an order: as an ordinary table's value it is
     /// never compared and remains legal.
-    pub const fn assert_any_compared() {
+    pub const fn assert_any_compared<Owner: FieldsSchema + ?Sized>() {
         let fields = Owner::FIELDS;
 
         let mut position = 0;
@@ -195,8 +194,12 @@ impl<Owner: FieldsSchema + ?Sized> FieldDesc<Owner> {
     /// comparator never mentions has no step to be pinned by, and would drop
     /// out of the record's order while the descriptor list still claimed it.
     /// Stating both totals is what closes that gap.
-    pub const fn assert_catalog<const FIELD_COUNT: usize, const COMPARED_COUNT: usize>() {
-        Self::assert_unique_names();
+    pub const fn assert_catalog<
+        Owner: FieldsSchema + ?Sized,
+        const FIELD_COUNT: usize,
+        const COMPARED_COUNT: usize,
+    >() {
+        Self::assert_unique_names::<Owner>();
 
         let fields = Owner::FIELDS;
         ::const_panic::concat_assert!(
@@ -228,9 +231,9 @@ impl<Owner: FieldsSchema + ?Sized> FieldDesc<Owner> {
     }
 
     /// Checks one descriptor's persistent name, position, and compared role.
-    pub const fn assert_at<Name, const POSITION: usize, const COMPARED: bool>()
+    pub const fn assert_at<Owner, Name, const POSITION: usize, const COMPARED: bool>()
     where
-        Owner: FieldSchema<Name>,
+        Owner: FieldsSchema + FieldSchema<Name> + ?Sized,
         Name: tstr::IsTStr + ?Sized,
     {
         let fields = Owner::FIELDS;
@@ -297,25 +300,23 @@ pub trait VariantSchema<Name: tstr::IsTStr + ?Sized>: Sealed {
     type Payload: Storable + ?Sized;
 }
 
-/// One variant of `Owner` in its declared position, with its payload erased.
-pub struct VariantDesc<Owner: ?Sized> {
+/// One variant in its declared position, with its owner and payload erased.
+pub struct VariantDesc {
     name: Ident<'static>,
-    payload_id: &'static str,
-    owner: core::marker::PhantomData<fn(&Owner)>,
+    payload_schema: &'static Schema,
 }
 
-impl<Owner: ?Sized> VariantDesc<Owner> {
+impl VariantDesc {
     /// Describes the variant named `Name`, taking its payload from the owner's
     /// [`VariantSchema`] implementation.
-    pub const fn of<Name>() -> Self
+    pub const fn of<Owner, Name>() -> Self
     where
         Owner: VariantSchema<Name>,
         Name: tstr::IsTStr + ?Sized,
     {
         Self {
             name: Ident::from_type_name::<Name>(),
-            payload_id: <<Owner as VariantSchema<Name>>::Payload as Storable>::SCHEMA_ID,
-            owner: core::marker::PhantomData,
+            payload_schema: <<Owner as VariantSchema<Name>>::Payload as Storable>::SCHEMA,
         }
     }
 
@@ -324,9 +325,9 @@ impl<Owner: ?Sized> VariantDesc<Owner> {
         &self.name
     }
 
-    /// Returns this variant's payload schema id.
-    pub const fn payload_id(&self) -> &'static str {
-        self.payload_id
+    /// Returns this variant's payload schema.
+    pub const fn payload_schema(&self) -> &'static Schema {
+        self.payload_schema
     }
 }
 
@@ -335,19 +336,19 @@ impl<Owner: ?Sized> VariantDesc<Owner> {
 /// The counterpart of [`FieldsSchema`]: variant declaration order is the
 /// comparison order of the discriminants and is recorded in the persistent id.
 pub trait VariantsSchema: Sealed + 'static {
-    const VARIANTS: &'static [VariantDesc<Self>];
+    const VARIANTS: &'static [VariantDesc];
 }
 
 /// The check an enum's variant list has to pass.
 ///
 /// Inherent for the same reason [`FieldDesc`]'s checks are: it reads a list of
 /// these, it stays `const`, and the enum being checked cannot supply it.
-impl<Owner: VariantsSchema + ?Sized> VariantDesc<Owner> {
+impl VariantDesc {
     /// Rejects an enum that declares one variant name twice.
     ///
     /// A duplicate would render an ambiguous id and give two variants the same
     /// discriminant position.
-    pub const fn assert_unique_names() {
+    pub const fn assert_unique_names<Owner: VariantsSchema + ?Sized>() {
         let variants = Owner::VARIANTS;
 
         let mut left = 0;

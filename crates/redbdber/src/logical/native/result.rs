@@ -44,8 +44,10 @@ impl<T: Storable, E: Storable> VariantSchema<TS!(Err)> for Result<T, E> {
 }
 
 impl<T: Storable, E: Storable> VariantsSchema for Result<T, E> {
-    const VARIANTS: &'static [VariantDesc<Self>] =
-        &[VariantDesc::of::<TS!(Ok)>(), VariantDesc::of::<TS!(Err)>()];
+    const VARIANTS: &'static [VariantDesc] = &[
+        VariantDesc::of::<Self, TS!(Ok)>(),
+        VariantDesc::of::<Self, TS!(Err)>(),
+    ];
 }
 
 unsafe impl<T: Storable, E: Storable> RkyvAdmitted for Result<T, E>
@@ -66,8 +68,7 @@ where
             Archived = ::rkyv::result::ArchivedResult<::rkyv::Archived<T>, ::rkyv::Archived<E>>,
         >,
 {
-    const ENCODED: Encoded = variants(Self::VARIANTS);
-    const SCHEMA_ID: &'static str = Self::ENCODED.as_str();
+    const SCHEMA: &'static Schema = &Schema::Variants(Self::VARIANTS);
     type Input = Self;
     type Owned = Result<T::Owned, E::Owned>;
     type View<'a> = &'a [u8];

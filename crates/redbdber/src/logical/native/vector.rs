@@ -35,8 +35,7 @@ impl<T: Storable> Storable for Vec<T>
 where
     Self: ::rkyv::Archive<Archived = ::rkyv::vec::ArchivedVec<::rkyv::Archived<T>>>,
 {
-    const ENCODED: Encoded = sequence(T::SCHEMA_ID);
-    const SCHEMA_ID: &'static str = Self::ENCODED.as_str();
+    const SCHEMA: &'static Schema = &Schema::Sequence(T::SCHEMA);
     type Input = [T];
     type Owned = Vec<T::Owned>;
     type View<'a> = &'a [u8];

@@ -16,7 +16,13 @@ mod table_example {
         type Record = Human;
 
         const ID: RecordIdentifier<'static> = RecordIdentifier::try_new("Humans", VERSION);
+        const KEY_SCHEMA_ID: &'static str = schema_id!(u64);
+        const RECORD_SCHEMA_ID: &'static str = schema_id!(Human);
     }
+}
+
+mod indexed_table_example {
+    use super::*;
 
     #[derive(Clone, Copy)]
     pub struct HumansIndexed<const VERSION: u64>;
@@ -28,6 +34,8 @@ mod table_example {
         type Record = Human;
 
         const ID: RecordIdentifier<'static> = RecordIdentifier::try_new("HumansIndexed", VERSION);
+        const KEY_SCHEMA_ID: &'static str = schema_id!(u64);
+        const RECORD_SCHEMA_ID: &'static str = schema_id!(Human);
 
         fn physical_name() -> String {
             todo!()
@@ -39,6 +47,14 @@ mod table_example {
             IndexSpec::multi::<TS!(created)>(),
             IndexSpec::unique::<TS!(email)>(),
         ];
+    }
+
+    impl<const VERSION: u64> IndexSchemaIdentity<TS!(created)> for HumansIndexed<VERSION> {
+        const SCHEMA_ID: &'static str = schema_id!(u64);
+    }
+
+    impl<const VERSION: u64> IndexSchemaIdentity<TS!(email)> for HumansIndexed<VERSION> {
+        const SCHEMA_ID: &'static str = schema_id!(String);
     }
 
     impl<const VERSION: u64> HumansIndexed<VERSION> {
@@ -177,18 +193,18 @@ impl FieldSchema<TS!(photo)> for Human {
 // straight-line comparator; this slice records the order for the persistent id.
 
 impl FieldsSchema for Human {
-    const FIELDS: &'static [FieldDesc<Self>] = &[
-        FieldDesc::compared::<TS!(created)>(),
-        FieldDesc::compared::<TS!(updated)>(),
-        FieldDesc::compared::<TS!(email)>(),
-        FieldDesc::compared::<TS!(status)>(),
-        FieldDesc::payload::<TS!(photo)>(),
+    const FIELDS: &'static [FieldDesc] = &[
+        FieldDesc::compared::<Self, TS!(created)>(),
+        FieldDesc::compared::<Self, TS!(updated)>(),
+        FieldDesc::compared::<Self, TS!(email)>(),
+        FieldDesc::compared::<Self, TS!(status)>(),
+        FieldDesc::payload::<Self, TS!(photo)>(),
     ];
 }
 
 // This eager witness validates the complete descriptor catalog at `cargo
 // check`. Each comparator step separately checks its position and role.
-const _: () = FieldDesc::<Human>::assert_catalog::<5, 4>();
+const _: () = FieldDesc::assert_catalog::<Human, 5, 4>();
 
 // The hidden placement proof is emitted from the field types. Every represented
 // child enters the archived graph through its `Storable` contract.
@@ -214,7 +230,7 @@ unsafe impl RkyvAdmitted for Human {
 // removes these two lines and with them every ordered position the record could
 // occupy.
 impl Orderable for Human {
-    const ORDER_CHECK: () = FieldDesc::<Self>::assert_any_compared();
+    const ORDER_CHECK: () = FieldDesc::assert_any_compared::<Self>();
 
     // Validation walks the whole archived record, so leaving it on this path
     // would re-check `email`'s UTF-8 and `photo`'s bounds at every level of
@@ -266,7 +282,7 @@ const _: () = assert_storable::<Human>();
 const _: () = assert_ordered::<Human>();
 
 impl Storable for Human {
-    const SCHEMA_ID: &'static str = fields_schema_id!(Human);
+    const SCHEMA: &'static Schema = &Schema::fields(Self::FIELDS);
     type Input = Human;
     type Owned = Human;
     type View<'a> = &'a ::rkyv::Archived<Human>;
@@ -324,9 +340,9 @@ impl VariantSchema<TS!(Suspended)> for HumanStatus {
 }
 
 impl VariantsSchema for HumanStatus {
-    const VARIANTS: &'static [VariantDesc<Self>] = &[
-        VariantDesc::of::<TS!(Active)>(),
-        VariantDesc::of::<TS!(Suspended)>(),
+    const VARIANTS: &'static [VariantDesc] = &[
+        VariantDesc::of::<Self, TS!(Active)>(),
+        VariantDesc::of::<Self, TS!(Suspended)>(),
     ];
 }
 
@@ -380,7 +396,7 @@ const _: () = assert_storable::<HumanStatus>();
 const _: () = assert_ordered::<HumanStatus>();
 
 impl Storable for HumanStatus {
-    const SCHEMA_ID: &'static str = variants_schema_id!(HumanStatus);
+    const SCHEMA: &'static Schema = &Schema::variants(Self::VARIANTS);
     type Input = HumanStatus;
     type Owned = HumanStatus;
     type View<'a> = &'a ArchivedHumanStatus;
@@ -407,36 +423,5 @@ impl Storable for HumanStatus {
     fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
         ::rkyv::deserialize::<HumanStatus, ::rkyv::rancor::Error>(view)
             .map_err(|error| CodecErr::new(CodecPhase::ToOwned, error.to_string()))
-    }
-}
-
-#[cfg(test)]
-mod schema_id_is_rendered_at_compile_time {
-    use super::*;
-
-    #[test]
-    fn record_and_enum_ids_render_through_their_nested_shapes() {
-        // `const` bindings, so a failure here would already be a build error;
-        // the assertions pin the bytes redb will see.
-        const HUMAN: &str = <Human as Storable>::SCHEMA_ID;
-        const STATUS: &str = <HumanStatus as Storable>::SCHEMA_ID;
-
-        assert_eq!(STATUS, "[Active:unit|Suspended:(string,)]");
-        assert_eq!(
-            HUMAN,
-            "<(created:u64),(updated:u64),(email:string),\
-             (status:[Active:unit|Suspended:(string,)]),(photo|(u8))>"
-        );
-    }
-
-    #[test]
-    fn generic_wrappers_nest_a_record_id() {
-        assert_eq!(<Vec<u8> as Storable>::SCHEMA_ID, "(u8)");
-        assert_eq!(<Option<u64> as Storable>::SCHEMA_ID, "?(u64)");
-        assert_eq!(<Box<[u8; 4]> as Storable>::SCHEMA_ID, "box((u8;4))");
-        assert_eq!(
-            <Result<u64, String> as Storable>::SCHEMA_ID,
-            "[Ok:(u64,)|Err:(string,)]"
-        );
     }
 }

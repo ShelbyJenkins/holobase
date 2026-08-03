@@ -64,6 +64,7 @@ pub mod __private {
         orderable::assert_ordered,
         rkyv::{RkyvAdmitted, assert_archived_size_sum, assert_storable, cmp_field_at},
         sealed::Sealed,
+        table::IndexSchemaIdentity,
     };
     pub use crate::identity::{Ident, IdentErr};
     pub use crate::schema::__private::*;

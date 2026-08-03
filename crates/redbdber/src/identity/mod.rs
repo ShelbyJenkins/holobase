@@ -11,7 +11,11 @@
 #[doc(hidden)]
 pub mod ident;
 pub mod record;
+#[doc(hidden)]
+pub mod schema;
 
 #[doc(hidden)]
 pub use ident::*;
 pub use record::*;
+#[doc(hidden)]
+pub use schema::*;

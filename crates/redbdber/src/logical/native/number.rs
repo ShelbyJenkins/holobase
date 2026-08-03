@@ -26,7 +26,8 @@ macro_rules! native_scalar_storage {
             impl Sealed for $type {}
 
             impl Storable for $type {
-                const SCHEMA_ID: &'static str = leaf(<$token as ::tstr::IsTStr>::STR);
+                const SCHEMA: &'static Schema =
+                    &Schema::Leaf(<$token as ::tstr::IsTStr>::STR);
                 type Input = $type;
                 type Owned = $type;
                 type View<'a> = $type;

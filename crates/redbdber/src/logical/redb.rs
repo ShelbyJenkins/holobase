@@ -1,4 +1,5 @@
 use super::*;
+use crate::identity::SchemaIdentity;
 
 /// redb sees every storable column as opaque bytes; the [`Storable`] impl
 /// does the rest.
@@ -13,9 +14,11 @@ use super::*;
 /// and redb already implements `Value` for the native types). It also keeps
 /// redb's infallible, eager `from_bytes` a no-op so that all real decoding
 /// happens in the logical layer, where errors have somewhere to go.
-pub(crate) struct ValueBytes<S: Storable + ?Sized>(PhantomData<fn() -> *const S>);
+pub(crate) struct ValueBytes<S: Storable + ?Sized, I: SchemaIdentity<S>>(
+    PhantomData<fn() -> (*const S, *const I)>,
+);
 
-impl<S: Storable + ?Sized> ValueBytes<S> {
+impl<S: Storable + ?Sized, I: SchemaIdentity<S>> ValueBytes<S, I> {
     pub(crate) fn encode<'a>(value: &'a S::Input) -> Result<S::Bytes<'a>, CodecErr> {
         let bytes = S::bytes(value)?;
 
@@ -36,13 +39,13 @@ impl<S: Storable + ?Sized> ValueBytes<S> {
     }
 }
 
-impl<S: Storable + ?Sized> core::fmt::Debug for ValueBytes<S> {
+impl<S: Storable + ?Sized, I: SchemaIdentity<S>> core::fmt::Debug for ValueBytes<S, I> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("ValueBytes")
     }
 }
 
-impl<S: Storable + ?Sized> ::redb::Value for ValueBytes<S> {
+impl<S: Storable + ?Sized, I: SchemaIdentity<S>> ::redb::Value for ValueBytes<S, I> {
     type SelfType<'a>
         = &'a [u8]
     where
@@ -75,7 +78,7 @@ impl<S: Storable + ?Sized> ::redb::Value for ValueBytes<S> {
         // validates its own tokens while building its const, so a type that
         // reaches redb has passed the grammar at `cargo check` rather than at
         // the first table open.
-        ::redb::TypeName::new(S::SCHEMA_ID)
+        ::redb::TypeName::new(I::REDB_TYPE_NAME)
     }
 }
 
@@ -83,7 +86,7 @@ impl<S: Storable + ?Sized> ::redb::Value for ValueBytes<S> {
 // keys, multimap keys, and multimap members through this impl, so restricting
 // it is what makes an unordered column unrepresentable rather than silently
 // collapsed to one entry.
-impl<S: Orderable> ::redb::Key for ValueBytes<S> {
+impl<S: Orderable, I: SchemaIdentity<S>> ::redb::Key for ValueBytes<S, I> {
     fn compare(left: &[u8], right: &[u8]) -> ::core::cmp::Ordering {
         const {
             assert_ordered::<S>();
@@ -98,12 +101,12 @@ impl<S: Orderable> ::redb::Key for ValueBytes<S> {
 }
 
 /// Guarded access to bytes read from a redb value position.
-pub struct StorableAccess<'guard, S: Storable + ?Sized> {
-    guard: ::redb::AccessGuard<'guard, ValueBytes<S>>,
+pub struct StorableAccess<'guard, S: Storable + ?Sized, I: SchemaIdentity<S>> {
+    guard: ::redb::AccessGuard<'guard, ValueBytes<S, I>>,
 }
 
-impl<'guard, S: Storable + ?Sized> StorableAccess<'guard, S> {
-    pub(crate) fn new(guard: ::redb::AccessGuard<'guard, ValueBytes<S>>) -> Self {
+impl<'guard, S: Storable + ?Sized, I: SchemaIdentity<S>> StorableAccess<'guard, S, I> {
+    pub(crate) fn new(guard: ::redb::AccessGuard<'guard, ValueBytes<S, I>>) -> Self {
         Self { guard }
     }
 
@@ -134,12 +137,12 @@ impl<'guard, S: Storable + ?Sized> StorableAccess<'guard, S> {
 ///
 /// These bytes are a persisted representative of values that compare equal,
 /// not necessarily a canonical encoding of that comparison class.
-pub struct KeyAccess<'guard, S: Storable + ?Sized> {
-    guard: ::redb::AccessGuard<'guard, ValueBytes<S>>,
+pub struct KeyAccess<'guard, S: Storable + ?Sized, I: SchemaIdentity<S>> {
+    guard: ::redb::AccessGuard<'guard, ValueBytes<S, I>>,
 }
 
-impl<'guard, S: Storable + ?Sized> KeyAccess<'guard, S> {
-    pub(crate) fn new(guard: ::redb::AccessGuard<'guard, ValueBytes<S>>) -> Self {
+impl<'guard, S: Storable + ?Sized, I: SchemaIdentity<S>> KeyAccess<'guard, S, I> {
+    pub(crate) fn new(guard: ::redb::AccessGuard<'guard, ValueBytes<S, I>>) -> Self {
         Self { guard }
     }
 

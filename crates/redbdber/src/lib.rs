@@ -10,10 +10,6 @@ pub mod schema;
 // pub mod map_catalog;
 pub mod example_api;
 
-// Why `SCHEMA_ID_CAPACITY` exists, as code. Self-contained and referred to by
-// nothing; `--features const-id-fails` turns on the half that cannot compile.
-mod const_schema_id;
-
 /// Implementation support for generated storage contracts.
 ///
 /// The only path from outside this crate to anything below the table API. It

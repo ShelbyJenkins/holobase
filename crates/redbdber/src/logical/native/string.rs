@@ -20,7 +20,7 @@ use super::*;
 impl Sealed for String {}
 
 impl Storable for String {
-    const SCHEMA_ID: &'static str = leaf("string");
+    const SCHEMA: &'static Schema = &Schema::Leaf("string");
     type Input = str;
     type Owned = String;
     type View<'a> = &'a str;
