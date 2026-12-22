@@ -1,0 +1,10 @@
+[package]
+name = "holotype-ui-fixtures"
+edition = "2024"
+publish = false
+version = "0.0.0"
+
+[dependencies]
+holotype = { path = "../.." }
+
+[workspace]

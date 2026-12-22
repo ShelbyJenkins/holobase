@@ -1,0 +1,10 @@
+[package]
+name = "keyword-runtime-fixture"
+edition = "2024"
+publish = false
+version = "0.0.0"
+
+[dependencies]
+type = { package = "holotype", path = "../.." }
+
+[workspace]
