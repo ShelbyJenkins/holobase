@@ -1,4 +1,4 @@
-# RedbDber record tables and indexes
+# Holotype record tables and indexes
 
 ## Scope and vocabulary
 
@@ -15,15 +15,15 @@ surface of one enrolled index. `Map` refers only to the internal `logical/map` l
 
 
 ```rust
-#[redbdber]
+#[holotype]
 struct Human {
-    #[redbdber(unique, 3)]
+    #[holotype(unique, 3)]
     email: String,
-    #[redbdber(many, 1)]
+    #[holotype(many, 1)]
     created: u64,
-    #[redbdber(many, 2)]
+    #[holotype(many, 2)]
     updated: u64,
-    #[redbdber(payload)]
+    #[holotype(payload)]
     photo: Vec<u8>
 }
 ```
@@ -81,7 +81,7 @@ A table is an ordinary const declaration. Its key type, record type, persistent
 name, and version remain visible as Rust source:
 
 ```rust
-#[redbdber::record_table(indexes(email, created))]
+#[holotype::record_table(indexes(email, created))]
 pub const HUMANS: RecordTable<UserId, Human> =
     RecordTable::new("humans", 1);
 ```
@@ -231,7 +231,7 @@ application database type.
 The exact grammar remains open, but its role is equivalent to:
 
 ```rust
-redbdber::database! {
+holotype::database! {
     AppDatabase: [HUMANS, AUDIT_LOG]
 }
 ```

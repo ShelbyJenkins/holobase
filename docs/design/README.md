@@ -1,10 +1,10 @@
-# RedbDber design
+# Holotype design
 
 ## Purpose
 
-RedbDber is a typed persistence layer over redb. It gives an application a record API, explicit transactions, project-owned codecs, structural comparison, and persistent compatibility checks without exposing redb types through the public API.
+Holotype is a typed persistence layer over redb. It gives an application a record API, explicit transactions, project-owned codecs, structural comparison, and persistent compatibility checks without exposing redb types through the public API.
 
-The crate is not a relational database, object mapper, or query engine. redb remains the storage engine and owns the physical file format, B-tree storage, ACID transactions, crash recovery, and MVCC. RedbDber defines the logical data model, the comparator contract, the persistent identities supplied to redb, and the Rust API used by an embedding application.
+The crate is not a relational database, object mapper, or query engine. redb remains the storage engine and owns the physical file format, B-tree storage, ACID transactions, crash recovery, and MVCC. Holotype defines the logical data model, the comparator contract, the persistent identities supplied to redb, and the Rust API used by an embedding application.
 
 The implementation baseline recorded for this design is Rust 1.96.0 with the 2024 edition and redb 4.1.0. No nightly-only behavior is part of the design.
 
@@ -18,9 +18,9 @@ The implementation baseline recorded for this design is Rust 1.96.0 with the 202
 
 ## Authority model
 
-The redb file is authoritative for every record managed by RedbDber. There is no second project-owned journal or external metadata file. redb owns physical recovery, while RedbDber owns the logical format layered on top of the file.
+The redb file is authoritative for every record managed by Holotype. There is no second project-owned journal or external metadata file. redb owns physical recovery, while Holotype owns the logical format layered on top of the file.
 
-A valid redb file is not automatically a valid RedbDber file. An existing file that contains tables but lacks the RedbDber database marker is rejected rather than adopted or modified implicitly.
+A valid redb file is not automatically a valid Holotype file. An existing file that contains tables but lacks the Holotype database marker is rejected rather than adopted or modified implicitly.
 
 ## Logical model
 
@@ -54,11 +54,11 @@ See [map.md](map.md) for naming, versioning, iteration, and migration behavior.
 
 ## Transaction model
 
-RedbDber exposes project-owned transaction and record abstractions while redb supplies ACID behavior and MVCC underneath them.
+Holotype exposes project-owned transaction and record abstractions while redb supplies ACID behavior and MVCC underneath them.
 
 A read view borrows from storage owned by its transaction. The view must be cloned into its owned representation or dropped before an operation that requires conflicting mutable access. Writes become visible to later transactions only after commit; aborting or dropping an uncommitted write transaction does not publish them.
 
-Codec, validation, and logical errors are reported by the RedbDber layer before a view is exposed. The narrow redb trait callbacks that lack an error channel are isolated behind the internal byte adapter.
+Codec, validation, and logical errors are reported by the Holotype layer before a view is exposed. The narrow redb trait callbacks that lack an error channel are isolated behind the internal byte adapter.
 
 ## Compatibility model
 
@@ -69,7 +69,7 @@ Compatibility has two related parts:
 
 Declaration order, field and variant names, payload markers, nominal wrapper names, and non-default resolved precedence are represented by the logical schema. Explicit positions that resolve to declaration order are canonicalized away and therefore do not change identity.
 
-Opening a typed table verifies its table kind and unified column identities before record access. RedbDber does not infer migrations or silently upgrade existing tables.
+Opening a typed table verifies its table kind and unified column identities before record access. Holotype does not infer migrations or silently upgrade existing tables.
 
 ## Invariants
 

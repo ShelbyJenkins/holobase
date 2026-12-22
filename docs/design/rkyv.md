@@ -1,4 +1,4 @@
-RedbDber rkyv admission design
+Holotype rkyv admission design
 
 # Purpose
 
@@ -58,7 +58,7 @@ every reachable archived object requires only byte alignment.
 
 `RkyvAdmitted` is the unsafe marker for this guarantee. An implementation
 asserts that the archived root and every reachable archived object satisfy the
-placement requirement under RedbDber's pinned rkyv configuration.
+placement requirement under Holotype's pinned rkyv configuration.
 
 `assert_admitted` is the compile-time gate. It checks the archived root alignment
 and evaluates the type's recursive structure check.
@@ -66,9 +66,9 @@ and evaluates the type's recursive structure check.
 The derive and ordinary attribute modes provide the normal user-facing archived
 path:
 
-- `#[redbdber::value]` admits a stored value and provides its root storage
+- `#[holotype::value]` admits a stored value and provides its root storage
   implementation.
-- `#[redbdber::key]` provides the same admission and storage behavior, plus
+- `#[holotype::key]` provides the same admission and storage behavior, plus
   ordering.
 - `#[derive(RkyvAdmitted)]` admits a nested type that is not independently stored
   as a root.
@@ -95,7 +95,7 @@ have the same size identity.
 
 # Foreign type floor
 
-Types owned by other crates cannot use RedbDber's attributes. The runtime library
+Types owned by other crates cannot use Holotype's attributes. The runtime library
 therefore provides a small audited floor for supported foreign types:
 
 - integer and floating-point scalars;

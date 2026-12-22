@@ -1,4 +1,4 @@
-RedbDber record tables and indexes
+Holotype record tables and indexes
 
 # Scope and vocabulary
 
@@ -16,15 +16,15 @@ They are constructed and validated during const evaluation and own physical nami
 # Record fields and selectors
 
 ```rust
-#[redbdber]
+#[holotype]
 struct Human {
-    #[redbdber(unique, 3)]
+    #[holotype(unique, 3)]
     email: String,
-    #[redbdber(many, 1)]
+    #[holotype(many, 1)]
     created: u64,
-    #[redbdber(many, 2)]
+    #[holotype(many, 2)]
     updated: u64,
-    #[redbdber(payload)]
+    #[holotype(payload)]
     photo: Vec<u8>
 }
 ```

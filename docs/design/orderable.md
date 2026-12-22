@@ -1,4 +1,4 @@
-RedbDber ordering design
+Holotype ordering design
 
 # redb ordering behavior
 
@@ -8,7 +8,7 @@ The redb `Key` trait is required for ordinary-table keys, multimap keys, and mul
 fn compare(data1: &[u8], data2: &[u8]) -> Ordering;
 ```
 
-Comparator *equality is identity*. Different encoded bytes may represent the same key or member when comparison returns `Equal`, including when the bytes differ only in fields marked `#[redbdber(payload)]`. Therefore, a comparator must return `Equal` only for the same logical member. *Duplicates are not allowed*; if two types compare equal, redb treats them as the same type. 
+Comparator *equality is identity*. Different encoded bytes may represent the same key or member when comparison returns `Equal`, including when the bytes differ only in fields marked `#[holotype(payload)]`. Therefore, a comparator must return `Equal` only for the same logical member. *Duplicates are not allowed*; if two types compare equal, redb treats them as the same type. 
 
 Ordinary tables and multimap tables apply this rule differently:
 
@@ -62,7 +62,7 @@ This rule is recursive. If type `Bar` changes its ordering, than `Foo(Bar)` also
 
 Composite archived values compare recursively without reconstructing their owned values. Comparison stops at the first unequal participating component.
 
-Local precedence defaults to declaration order(mirroring `Ord`) after payload fields are excluded. Numeric `#[redbdber(<position>)]` helpers select an exhaustive permutation within one sibling group, with position zero most significant. Struct fields, enum variants, and each variant's fields are independent groups. A payload field consumes no position and cannot also be positioned.
+Local precedence defaults to declaration order(mirroring `Ord`) after payload fields are excluded. Numeric `#[holotype(<position>)]` helpers select an exhaustive permutation within one sibling group, with position zero most significant. Struct fields, enum variants, and each variant's fields are independent groups. A payload field consumes no position and cannot also be positioned.
 
 The recursive rules are:
 
@@ -80,7 +80,7 @@ Every nested component used by the structural comparator provides its own orderi
 
 # Payload fields
 
-`#[redbdber(payload)]` marks one stored field occurrence as excluded from its enclosing comparison. It does not remove the field from encoding, admission, validation, reconstruction, or the logical schema.
+`#[holotype(payload)]` marks one stored field occurrence as excluded from its enclosing comparison. It does not remove the field from encoding, admission, validation, reconstruction, or the logical schema.
 
 A struct with no participating fields compares equal for every valid stored representation. Within an enum variant, differences confined to payload fields also compare equal, but the enum's variant order still participates. Payload status is therefore part of the logical type contract, not an optimization hint.
 
@@ -97,7 +97,7 @@ Therefore, the `Orderable` trait is nessecary to prove that a type is capable of
 
 # Root newtypes
 
-A `#[redbdber(newtype)]` root is a module-scope, one-field nominal wrapper around an owned root. It delegates encoding, fixed width, view construction, owned reconstruction, and root comparison to the inner type.
+A `#[holotype(newtype)]` root is a module-scope, one-field nominal wrapper around an owned root. It delegates encoding, fixed width, view construction, owned reconstruction, and root comparison to the inner type.
 
 The unified schema wraps the inner schema with the wrapper's definition-qualified name. Two newtypes around the same inner root therefore compare the same way and use the same bytes, but remain distinct logical column types. Renaming the wrapper or moving its definition to another module changes its schema identity; a re-export does not.
 
@@ -115,7 +115,7 @@ There is no separate storage identity or ordering identity. `SchemaId` describes
  
 For structural types, the schema records complete stored structure in declaration order, field and variant names, payload markers, non-default resolved precedence, and nested schemas while omitting structural type names. 
 
-todo: check for accuracy, remove information duplicated in redbdber/docs/design/schema.md, and link to it instead.
+todo: check for accuracy, remove information duplicated in holotype/docs/design/schema.md, and link to it instead.
  
 A nominal newtype instead records its definition-qualified name and inner root schema. Non-default precedence annotates child occurrences without reordering the stored shape, and explicit positions that reproduce declaration order are canonicalized away.
 

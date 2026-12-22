@@ -1,4 +1,4 @@
-RedbDber logical schema design
+Holotype logical schema design
 
 todo: most of this is documented in the schema module itself, so we can link there. This document should just explain why it exists, and what it does. It should not explain the actual syntax or implementation details.
 
@@ -128,7 +128,7 @@ The tuple admission floor covers arities one through twelve in nested archived p
 A structural value with declaration-order comparison has no ordering wrappers:
 
 ```rust
-#[redbdber]
+#[holotype]
 struct MyStruct {
     time: u64,
     other: String,
@@ -144,7 +144,7 @@ Its schema is:
 A nested value preserves its balanced child group:
 
 ```rust
-#[redbdber]
+#[holotype]
 struct Mine {
     name: String,
     my_struct: MyStruct,
@@ -158,13 +158,13 @@ struct Mine {
 A non-default comparison order and a payload field remain attached to their declaration-order occurrences:
 
 ```rust
-#[redbdber]
+#[holotype]
 struct DispatchKey {
-    #[redbdber(1)]
+    #[holotype(1)]
     tenant: u64,
-    #[redbdber(0)]
+    #[holotype(0)]
     sequence: u64,
-    #[redbdber(payload)]
+    #[holotype(payload)]
     annotation: String,
 }
 ```
@@ -178,7 +178,7 @@ The first two fields stay in declaration order in the schema, while their wrappe
 A transparent nominal wrapper records its own persistent name:
 
 ```rust
-#[redbdber(newtype)]
+#[holotype(newtype)]
 struct UserId(u64);
 ```
 
@@ -206,4 +206,4 @@ Adding or removing explicit positions that still resolve to declaration order do
 
 A schema value is not the whole persistent format. Leaf codecs, rkyv configuration, native comparison algorithms, sequence semantics, float `total_cmp`, and other global rules are part of the project-owned format contract. Changing such a rule can be incompatible even when the rendered schema is unchanged. Existing data must be migrated, and the database-format contract must be advanced explicitly, before such a change is used with an existing ordered table.
 
-A changed schema is likewise a migration boundary. RedbDber rejects the mismatch when opening an existing typed table; it does not infer how old bytes or ordering semantics map to the new declaration.
+A changed schema is likewise a migration boundary. Holotype rejects the mismatch when opening an existing typed table; it does not infer how old bytes or ordering semantics map to the new declaration.

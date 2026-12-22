@@ -1,4 +1,4 @@
-RedbDber storage and encoding design
+Holotype storage and encoding design
 
 # redb storage behavior
 
@@ -75,7 +75,7 @@ Writes cannot be zero-copy because redb copies inserted bytes into its own pages
 
 # Nominal newtypes with transparent encoding
 
-`#[redbdber::value(newtype)]` defines a nominal root wrapper around exactly one
+`#[holotype::value(newtype)]` defines a nominal root wrapper around exactly one
 owned `Storable` field. The wrapper reuses the inner type's byte encoding,
 borrowed view, owned conversion, and fixed width. The wrapper itself is not
 archived as the root representation.
@@ -90,10 +90,10 @@ the inner storage schema:
 For example:
 
 ```rust
-#[redbdber::value(newtype)]
+#[holotype::value(newtype)]
 struct UserId(u64);
 
-#[redbdber::value(newtype)]
+#[holotype::value(newtype)]
 struct OrderId(u64);
 ```
 
@@ -109,7 +109,7 @@ an intentional exception to structurally derived structs and enums, whose Rust
 type names are not part of storage identity. The newtype's sole field name and
 Rust memory layout are not part of the identity.
 
-`#[redbdber::key(newtype)]` applies the same nominal storage behavior and
+`#[holotype::key(newtype)]` applies the same nominal storage behavior and
 delegates ordering to the inner key. Its `ORDER_ID` is the inner key's
 `ORDER_ID`, because the wrapper does not alter comparison semantics. Two key
 newtypes around the same inner key therefore share an ordering identity but
