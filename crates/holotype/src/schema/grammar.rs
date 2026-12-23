@@ -7,12 +7,12 @@
 //! validate against it.
 //!
 //! Nothing user-written reaches these checks. Every name they see is a Rust
-//! identifier the attribute derived, a path the attribute rendered, or a
-//! literal this crate wrote, and all three pass by construction. What they
-//! stand against is a forged [`Sealed`](crate::logical::sealed::Sealed) impl
-//! handing in a `TS!()` that is none of those. A caller's own name for a record
-//! is checked by [`RecordName`](crate::identity::RecordName) instead, against
-//! different rules, and never arrives here.
+//! identifier the attribute derived or a literal this crate wrote, and both
+//! pass by construction. What they stand against is a forged
+//! [`Sealed`](crate::logical::sealed::Sealed) impl handing in a `TS!()` that is
+//! neither. A caller's own name for a record is checked by
+//! [`RecordName`](crate::identity::RecordName) instead, against different
+//! rules, and never arrives here.
 //!
 //! That narrow purpose sets the depth. A reserved character breaks readback and
 //! is rejected. Anything that merely reads oddly is not this module's problem,
@@ -20,8 +20,9 @@
 
 /// Reports whether a byte is punctuation the schema grammar reserves.
 ///
-/// `{` and `}` are unused by the builders today and held anyway, so adding a
-/// shape that needs them cannot be blocked by a name already in a database.
+/// `!`, `{` and `}` are unused by the builders today and held anyway, so
+/// adding a shape that needs them cannot be blocked by a name already in a
+/// database.
 pub(crate) const fn is_schema_delimiter(byte: u8) -> bool {
     matches!(
         byte,
@@ -112,68 +113,6 @@ pub(crate) const fn validate_leaf_token(token: &str) {
             "\ntoken: ",
             token,
         );
-    }
-}
-
-/// Rejects a nominal wrapper name that is not a `::`-separated path.
-///
-/// The name is what makes a newtype nominal, so it carries the definition path
-/// and is checked against the alphabet with `:` allowed only in pairs.
-pub(crate) const fn validate_newtype_name(name: &str) {
-    let bytes = name.as_bytes();
-    if bytes.is_empty() {
-        ::const_panic::concat_panic!("\nschema newtype name must not be empty");
-    }
-
-    let mut index = 0;
-    let mut segment_start = 0;
-    while index < bytes.len() {
-        let byte = bytes[index];
-        if byte == b':' {
-            if index == segment_start || index + 1 >= bytes.len() || bytes[index + 1] != b':' {
-                ::const_panic::concat_panic!(
-                    "\nschema newtype name must use '::' between non-empty path segments",
-                    "\nname: ",
-                    name,
-                    "\nbyte index: ",
-                    index,
-                );
-            }
-
-            index += 2;
-            segment_start = index;
-            if segment_start == bytes.len() {
-                ::const_panic::concat_panic!(
-                    "\nschema newtype name must not end with '::'",
-                    "\nname: ",
-                    name,
-                );
-            }
-            continue;
-        }
-
-        if (byte != b':' && is_schema_delimiter(byte)) || byte == b'#' {
-            ::const_panic::concat_panic!(
-                "\nschema newtype name contains a reserved schema character",
-                "\nname: ",
-                name,
-                "\nbyte index: ",
-                index,
-                "\nbyte: ",
-                byte,
-            );
-        }
-
-        if is_whitespace_or_control(byte) {
-            ::const_panic::concat_panic!(
-                "\nschema newtype name contains whitespace or a control character",
-                "\nname: ",
-                name,
-                "\nbyte index: ",
-                index,
-            );
-        }
-        index += 1;
     }
 }
 

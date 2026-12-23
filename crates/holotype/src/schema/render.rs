@@ -6,7 +6,7 @@
 
 use super::{
     catalog::{FieldDesc, VariantDesc},
-    grammar::{validate_leaf_token, validate_newtype_name, validate_schema_text},
+    grammar::{validate_leaf_token, validate_schema_text},
 };
 
 /// A stored type's composable logical schema.
@@ -18,13 +18,6 @@ use super::{
 pub enum Schema {
     /// A project-owned terminal token, such as `u64`.
     Leaf(&'static str),
-    /// A nominal wrapper rendered with its definition-qualified name.
-    Newtype {
-        /// The definition-qualified persistent name.
-        name: &'static str,
-        /// The wrapped storage schema.
-        inner: &'static Schema,
-    },
     /// An out-of-line boxed child.
     Boxed(&'static Schema),
     /// A variable-length sequence.
@@ -57,11 +50,6 @@ impl Schema {
     /// Constructs a terminal schema.
     pub const fn leaf(token: &'static str) -> Self {
         Self::Leaf(token)
-    }
-
-    /// Constructs a nominal wrapper schema.
-    pub const fn newtype(name: &'static str, inner: &'static Self) -> Self {
-        Self::Newtype { name, inner }
     }
 
     /// Constructs a boxed schema.
@@ -108,8 +96,7 @@ impl Schema {
     pub fn has_payload_field(&self) -> bool {
         match self {
             Self::Leaf(_) => false,
-            Self::Newtype { inner, .. }
-            | Self::Boxed(inner)
+            Self::Boxed(inner)
             | Self::Sequence(inner)
             | Self::Optional(inner)
             | Self::Array { item: inner, .. } => inner.has_payload_field(),
@@ -130,11 +117,6 @@ impl Schema {
             Self::Leaf(token) => {
                 validate_leaf_token(token);
                 token.len()
-            }
-            Self::Newtype { name, inner } => {
-                validate_newtype_name(name);
-                // '!', '(' and ')'.
-                3 + name.len() + inner.rendered_len()
             }
             Self::Boxed(inner) => {
                 // "box(" and ')'.
@@ -225,14 +207,6 @@ impl Schema {
             Self::Leaf(token) => {
                 validate_leaf_token(token);
                 write_str(rendered, at, token)
-            }
-            Self::Newtype { name, inner } => {
-                validate_newtype_name(name);
-                at = write_byte(rendered, at, b'!');
-                at = write_str(rendered, at, name);
-                at = write_byte(rendered, at, b'(');
-                at = inner.render_at(rendered, at);
-                write_byte(rendered, at, b')')
             }
             Self::Boxed(inner) => {
                 at = write_str(rendered, at, "box(");
