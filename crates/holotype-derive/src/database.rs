@@ -1,0 +1,160 @@
+//! holotype-derive - databases
+//! ===========================
+//!
+//! `database!` writes out a database and its read and write transactions, which
+//! have a field for each table.
+
+use super::*;
+use proc_macro2::Span;
+use syn::{
+    Visibility,
+    parse::{Parse, ParseStream},
+};
+
+pub struct Database {
+    vis: Visibility,
+    name: Ident,
+    tables: Punctuated<DatabaseTable, Token![,]>,
+}
+
+impl Database {
+    /// The functions that open a database and what they do.
+    const OPENERS: [(&str, &str); 4] = [
+        ("create_new", "Creates the database in a new file."),
+        ("open_existing", "Opens the database in an existing file."),
+        (
+            "open_or_create",
+            "Opens the database in a file, or creates it if the file is missing.",
+        ),
+        (
+            "reconcile",
+            "Opens the database in an existing file, and changes its indexes to the declared ones \
+             if they differ.",
+        ),
+    ];
+
+    pub fn expand(&self) -> Result<TokenStream2, Error> {
+        let Self { vis, name, tables } = self;
+        let runtime = resolve_runtime_path()?;
+        let logical = quote!(#runtime::logical);
+        let read = format_ident!("{name}Read");
+        let read_doc = format!("`{name}` in a read transaction, with a field for each table.");
+        let write = format_ident!("{name}Write");
+        let write_doc = format!("`{name}` in a write transaction, with a field for each table.");
+
+        let openers = Self::OPENERS.map(|(function, doc)| {
+            let function = Ident::new(function, Span::call_site());
+            quote! {
+                #[doc = #doc]
+                pub fn #function(
+                    path: impl ::core::convert::AsRef<::std::path::Path>,
+                ) -> ::core::result::Result<Self, #logical::DatabaseErr> {
+                    #logical::Database::#function(path, Self::TABLES).map(Self)
+                }
+            }
+        });
+
+        let mut specs = TokenStream2::new();
+        let mut readers = TokenStream2::new();
+        let mut reader_values = TokenStream2::new();
+        let mut writers = TokenStream2::new();
+        let mut writer_values = TokenStream2::new();
+        for DatabaseTable { field, table } in tables {
+            // The compiler's errors point to the table.
+            let span = Span::call_site().located_at(table.span());
+            let record_table = quote_spanned!(span=> <#table as #logical::RecordTable>);
+
+            specs.extend(quote_spanned!(span=> <#table>::SPEC,));
+            readers.extend(quote_spanned!(span=> pub #field: #record_table::Reader,));
+            reader_values.extend(quote_spanned! {span=>
+                #field: <#record_table::Reader>::new(&transaction),
+            });
+            writers.extend(quote_spanned!(span=> pub #field: #record_table::Writer<'write>,));
+            writer_values.extend(quote_spanned! {span=>
+                #field: <#record_table::Writer<'_>>::new(&transaction),
+            });
+        }
+
+        Ok(quote! {
+            #vis struct #name(#logical::Database);
+
+            impl #name {
+                const TABLES: &'static [#logical::TableSpec] = {
+                    use #logical::{IndexedRecordTable as _, UnindexedRecordTable as _};
+
+                    &[#specs]
+                };
+
+                #(#openers)*
+
+                /// Starts a read transaction. It sees the database as it is now, whatever is
+                /// written later.
+                pub fn read(&self) -> ::core::result::Result<#read, #logical::DatabaseErr> {
+                    let transaction = self.0.read()?;
+
+                    ::core::result::Result::Ok(#read { #reader_values })
+                }
+
+                /// Commits the changes if `change` succeeds and drops them if it fails.
+                ///
+                /// Only one write runs at a time, so a second one started inside `change`
+                /// would wait forever.
+                pub fn write<R, E: ::core::convert::From<#logical::TableErr>>(
+                    &self,
+                    change: impl ::core::ops::FnOnce(
+                        &mut #write<'_>,
+                    ) -> ::core::result::Result<R, E>,
+                ) -> ::core::result::Result<R, E> {
+                    let transaction = self.0.write().map_err(#logical::TableErr::Database)?;
+                    let result = change(&mut #write { #writer_values })?;
+                    transaction.commit().map_err(#logical::TableErr::Database)?;
+
+                    ::core::result::Result::Ok(result)
+                }
+            }
+
+            #[doc = #read_doc]
+            #vis struct #read {
+                #readers
+            }
+
+            #[doc = #write_doc]
+            #vis struct #write<'write> {
+                #writers
+            }
+
+            // Lets `cargo check` report a table that is listed twice.
+            const _: () = #logical::TableSpec::assert_distinct(#name::TABLES);
+        })
+    }
+}
+
+impl Parse for Database {
+    fn parse(input: ParseStream<'_>) -> Result<Self, Error> {
+        let vis = input.parse()?;
+        let name = input.parse()?;
+        let list;
+        syn::braced!(list in input);
+        if list.is_empty() {
+            return Err(list.error("expected a table, such as `humans: Humans<1>`"));
+        }
+        let tables = Punctuated::parse_terminated(&list)?;
+
+        Ok(Self { vis, name, tables })
+    }
+}
+
+struct DatabaseTable {
+    field: Ident,
+    table: Type,
+}
+
+impl Parse for DatabaseTable {
+    fn parse(input: ParseStream<'_>) -> Result<Self, Error> {
+        let field = input.parse()?;
+        input.parse::<Token![:]>()?;
+        let table = input.parse()?;
+
+        Ok(Self { field, table })
+    }
+}

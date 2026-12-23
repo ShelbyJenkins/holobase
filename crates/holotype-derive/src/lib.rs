@@ -15,6 +15,7 @@
 //! on to it. In the database file the struct is that field.
 //!
 
+mod database;
 mod record_table;
 
 use proc_macro::TokenStream;
@@ -80,6 +81,27 @@ pub fn record_table(input: TokenStream) -> TokenStream {
     let table = parse_macro_input!(input as record_table::RecordTable);
 
     table
+        .expand()
+        .unwrap_or_else(Error::into_compile_error)
+        .into()
+}
+
+/// Declares a database by its tables.
+///
+/// ```ignore
+/// // Also declares `AppDatabaseRead` and `AppDatabaseWrite`, with a field for each table.
+/// database! {
+///     pub AppDatabase {
+///         humans: Humans<1>,
+///         humans_indexed: HumansIndexed<1>,
+///     }
+/// }
+/// ```
+#[proc_macro]
+pub fn database(input: TokenStream) -> TokenStream {
+    let database = parse_macro_input!(input as database::Database);
+
+    database
         .expand()
         .unwrap_or_else(Error::into_compile_error)
         .into()

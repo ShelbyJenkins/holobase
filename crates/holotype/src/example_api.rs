@@ -219,7 +219,6 @@ mod tables_as_fields_example {
             Ok(AppRead {
                 humans: RecordReader::new(&transaction),
                 humans_indexed: HumansIndexedReader::new(&transaction),
-                transaction,
             })
         }
 
@@ -235,7 +234,6 @@ mod tables_as_fields_example {
             let result = change(&mut AppWrite {
                 humans: RecordWriter::new(&transaction),
                 humans_indexed: IndexedRecordWriter::new(&transaction),
-                transaction: &transaction,
             })?;
             transaction.commit().map_err(TableErr::from)?;
 
@@ -244,13 +242,11 @@ mod tables_as_fields_example {
     }
 
     pub struct AppRead {
-        pub transaction: ReadTransaction,
         pub humans: RecordReader<Humans<1>>,
         pub humans_indexed: HumansIndexedReader<1>,
     }
 
     pub struct AppWrite<'write> {
-        pub transaction: &'write WriteTransaction,
         pub humans: RecordWriter<'write, Humans<1>>,
         pub humans_indexed: IndexedRecordWriter<'write, HumansIndexed<1>>,
     }
