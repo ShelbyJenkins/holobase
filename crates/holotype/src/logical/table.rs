@@ -472,14 +472,16 @@ pub struct RecordWriter<'write, T: RecordTable> {
     table: OnceCell<::redb::Table<'write, RecordKey<T>, RecordValue<T>>>,
 }
 
-impl<'write, T: RecordTable> RecordWriter<'write, T> {
+impl<'write, T: UnindexedRecordTable> RecordWriter<'write, T> {
     pub fn new(write: &'write WriteTransaction) -> Self {
         Self {
             write: &write.transaction,
             table: OnceCell::new(),
         }
     }
+}
 
+impl<'write, T: RecordTable> RecordWriter<'write, T> {
     fn table(&self) -> Result<&::redb::Table<'write, RecordKey<T>, RecordValue<T>>, TableErr> {
         if let Some(table) = self.table.get() {
             return Ok(table);
@@ -601,7 +603,10 @@ pub struct IndexedRecordWriter<'write, T: IndexedRecordTable> {
 impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
     pub fn new(write: &'write WriteTransaction) -> Self {
         Self {
-            records: RecordWriter::new(write),
+            records: RecordWriter {
+                write: &write.transaction,
+                table: OnceCell::new(),
+            },
             indexes: Vec::new(),
         }
     }
