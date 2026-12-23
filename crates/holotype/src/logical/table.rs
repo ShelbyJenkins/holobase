@@ -16,6 +16,7 @@ use crate::{
     logical::Sealed,
     schema::__private::{FieldSchema, FieldValue, FieldsSchema},
 };
+use ::redb::{ReadableMultimapTable, ReadableTable};
 use core::marker::PhantomData;
 
 type IndexedValue<T, Name> = FieldValue<<T as RecordTable>::Record, Name>;
@@ -204,11 +205,10 @@ impl<T: RecordTable> RecordReader<T> {
         key: &<T::Key as Storable>::Input,
     ) -> Result<Option<StorableAccess<'_, T::Record, TableRecordIdentity<T>>>, TableErr> {
         let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
-        let entry = <::redb::ReadOnlyTable<_, _> as ::redb::ReadableTable<_, _>>::get(
-            &self.table,
-            key.as_ref(),
-        )
-        .map_err(|error| TableErr::backend("record get", error))?;
+        let entry = self
+            .table
+            .get(key.as_ref())
+            .map_err(|error| TableErr::backend("record get", error))?;
 
         Ok(entry.map(StorableAccess::new))
     }
@@ -304,11 +304,10 @@ where
         key: &<IndexedValue<T, Name> as Storable>::Input,
     ) -> Result<Option<StorableAccess<'_, T::Key, TableKeyIdentity<T>>>, QueryErr> {
         let key = ValueBytes::<IndexedValue<T, Name>, TableIndexIdentity<T, Name>>::encode(key)?;
-        let entry = <::redb::ReadOnlyTable<_, _> as ::redb::ReadableTable<_, _>>::get(
-            &self.table,
-            key.as_ref(),
-        )
-        .map_err(|error| QueryErr::backend("index get", error))?;
+        let entry = self
+            .table
+            .get(key.as_ref())
+            .map_err(|error| QueryErr::backend("index get", error))?;
 
         Ok(entry.map(StorableAccess::new))
     }
@@ -417,11 +416,10 @@ where
         key: &<IndexedValue<T, Name> as Storable>::Input,
     ) -> Result<MultimapValues<'_, T::Key, TableKeyIdentity<T>>, QueryErr> {
         let key = ValueBytes::<IndexedValue<T, Name>, TableIndexIdentity<T, Name>>::encode(key)?;
-        let members = <::redb::ReadOnlyMultimapTable<_, _> as ::redb::ReadableMultimapTable<
-            _,
-            _,
-        >>::get(&self.table, key.as_ref())
-        .map_err(|error| QueryErr::backend("index get", error))?;
+        let members = self
+            .table
+            .get(key.as_ref())
+            .map_err(|error| QueryErr::backend("index get", error))?;
 
         Ok(MultimapValues { members })
     }
