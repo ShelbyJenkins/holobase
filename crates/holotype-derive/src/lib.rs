@@ -12,6 +12,8 @@
 //! derives.
 //!
 
+mod record_table;
+
 use proc_macro::TokenStream;
 use proc_macro_crate::{FoundCrate, crate_name};
 use proc_macro2::TokenStream as TokenStream2;
@@ -65,6 +67,23 @@ pub fn holotype(args: TokenStream, item: TokenStream) -> TokenStream {
         Ok(expansion) => expansion.into(),
         Err(error) => item_with_error(&input, error).into(),
     }
+}
+
+/// Declares a table by its key, record, name and version, and its indexes.
+///
+/// ```ignore
+/// record_table!(u64, Human, pub Humans, 1);
+/// // Also declares `HumansIndexedReader`, with a function for each index.
+/// record_table!(u64, Human, pub HumansIndexed, 1, indexes(unique email, many created));
+/// ```
+#[proc_macro]
+pub fn record_table(input: TokenStream) -> TokenStream {
+    let table = parse_macro_input!(input as record_table::RecordTable);
+
+    table
+        .expand()
+        .unwrap_or_else(Error::into_compile_error)
+        .into()
 }
 
 #[proc_macro_derive(RkyvAdmitted, attributes(rkyv, holotype))]

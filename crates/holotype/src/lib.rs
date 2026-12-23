@@ -2,7 +2,7 @@
 // (e.g. in tests), not only in downstream crates.
 extern crate self as holotype;
 
-pub use holotype_derive::{RkyvAdmitted, holotype};
+pub use holotype_derive::{RkyvAdmitted, holotype, record_table};
 
 pub mod identity;
 pub mod logical;
