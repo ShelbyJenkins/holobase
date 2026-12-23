@@ -23,7 +23,7 @@ macro_rules! native_tuple {
         $(
             impl<$($element),+> Sealed for ($($element,)+) {}
 
-            unsafe impl<$($element: Storable),+> RkyvAdmitted for ($($element,)+)
+            impl<$($element: Storable),+> RkyvAdmitted for ($($element,)+)
             where
                 Self: ::rkyv::Archive<Archived = ::rkyv::tuple::$archived<$(::rkyv::Archived<$element>),+>>,
             {

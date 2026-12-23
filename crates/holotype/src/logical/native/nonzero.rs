@@ -85,7 +85,7 @@ macro_rules! native_nonzero {
                 }
             }
 
-            unsafe impl RkyvAdmitted for $nonzero {
+            impl RkyvAdmitted for $nonzero {
                 const STRUCTURE_CHECK: () = ();
             }
 

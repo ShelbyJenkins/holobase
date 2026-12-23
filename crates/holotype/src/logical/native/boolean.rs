@@ -48,7 +48,7 @@ impl Storable for bool {
     }
 }
 
-unsafe impl RkyvAdmitted for bool {
+impl RkyvAdmitted for bool {
     const STRUCTURE_CHECK: () = ();
 }
 

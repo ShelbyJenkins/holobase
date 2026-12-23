@@ -216,7 +216,7 @@ const _: () = FieldDesc::assert_catalog::<Human, 5, 4>();
 
 // The hidden placement proof is emitted from the field types. Every represented
 // child enters the archived graph through its `Storable` contract.
-unsafe impl RkyvAdmitted for Human {
+impl RkyvAdmitted for Human {
     const STRUCTURE_CHECK: () = {
         assert_archived_size_sum::<Self>(
             ::core::mem::size_of::<::rkyv::Archived<u64>>()
@@ -360,7 +360,7 @@ impl VariantsSchema for HumanStatus {
     ];
 }
 
-unsafe impl RkyvAdmitted for HumanStatus {
+impl RkyvAdmitted for HumanStatus {
     const STRUCTURE_CHECK: () = {
         assert_storable::<String>();
     };

@@ -59,7 +59,7 @@ impl Storable for char {
     }
 }
 
-unsafe impl RkyvAdmitted for char {
+impl RkyvAdmitted for char {
     const STRUCTURE_CHECK: () = ();
 }
 

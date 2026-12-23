@@ -35,7 +35,7 @@ fn split(bytes: &[u8]) -> Result<(bool, &[u8]), CodecErr> {
 
 impl<T, E> Sealed for Result<T, E> {}
 
-unsafe impl<T: Storable, E: Storable> RkyvAdmitted for Result<T, E>
+impl<T: Storable, E: Storable> RkyvAdmitted for Result<T, E>
 where
     Self: ::rkyv::Archive<
             Archived = ::rkyv::result::ArchivedResult<::rkyv::Archived<T>, ::rkyv::Archived<E>>,

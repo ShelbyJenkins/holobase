@@ -20,7 +20,7 @@
 
 use super::*;
 
-unsafe impl<T: Storable> RkyvAdmitted for Vec<T>
+impl<T: Storable> RkyvAdmitted for Vec<T>
 where
     Self: ::rkyv::Archive<Archived = ::rkyv::vec::ArchivedVec<::rkyv::Archived<T>>>,
 {

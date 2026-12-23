@@ -35,7 +35,7 @@ fn split(bytes: &[u8]) -> Result<(bool, &[u8]), CodecErr> {
     }
 }
 
-unsafe impl<T: Storable> RkyvAdmitted for Option<T>
+impl<T: Storable> RkyvAdmitted for Option<T>
 where
     Self: ::rkyv::Archive<Archived = ::rkyv::option::ArchivedOption<::rkyv::Archived<T>>>,
 {

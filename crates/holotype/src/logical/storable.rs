@@ -26,7 +26,7 @@ use super::*;
 /// by hand.
 ///
 /// The seal is what makes the [`RkyvAdmitted`](crate::__private::RkyvAdmitted)
-/// safety claim mechanical. Its `STRUCTURE_CHECK` is the one thing no assertion
+/// claim mechanical. Its `STRUCTURE_CHECK` is the one thing no assertion
 /// can verify, and a hand-written impl was the only way to get that wrong, so
 /// closing this trait moves the claim from author-promised to macro-derived.
 ///

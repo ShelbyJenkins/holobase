@@ -53,7 +53,7 @@ impl Storable for () {
     }
 }
 
-unsafe impl RkyvAdmitted for () {
+impl RkyvAdmitted for () {
     const STRUCTURE_CHECK: () = ();
 }
 

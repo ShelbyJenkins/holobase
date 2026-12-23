@@ -44,7 +44,7 @@ impl Storable for String {
     }
 }
 
-unsafe impl RkyvAdmitted for String {
+impl RkyvAdmitted for String {
     const STRUCTURE_CHECK: () = ();
 }
 

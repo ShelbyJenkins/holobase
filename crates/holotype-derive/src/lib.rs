@@ -88,8 +88,8 @@ pub fn derive_rkyv_admitted(input: TokenStream) -> TokenStream {
     Error::new_spanned(
         &input.ident,
         "`#[derive(RkyvAdmitted)]` has been retired because it cannot prove a separately \
-         implemented archived graph; use `#[holotype(admitted)]`, or write an explicit `unsafe \
-         impl RkyvAdmitted` after auditing the complete archived graph",
+         implemented archived graph; use `#[holotype(admitted)]`, or write an explicit `impl \
+         RkyvAdmitted` after auditing the complete archived graph",
     )
     .into_compile_error()
     .into()
@@ -786,7 +786,7 @@ fn expand_admission_items(
 
     Ok(quote! {
         #[allow(non_local_definitions)]
-        unsafe impl #runtime::logical::RkyvAdmitted for #name {
+        impl #runtime::logical::RkyvAdmitted for #name {
             const SCHEMA: &'static #runtime::__private::Schema = #schema;
 
             const STRUCTURE_CHECK: () = #structure_check;

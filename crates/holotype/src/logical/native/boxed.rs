@@ -16,7 +16,7 @@
 
 use super::*;
 
-unsafe impl<T: Storable> RkyvAdmitted for Box<T>
+impl<T: Storable> RkyvAdmitted for Box<T>
 where
     Self: ::rkyv::Archive<Archived = ::rkyv::boxed::ArchivedBox<::rkyv::Archived<T>>>,
 {

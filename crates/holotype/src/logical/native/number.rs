@@ -66,7 +66,7 @@ macro_rules! native_scalar_storage {
                 }
             }
 
-            unsafe impl RkyvAdmitted for $type {
+            impl RkyvAdmitted for $type {
                 const STRUCTURE_CHECK: () = ();
             }
 

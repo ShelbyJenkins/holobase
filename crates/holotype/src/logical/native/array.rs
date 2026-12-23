@@ -17,7 +17,7 @@
 
 use super::*;
 
-unsafe impl<T: Storable, const N: usize> RkyvAdmitted for [T; N]
+impl<T: Storable, const N: usize> RkyvAdmitted for [T; N]
 where
     Self: ::rkyv::Archive<Archived = [::rkyv::Archived<T>; N]>,
 {

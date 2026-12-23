@@ -125,10 +125,7 @@ impl<'key> KeyPart<'key, ::rkyv::string::ArchivedString> {
 /// Most of what this trait stands for is proved rather than promised. The
 /// supertraits are checked by the compiler, and [`assert_storable`] checks that
 /// `Archived<Self>` has alignment one, so a wrong claim about `Self` fails the
-/// build. Exactly one thing cannot be checked, and it is the reason the trait
-/// is `unsafe`.
-///
-/// # Safety
+/// build. Exactly one thing cannot be checked.
 ///
 /// An impl promises that [`STRUCTURE_CHECK`](Self::STRUCTURE_CHECK) admits
 /// **every** type reachable from `Archived<Self>`. Nothing can verify that: the
@@ -148,7 +145,7 @@ impl<'key> KeyPart<'key, ::rkyv::string::ArchivedString> {
 /// for a derived type the claim is made mechanically. A hand-written impl is
 /// making it by hand.
 #[doc(hidden)]
-pub unsafe trait RkyvAdmitted:
+pub trait RkyvAdmitted:
     ::rkyv::Archive<
         Archived: for<'a> ::rkyv::bytecheck::CheckBytes<
             ::rkyv::api::high::HighValidator<'a, ::rkyv::rancor::Error>,

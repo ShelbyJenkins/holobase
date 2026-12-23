@@ -16,7 +16,7 @@
 
 use super::*;
 
-unsafe impl<T: ?Sized + 'static> RkyvAdmitted for PhantomData<T> {
+impl<T: ?Sized + 'static> RkyvAdmitted for PhantomData<T> {
     const STRUCTURE_CHECK: () = ();
 }
 

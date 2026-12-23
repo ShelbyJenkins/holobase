@@ -56,7 +56,7 @@ every reachable archived object requires only byte alignment.
 
 # Admission roles
 
-`RkyvAdmitted` is the unsafe marker for this guarantee. An implementation
+`RkyvAdmitted` is the marker for this guarantee. An implementation
 asserts that the archived root and every reachable archived object satisfy the
 placement requirement under Holotype's pinned rkyv configuration.
 
