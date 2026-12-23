@@ -189,6 +189,9 @@ pub enum RecordNameErr {
     )]
     ContainsSeparator,
 
+    #[error("name cannot contain '>', spaces or control characters")]
+    ContainsReserved,
+
     #[error("name exceeds {} bytes (length: {len})", RecordName::MAX_LEN)]
     NameExceedsMaxLen { len: usize },
 }
@@ -207,6 +210,9 @@ const_format::impl_fmt! {
                 "name cannot contain the '{}' record identifier separator",
                 RecordIdentifier::SEPARATOR,
             ),
+            Self::ContainsReserved => {
+                formatter.write_str("name cannot contain '>', spaces or control characters")
+            }
             Self::NameExceedsMaxLen { len } => const_format::writec!(
                 formatter,
                 "name exceeds {} bytes (length: {})",
@@ -257,6 +263,11 @@ impl<'a> RecordName<'a> {
         while index < bytes.len() {
             if bytes[index] == RecordIdentifier::SEPARATOR as u8 {
                 return Err(RecordNameErr::ContainsSeparator);
+            }
+
+            // `>` closes the record id in a table name.
+            if matches!(bytes[index], b'>' | b' ') || bytes[index].is_ascii_control() {
+                return Err(RecordNameErr::ContainsReserved);
             }
 
             index += 1;
