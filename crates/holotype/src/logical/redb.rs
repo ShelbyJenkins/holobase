@@ -189,6 +189,10 @@ impl<'guard, S: Storable + ?Sized, I: SchemaIdentity<S>> KeyAccess<'guard, S, I>
         Self { guard }
     }
 
+    pub(crate) fn bytes(&self) -> &[u8] {
+        self.guard.value()
+    }
+
     /// Decodes a view borrowing this access.
     pub fn view(&self) -> Result<S::View<'_>, CodecErr> {
         S::view(self.guard.value())

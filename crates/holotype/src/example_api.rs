@@ -111,12 +111,22 @@ mod indexed_table_example {
 
     fn example_query_human_by_email(read: &::redb::ReadTransaction, email: &str) {
         let by_email = HumansIndexed::<1>.email().open(read).unwrap();
-        let _ = by_email.get(email).unwrap();
+        if let Some((_id, human)) = by_email.get(email).unwrap() {
+            assert_eq!(human.view().unwrap().email, *email);
+        }
     }
 
     fn example_query_humans_by_created(read: &::redb::ReadTransaction, created: &u64) {
         let by_created = HumansIndexed::<1>.created().open(read).unwrap();
-        let _ = by_created.get(created).unwrap();
+        for row in by_created.get(created).unwrap() {
+            let (_id, human) = row.unwrap();
+            assert_eq!(human.view().unwrap().created, *created);
+        }
+        // Everyone created since then, the newest first.
+        for row in by_created.range(created..).unwrap().rev() {
+            let (_id, human) = row.unwrap();
+            assert!(human.view().unwrap().created >= *created);
+        }
     }
 }
 

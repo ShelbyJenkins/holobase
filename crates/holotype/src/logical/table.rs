@@ -231,6 +231,10 @@ impl TableErr {
 pub enum QueryErr {
     #[error(transparent)]
     Codec(#[from] CodecErr),
+    #[error(transparent)]
+    Table(#[from] TableErr),
+    #[error("the index lists a key that has no record")]
+    RecordMissing,
     #[error("index operation {operation} failed: {message}")]
     Backend {
         operation: &'static str,
@@ -251,6 +255,12 @@ impl QueryErr {
 pub type RecordRow<'table, T> = (
     KeyAccess<'table, <T as RecordTable>::Key, TableKeyIdentity<T>>,
     StorableAccess<'table, <T as RecordTable>::Record, TableRecordIdentity<T>>,
+);
+
+/// A reconstructed key and its record.
+pub type OwnedRow<T> = (
+    <<T as RecordTable>::Key as Storable>::Owned,
+    <<T as RecordTable>::Record as Storable>::Owned,
 );
 
 /// An opened primary record table.
@@ -300,6 +310,20 @@ impl<T: RecordTable> RecordReader<T> {
         self.table
             .len()
             .map_err(|error| TableErr::backend("record len", error))
+    }
+
+    /// Looks up the record of a key that an index lists.
+    fn indexed<'table>(
+        &'table self,
+        key: KeyAccess<'table, T::Key, TableKeyIdentity<T>>,
+    ) -> Result<RecordRow<'table, T>, QueryErr> {
+        let record = self
+            .table
+            .get(key.bytes())
+            .map_err(|error| TableErr::backend("record get", error))?
+            .ok_or(QueryErr::RecordMissing)?;
+
+        Ok((key, StorableAccess::new(record)))
     }
 
     /// Reads a range of a record table that is open for reads or for writes.
@@ -631,7 +655,7 @@ where
         )
     }
 
-    /// Opens the index once for guarded, repeated lookups.
+    /// Opens the index and its records once for guarded, repeated lookups.
     pub fn open(&self, read: &::redb::ReadTransaction) -> Result<IndexReader<T, Name>, QueryErr> {
         let physical_name = self.physical_name();
         let definition = ::redb::TableDefinition::new(&physical_name);
@@ -641,21 +665,22 @@ where
 
         Ok(IndexReader {
             table,
+            records: RecordReader::open(read)?,
             field: PhantomData,
         })
     }
 
-    /// Opens the index and reconstructs one primary key immediately.
+    /// Opens the index and reconstructs one key and its record immediately.
     pub fn get_owned(
         &self,
         read: &::redb::ReadTransaction,
         key: &<IndexedValue<T, Name> as Storable>::Input,
-    ) -> Result<Option<<T::Key as Storable>::Owned>, QueryErr> {
+    ) -> Result<Option<OwnedRow<T>>, QueryErr> {
         self.open(read)?.get_owned(key)
     }
 }
 
-/// An opened unique index from field values to primary keys.
+/// An opened unique index from field values to records.
 pub struct IndexReader<T, Name>
 where
     T: IndexSchemaIdentity<Name>,
@@ -667,6 +692,7 @@ where
         ValueBytes<IndexedValue<T, Name>, TableIndexIdentity<T, Name>>,
         ValueBytes<T::Key, TableKeyIdentity<T>>,
     >,
+    records: RecordReader<T>,
     field: PhantomData<fn() -> *const Name>,
 }
 
@@ -678,27 +704,54 @@ where
     IndexedValue<T, Name>: Orderable,
 {
     /// Looks up a primary key without decoding the stored value.
-    pub fn get(
+    pub fn get_key(
         &self,
         key: &<IndexedValue<T, Name> as Storable>::Input,
-    ) -> Result<Option<StorableAccess<'_, T::Key, TableKeyIdentity<T>>>, QueryErr> {
+    ) -> Result<Option<KeyAccess<'_, T::Key, TableKeyIdentity<T>>>, QueryErr> {
         let key = ValueBytes::<IndexedValue<T, Name>, TableIndexIdentity<T, Name>>::encode(key)?;
         let entry = self
             .table
             .get(key.as_ref())
             .map_err(|error| QueryErr::backend("index get", error))?;
 
-        Ok(entry.map(StorableAccess::new))
+        Ok(entry.map(KeyAccess::new))
     }
 
-    /// Reconstructs one primary key immediately.
+    /// Looks up a key and its record without decoding them.
+    pub fn get(
+        &self,
+        key: &<IndexedValue<T, Name> as Storable>::Input,
+    ) -> Result<Option<RecordRow<'_, T>>, QueryErr> {
+        self.get_key(key)?
+            .map(|key| self.records.indexed(key))
+            .transpose()
+    }
+
+    /// Reconstructs one key and its record immediately.
     pub fn get_owned(
         &self,
         key: &<IndexedValue<T, Name> as Storable>::Input,
-    ) -> Result<Option<<T::Key as Storable>::Owned>, QueryErr> {
+    ) -> Result<Option<OwnedRow<T>>, QueryErr> {
         self.get(key)?
-            .map(|access| access.to_owned().map_err(QueryErr::from))
+            .map(|(key, record)| Ok((key.to_owned()?, record.to_owned()?)))
             .transpose()
+    }
+
+    /// Iterates over the records in a range of field values, in their order. `..`
+    /// is all of them.
+    pub fn range(
+        &self,
+        keys: impl RangeBounds<<IndexedValue<T, Name> as Storable>::Input>,
+    ) -> Result<impl DoubleEndedIterator<Item = Result<RecordRow<'_, T>, QueryErr>>, QueryErr> {
+        let backend = |error| QueryErr::backend("index range", error);
+        let entries = IndexKey::<T, Name>::with_range(keys, |keys| self.table.range(keys))?
+            .map_err(backend)?;
+
+        Ok(entries.map(move |entry| {
+            let (_, key) = entry.map_err(backend)?;
+
+            self.records.indexed(KeyAccess::new(key))
+        }))
     }
 }
 
@@ -745,7 +798,7 @@ where
         )
     }
 
-    /// Opens the index once for guarded, repeated lookups.
+    /// Opens the index and its records once for guarded, repeated lookups.
     pub fn open(
         &self,
         read: &::redb::ReadTransaction,
@@ -758,21 +811,23 @@ where
 
         Ok(MultimapIndexReader {
             table,
+            records: RecordReader::open(read)?,
             field: PhantomData,
         })
     }
 
-    /// Opens the index and reconstructs all matching primary keys immediately.
+    /// Opens the index and reconstructs all matching keys and their records
+    /// immediately.
     pub fn get_owned(
         &self,
         read: &::redb::ReadTransaction,
         key: &<IndexedValue<T, Name> as Storable>::Input,
-    ) -> Result<Vec<<T::Key as Storable>::Owned>, QueryErr> {
+    ) -> Result<Vec<OwnedRow<T>>, QueryErr> {
         self.open(read)?.get_owned(key)
     }
 }
 
-/// An opened multimap index from field values to primary-key members.
+/// An opened multimap index from field values to records.
 pub struct MultimapIndexReader<T, Name>
 where
     T: IndexSchemaIdentity<Name>,
@@ -784,6 +839,7 @@ where
         ValueBytes<IndexedValue<T, Name>, TableIndexIdentity<T, Name>>,
         ValueBytes<T::Key, TableKeyIdentity<T>>,
     >,
+    records: RecordReader<T>,
     field: PhantomData<fn() -> *const Name>,
 }
 
@@ -795,7 +851,7 @@ where
     IndexedValue<T, Name>: Orderable,
 {
     /// Returns a lazy iterator over matching primary-key members.
-    pub fn get(
+    pub fn get_keys(
         &self,
         key: &<IndexedValue<T, Name> as Storable>::Input,
     ) -> Result<MultimapValues<'_, T::Key, TableKeyIdentity<T>>, QueryErr> {
@@ -808,14 +864,50 @@ where
         Ok(MultimapValues { members })
     }
 
-    /// Reconstructs all matching primary keys immediately.
+    /// Returns a lazy iterator over matching keys and their records.
+    pub fn get<'reader>(
+        &'reader self,
+        key: &<IndexedValue<T, Name> as Storable>::Input,
+    ) -> Result<
+        impl DoubleEndedIterator<Item = Result<RecordRow<'reader, T>, QueryErr>> + use<'reader, T, Name>,
+        QueryErr,
+    > {
+        Ok(self.get_keys(key)?.map(|key| self.records.indexed(key?)))
+    }
+
+    /// Reconstructs all matching keys and their records immediately.
     pub fn get_owned(
         &self,
         key: &<IndexedValue<T, Name> as Storable>::Input,
-    ) -> Result<Vec<<T::Key as Storable>::Owned>, QueryErr> {
+    ) -> Result<Vec<OwnedRow<T>>, QueryErr> {
         self.get(key)?
-            .map(|member| member?.to_owned().map_err(QueryErr::from))
+            .map(|row| {
+                let (key, record) = row?;
+
+                Ok((key.to_owned()?, record.to_owned()?))
+            })
             .collect()
+    }
+
+    /// Iterates over the records in a range of field values, in their order. `..`
+    /// is all of them.
+    pub fn range(
+        &self,
+        keys: impl RangeBounds<<IndexedValue<T, Name> as Storable>::Input>,
+    ) -> Result<impl DoubleEndedIterator<Item = Result<RecordRow<'_, T>, QueryErr>>, QueryErr> {
+        let backend = |error| QueryErr::backend("index range", error);
+        let entries = IndexKey::<T, Name>::with_range(keys, |keys| self.table.range(keys))?
+            .map_err(backend)?;
+        let keys = entries.flat_map(move |entry| {
+            let (members, error) = match entry {
+                Ok((_, members)) => (Some(MultimapValues { members }), None),
+                Err(error) => (None, Some(Err(backend(error)))),
+            };
+
+            members.into_iter().flatten().chain(error)
+        });
+
+        Ok(keys.map(|key| self.records.indexed(key?)))
     }
 }
 
