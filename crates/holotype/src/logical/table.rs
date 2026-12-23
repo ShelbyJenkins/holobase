@@ -11,7 +11,7 @@ use super::{
     storable::Storable,
 };
 use crate::{
-    MapKind, RecordIdentifier,
+    MapKind, RecordIdentifier, RecordKind,
     identity::{Ident, SchemaIdentity},
     logical::Sealed,
     schema::__private::{FieldSchema, FieldValue, FieldsSchema},
@@ -36,7 +36,7 @@ pub trait RecordTable: Sealed + Copy + 'static {
 
     /// Returns the physical name of the primary record table.
     fn physical_name() -> String {
-        todo!()
+        format!("<{}>record:{}", Self::ID.encode(), RecordKind::UnindexedSet)
     }
 
     /// Opens the primary record table for guarded reads.
@@ -52,6 +52,30 @@ pub trait IndexedRecordTable: RecordTable {
     /// derived by walking it. Each entry is checked against the record's field
     /// declarations when constructed.
     const INDEXES: &'static [IndexSpec<Self::Record>];
+
+    /// Returns the physical name of an indexed record table.
+    fn indexed_physical_name() -> String {
+        // Sorted, so declaring the indexes in another order keeps the same name.
+        let mut indexes: Vec<_> = Self::INDEXES.iter().collect();
+        indexes.sort_by_key(|index| index.name);
+        debug_assert!(
+            indexes.windows(2).all(|pair| pair[0].name != pair[1].name),
+            "declared indexes must not repeat a field"
+        );
+
+        let indexes = indexes
+            .iter()
+            .map(|index| format!("{}:{}", index.name.encode(), index.kind))
+            .collect::<Vec<_>>()
+            .join(",");
+
+        format!(
+            "<{}>record:{}:[{}]",
+            Self::ID.encode(),
+            RecordKind::IndexedSet,
+            indexes
+        )
+    }
 }
 
 /// Supplies the materialized schema id for one declared index field.
@@ -249,7 +273,12 @@ where
 
     /// Returns the physical redb table name backing this index.
     pub fn physical_name(&self) -> String {
-        todo!()
+        format!(
+            "<{}>index:{}:{}",
+            self.record.encode(),
+            self.name().encode(),
+            MapKind::Set
+        )
     }
 
     /// Opens the index once for guarded, repeated lookups.
@@ -358,7 +387,12 @@ where
 
     /// Returns the physical redb multimap name backing this index.
     pub fn physical_name(&self) -> String {
-        todo!()
+        format!(
+            "<{}>index:{}:{}",
+            self.record.encode(),
+            self.name().encode(),
+            MapKind::Map
+        )
     }
 
     /// Opens the index once for guarded, repeated lookups.

@@ -38,7 +38,7 @@ mod indexed_table_example {
         const RECORD_SCHEMA_ID: &'static str = schema_id!(Human);
 
         fn physical_name() -> String {
-            todo!()
+            Self::indexed_physical_name()
         }
     }
 
