@@ -5,7 +5,7 @@
 //! logical-to-redb query adapters.
 
 use super::{
-    CodecErr,
+    CodecErr, CodecPhase,
     orderable::Orderable,
     redb::{KeyAccess, StorableAccess, ValueBytes},
     storable::Storable,
@@ -20,6 +20,7 @@ use ::redb::{ReadableMultimapTable, ReadableTable};
 use core::marker::PhantomData;
 
 type IndexedValue<T, Name> = FieldValue<<T as RecordTable>::Record, Name>;
+type IndexKey<T, Name> = ValueBytes<IndexedValue<T, Name>, TableIndexIdentity<T, Name>>;
 
 pub trait RecordTable: Sealed + Copy + 'static {
     /// The primary key.
@@ -62,7 +63,7 @@ pub trait IndexedRecordTable: RecordTable {
     /// A slice rather than a nested tuple lets the physical manifest be
     /// derived by walking it. Each entry is checked against the record's field
     /// declarations when constructed.
-    const INDEXES: &'static [IndexSpec<Self::Record>];
+    const INDEXES: &'static [IndexSpec<Self>];
 
     /// Returns the physical name of an indexed record table.
     fn indexed_physical_name() -> String {
@@ -86,6 +87,15 @@ pub trait IndexedRecordTable: RecordTable {
             RecordKind::IndexedSet,
             indexes
         )
+    }
+
+    /// Opens the record table and its indexes for writes, creating those that
+    /// are missing.
+    fn open_write(
+        self,
+        write: &::redb::WriteTransaction,
+    ) -> Result<IndexedRecordWriter<'_, Self>, TableErr> {
+        IndexedRecordWriter::open(write)
     }
 }
 
@@ -128,14 +138,14 @@ where
     const REDB_TYPE_NAME: &'static str = <T as IndexSchemaIdentity<Name>>::SCHEMA_ID;
 }
 
-/// One declared index, with its independently storable field type erased.
-pub struct IndexSpec<Record: ?Sized> {
+/// One declared index of `T`, with its independently storable field type erased.
+pub struct IndexSpec<T: RecordTable> {
     name: Ident<'static>,
     kind: MapKind,
-    record: PhantomData<fn(&Record)>,
+    open_write: fn(&::redb::WriteTransaction) -> Result<Box<dyn IndexWriter<T> + '_>, TableErr>,
 }
 
-impl<Record: ?Sized> IndexSpec<Record> {
+impl<T: RecordTable> IndexSpec<T> {
     /// Declares a unique index over the field named `Name`.
     ///
     /// The indexed field becomes the index table's key, so its value type must
@@ -144,14 +154,23 @@ impl<Record: ?Sized> IndexSpec<Record> {
     /// comparison but still indexable.
     pub const fn unique<Name>() -> Self
     where
-        Record: FieldSchema<Name>,
+        T: IndexSchemaIdentity<Name>,
         Name: tstr::IsTStr + ?Sized,
-        FieldValue<Record, Name>: Orderable,
+        T::Record: FieldSchema<Name>,
+        IndexedValue<T, Name>: Orderable,
     {
         Self {
             name: Ident::from_type_name::<Name>(),
             kind: MapKind::Set,
-            record: PhantomData,
+            open_write: |write| {
+                let physical_name = Index::<T, Name>::new().physical_name();
+                let definition = ::redb::TableDefinition::new(&physical_name);
+                let table = write
+                    .open_table(definition)
+                    .map_err(|error| TableErr::backend("index open", error))?;
+
+                Ok(Box::new(IndexTable::<T, Name>::Unique(table)))
+            },
         }
     }
 
@@ -161,14 +180,23 @@ impl<Record: ?Sized> IndexSpec<Record> {
     /// member, so both are compared and both must be [`Orderable`].
     pub const fn multi<Name>() -> Self
     where
-        Record: FieldSchema<Name>,
+        T: IndexSchemaIdentity<Name>,
         Name: tstr::IsTStr + ?Sized,
-        FieldValue<Record, Name>: Orderable,
+        T::Record: FieldSchema<Name>,
+        IndexedValue<T, Name>: Orderable,
     {
         Self {
             name: Ident::from_type_name::<Name>(),
             kind: MapKind::Map,
-            record: PhantomData,
+            open_write: |write| {
+                let physical_name = MultimapIndex::<T, Name>::new().physical_name();
+                let definition = ::redb::MultimapTableDefinition::new(&physical_name);
+                let table = write
+                    .open_multimap_table(definition)
+                    .map_err(|error| TableErr::backend("index open", error))?;
+
+                Ok(Box::new(IndexTable::<T, Name>::Multi(table)))
+            },
         }
     }
 }
@@ -180,6 +208,8 @@ pub enum TableErr {
     Codec(#[from] CodecErr),
     #[error("the key already has a record")]
     KeyExists,
+    #[error("another record already has this {}", .field.encode())]
+    ValueExists { field: Ident<'static> },
     #[error("table operation {operation} failed: {message}")]
     Backend {
         operation: &'static str,
@@ -279,33 +309,14 @@ impl<'write, T: RecordTable> RecordWriter<'write, T> {
     ) -> Result<(), TableErr> {
         let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
         let record = ValueBytes::<T::Record, TableRecordIdentity<T>>::encode(record)?;
-        // The write below can also replace the payload fields of a taken key.
-        // Other keys skip this lookup, which makes a new row about a third slower.
-        if T::Key::SCHEMA.has_payload_field()
-            && self
-                .table
-                .get(key.as_ref())
-                .map_err(|error| TableErr::backend("record insert", error))?
-                .is_some()
-        {
-            return Err(TableErr::KeyExists);
-        }
-
-        let old = self
-            .table
-            .insert(key.as_ref(), record.as_ref())
-            .map_err(|error| TableErr::backend("record insert", error))?
-            .map(|old| old.value().to_vec());
-        let Some(old) = old else {
-            return Ok(());
-        };
-
-        // The key was taken, so its record goes back.
-        self.table
-            .insert(key.as_ref(), old.as_slice())
+        let stored = ValueBytes::insert_new(&mut self.table, key.as_ref(), record.as_ref())
             .map_err(|error| TableErr::backend("record insert", error))?;
 
-        Err(TableErr::KeyExists)
+        if stored {
+            Ok(())
+        } else {
+            Err(TableErr::KeyExists)
+        }
     }
 
     /// Replaces a key's record. Stores nothing and returns `false` if it has none.
@@ -343,6 +354,142 @@ impl<'write, T: RecordTable> RecordWriter<'write, T> {
             .map_err(|error| TableErr::backend("record remove", error))?;
 
         Ok(old.map(StorableAccess::new))
+    }
+}
+
+/// A record table and its indexes, opened for writes.
+///
+/// Every write changes the record and its index entries together, or nothing.
+pub struct IndexedRecordWriter<'write, T: IndexedRecordTable> {
+    records: RecordWriter<'write, T>,
+    indexes: Vec<Box<dyn IndexWriter<T> + 'write>>,
+}
+
+impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
+    fn open(write: &'write ::redb::WriteTransaction) -> Result<Self, TableErr> {
+        let records = RecordWriter::open(write)?;
+        let indexes = T::INDEXES
+            .iter()
+            .map(|index| (index.open_write)(write))
+            .collect::<Result<_, _>>()?;
+
+        Ok(Self { records, indexes })
+    }
+
+    /// Stores a new record. Fails if the key already has one, or if another
+    /// record has the value of a unique field.
+    pub fn insert(
+        &mut self,
+        key: &<T::Key as Storable>::Input,
+        record: &<T::Record as Storable>::Input,
+    ) -> Result<(), TableErr> {
+        let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
+        let record = ValueBytes::<T::Record, TableRecordIdentity<T>>::encode(record)?;
+        let new = Self::archived(record.as_ref())?;
+
+        let stored = ValueBytes::insert_new(&mut self.records.table, key.as_ref(), record.as_ref())
+            .map_err(|error| TableErr::backend("record insert", error))?;
+        if !stored {
+            return Err(TableErr::KeyExists);
+        }
+        if let Err(error) = Self::update_indexes(&mut self.indexes, key.as_ref(), None, Some(new)) {
+            self.records
+                .table
+                .remove(key.as_ref())
+                .map_err(|error| TableErr::backend("record insert", error))?;
+            return Err(error);
+        }
+
+        Ok(())
+    }
+
+    /// Replaces a key's record. Stores nothing and returns `false` if it has
+    /// none. Fails if another record has the value of a unique field.
+    pub fn replace(
+        &mut self,
+        key: &<T::Key as Storable>::Input,
+        record: &<T::Record as Storable>::Input,
+    ) -> Result<bool, TableErr> {
+        let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
+        let record = ValueBytes::<T::Record, TableRecordIdentity<T>>::encode(record)?;
+        let new = Self::archived(record.as_ref())?;
+        let Some(mut current) = self
+            .records
+            .table
+            .get_mut(key.as_ref())
+            .map_err(|error| TableErr::backend("record replace", error))?
+        else {
+            return Ok(false);
+        };
+
+        let old = Self::archived(current.value())?;
+        Self::update_indexes(&mut self.indexes, key.as_ref(), Some(old), Some(new))?;
+        if let Err(error) = current.insert(record.as_ref()) {
+            // The indexes have changed, so they go back.
+            let old = Self::archived(current.value())?;
+            Self::update_indexes(&mut self.indexes, key.as_ref(), Some(new), Some(old))?;
+            return Err(TableErr::backend("record replace", error));
+        }
+
+        Ok(true)
+    }
+
+    /// Removes a key's record and returns it, or `None` if it has none.
+    pub fn remove(
+        &mut self,
+        key: &<T::Key as Storable>::Input,
+    ) -> Result<Option<StorableAccess<'_, T::Record, TableRecordIdentity<T>>>, TableErr> {
+        let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
+        let Some(old) = self
+            .records
+            .table
+            .get(key.as_ref())
+            .map_err(|error| TableErr::backend("record remove", error))?
+        else {
+            return Ok(None);
+        };
+
+        // Read before it is removed, so that a damaged record changes nothing.
+        Self::update_indexes(
+            &mut self.indexes,
+            key.as_ref(),
+            Some(Self::archived(old.value())?),
+            None,
+        )?;
+        drop(old);
+
+        let old = self
+            .records
+            .table
+            .remove(key.as_ref())
+            .map_err(|error| TableErr::backend("record remove", error))?;
+
+        Ok(old.map(StorableAccess::new))
+    }
+
+    fn archived(record: &[u8]) -> Result<&::rkyv::Archived<T::Record>, CodecErr> {
+        ::rkyv::access::<::rkyv::Archived<T::Record>, ::rkyv::rancor::Error>(record)
+            .map_err(|error| CodecErr::new(CodecPhase::View, error.to_string()))
+    }
+
+    /// Moves a key's entry in every index from its old record to its new one.
+    fn update_indexes(
+        indexes: &mut [Box<dyn IndexWriter<T> + 'write>],
+        key: &[u8],
+        old: Option<&::rkyv::Archived<T::Record>>,
+        new: Option<&::rkyv::Archived<T::Record>>,
+    ) -> Result<(), TableErr> {
+        for at in 0..indexes.len() {
+            if let Err(error) = indexes[at].change(key, old, new) {
+                // The indexes before this one have changed, so they go back.
+                for index in &mut indexes[..at] {
+                    index.change(key, new, old)?;
+                }
+                return Err(error);
+            }
+        }
+
+        Ok(())
     }
 }
 
@@ -601,5 +748,89 @@ impl<S: Orderable, I: SchemaIdentity<S>> DoubleEndedIterator for MultimapValues<
                 .map(KeyAccess::new)
                 .map_err(|error| QueryErr::backend("index member", error))
         })
+    }
+}
+
+/// One index of `T` opened for writes, with its field type erased.
+trait IndexWriter<T: RecordTable> {
+    /// Moves a key's entry from its old record's value to its new one's, or
+    /// fails and changes nothing.
+    fn change(
+        &mut self,
+        key: &[u8],
+        old: Option<&::rkyv::Archived<T::Record>>,
+        new: Option<&::rkyv::Archived<T::Record>>,
+    ) -> Result<(), TableErr>;
+}
+
+/// The redb table behind one open index.
+enum IndexTable<'write, T, Name>
+where
+    T: IndexSchemaIdentity<Name>,
+    Name: tstr::IsTStr + ?Sized,
+    T::Record: FieldSchema<Name>,
+    IndexedValue<T, Name>: Orderable,
+{
+    Unique(::redb::Table<'write, IndexKey<T, Name>, ValueBytes<T::Key, TableKeyIdentity<T>>>),
+    Multi(
+        ::redb::MultimapTable<'write, IndexKey<T, Name>, ValueBytes<T::Key, TableKeyIdentity<T>>>,
+    ),
+}
+
+impl<T, Name> IndexWriter<T> for IndexTable<'_, T, Name>
+where
+    T: IndexSchemaIdentity<Name>,
+    Name: tstr::IsTStr + ?Sized,
+    T::Record: FieldSchema<Name>,
+    IndexedValue<T, Name>: Orderable,
+{
+    fn change(
+        &mut self,
+        key: &[u8],
+        old: Option<&::rkyv::Archived<T::Record>>,
+        new: Option<&::rkyv::Archived<T::Record>>,
+    ) -> Result<(), TableErr> {
+        let old = old.map(<T::Record as FieldSchema<Name>>::project_archived);
+        let new = new.map(<T::Record as FieldSchema<Name>>::project_archived);
+        if let (Some(old), Some(new)) = (old, new)
+            && IndexedValue::<T, Name>::cmp_archived(old, new).is_eq()
+        {
+            return Ok(());
+        }
+
+        let to_owned = |value| {
+            ::rkyv::deserialize::<IndexedValue<T, Name>, ::rkyv::rancor::Error>(value)
+                .map_err(|error| CodecErr::new(CodecPhase::ToOwned, error.to_string()))
+        };
+        let old = old.map(to_owned).transpose()?;
+        let new = new.map(to_owned).transpose()?;
+        let old = old
+            .as_ref()
+            .map(|old| IndexKey::<T, Name>::encode(old.as_input()))
+            .transpose()?;
+        let new = new
+            .as_ref()
+            .map(|new| IndexKey::<T, Name>::encode(new.as_input()))
+            .transpose()?;
+        if let Some(new) = &new {
+            let stored = match self {
+                Self::Unique(table) => ValueBytes::insert_new(table, new.as_ref(), key),
+                Self::Multi(table) => table.insert(new.as_ref(), key).map(|_| true),
+            };
+            if !stored.map_err(|error| TableErr::backend("index insert", error))? {
+                return Err(TableErr::ValueExists {
+                    field: Ident::from_type_name::<Name>(),
+                });
+            }
+        }
+        if let Some(old) = &old {
+            match self {
+                Self::Unique(table) => table.remove(old.as_ref()).map(drop),
+                Self::Multi(table) => table.remove(old.as_ref(), key).map(drop),
+            }
+            .map_err(|error| TableErr::backend("index remove", error))?;
+        }
+
+        Ok(())
     }
 }

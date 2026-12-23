@@ -58,7 +58,7 @@ mod indexed_table_example {
     }
 
     impl<const VERSION: u64> IndexedRecordTable for HumansIndexed<VERSION> {
-        const INDEXES: &'static [IndexSpec<Human>] = &[
+        const INDEXES: &'static [IndexSpec<Self>] = &[
             IndexSpec::multi::<TS!(created)>(),
             IndexSpec::unique::<TS!(email)>(),
         ];
@@ -80,6 +80,19 @@ mod indexed_table_example {
         pub fn email(self) -> Index<Self, TS!(email)> {
             Index::new()
         }
+    }
+
+    fn example_write_human(write: &::redb::WriteTransaction, human: &Human) {
+        let mut humans = HumansIndexed::<1>.open_write(write).unwrap();
+        humans.insert(&1, human).unwrap();
+        // `email` is unique, so a second record cannot have the same one.
+        assert!(matches!(
+            humans.insert(&2, human),
+            Err(TableErr::ValueExists { .. })
+        ));
+        assert!(humans.replace(&1, human).unwrap());
+        assert!(humans.remove(&1).unwrap().is_some());
+        humans.insert(&2, human).unwrap();
     }
 
     fn example_query_human_by_email(read: &::redb::ReadTransaction, email: &str) {

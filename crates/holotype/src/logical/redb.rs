@@ -39,6 +39,31 @@ impl<S: Storable + ?Sized, I: SchemaIdentity<S>> ValueBytes<S, I> {
     }
 }
 
+impl<S: Orderable, I: SchemaIdentity<S>> ValueBytes<S, I> {
+    /// Stores a row unless its key is taken. Returns whether it did.
+    pub(crate) fn insert_new<V: Storable, J: SchemaIdentity<V>>(
+        table: &mut ::redb::Table<'_, Self, ValueBytes<V, J>>,
+        key: &[u8],
+        value: &[u8],
+    ) -> Result<bool, ::redb::StorageError> {
+        // The write below can also replace the payload fields of a taken key.
+        // Other keys skip this lookup, which makes a new row about a third slower.
+        if S::SCHEMA.has_payload_field() && ::redb::ReadableTable::get(table, key)?.is_some() {
+            return Ok(false);
+        }
+
+        let old = table.insert(key, value)?.map(|old| old.value().to_vec());
+        let Some(old) = old else {
+            return Ok(true);
+        };
+
+        // The key was taken, so its value goes back.
+        table.insert(key, old.as_slice())?;
+
+        Ok(false)
+    }
+}
+
 impl<S: Storable + ?Sized, I: SchemaIdentity<S>> core::fmt::Debug for ValueBytes<S, I> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("ValueBytes")
