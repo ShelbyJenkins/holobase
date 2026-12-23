@@ -31,6 +31,13 @@ pub enum Schema {
     Sequence(&'static Schema),
     /// An optional child.
     Optional(&'static Schema),
+    /// The two sides of a result.
+    Result {
+        /// The `Ok` schema.
+        ok: &'static Schema,
+        /// The `Err` schema.
+        err: &'static Schema,
+    },
     /// A fixed-length sequence.
     Array {
         /// The repeated item schema.
@@ -120,6 +127,10 @@ impl Schema {
             Self::Optional(inner) => {
                 // "?(" and ')'.
                 3 + inner.rendered_len()
+            }
+            Self::Result { ok, err } => {
+                // "result(", ',' and ')'.
+                9 + ok.rendered_len() + err.rendered_len()
             }
             Self::Array { item, length } => {
                 // '(', ';' and ')'.
@@ -216,6 +227,13 @@ impl Schema {
             Self::Optional(inner) => {
                 at = write_str(rendered, at, "?(");
                 at = inner.render_at(rendered, at);
+                write_byte(rendered, at, b')')
+            }
+            Self::Result { ok, err } => {
+                at = write_str(rendered, at, "result(");
+                at = ok.render_at(rendered, at);
+                at = write_byte(rendered, at, b',');
+                at = err.render_at(rendered, at);
                 write_byte(rendered, at, b')')
             }
             Self::Array { item, length } => {

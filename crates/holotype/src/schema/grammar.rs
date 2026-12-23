@@ -102,7 +102,10 @@ pub(crate) const fn validate_schema_text(text: &str, description: &str) {
 pub(crate) const fn validate_leaf_token(token: &str) {
     validate_schema_text(token, "schema leaf token");
 
-    if const_str_eq(token, "box") || const_str_eq(token, "order") || const_str_eq(token, "payload")
+    if const_str_eq(token, "box")
+        || const_str_eq(token, "result")
+        || const_str_eq(token, "order")
+        || const_str_eq(token, "payload")
     {
         ::const_panic::concat_panic!(
             "\nschema leaf token is reserved by the schema grammar",

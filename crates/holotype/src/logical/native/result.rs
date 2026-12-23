@@ -1,7 +1,7 @@
 //! Holotype - Native result logical types
 //! ========================================
 //!
-//! Implements variant schemas, storage, and ordering for result values.
+//! Implements storage and ordering for result values.
 //!
 //! One tag byte, then the selected side's own encoding, which runs to the end
 //! of the buffer. Unlike [`option`](super::option) there is no padding and no
@@ -35,21 +35,6 @@ fn split(bytes: &[u8]) -> Result<(bool, &[u8]), CodecErr> {
 
 impl<T, E> Sealed for Result<T, E> {}
 
-impl<T: Storable, E: Storable> VariantSchema<TS!(Ok)> for Result<T, E> {
-    type Payload = (T,);
-}
-
-impl<T: Storable, E: Storable> VariantSchema<TS!(Err)> for Result<T, E> {
-    type Payload = (E,);
-}
-
-impl<T: Storable, E: Storable> VariantsSchema for Result<T, E> {
-    const VARIANTS: &'static [VariantDesc] = &[
-        VariantDesc::of::<Self, TS!(Ok)>(),
-        VariantDesc::of::<Self, TS!(Err)>(),
-    ];
-}
-
 unsafe impl<T: Storable, E: Storable> RkyvAdmitted for Result<T, E>
 where
     Self: ::rkyv::Archive<
@@ -68,7 +53,10 @@ where
             Archived = ::rkyv::result::ArchivedResult<::rkyv::Archived<T>, ::rkyv::Archived<E>>,
         >,
 {
-    const SCHEMA: &'static Schema = &Schema::Variants(Self::VARIANTS);
+    const SCHEMA: &'static Schema = &Schema::Result {
+        ok: T::SCHEMA,
+        err: E::SCHEMA,
+    };
     type Input = Self;
     type Owned = Result<T::Owned, E::Owned>;
     type View<'a> = &'a [u8];
