@@ -53,6 +53,9 @@ pub trait RecordTable: Sealed + Copy + 'static {
 
 /// A record table without indexes, so its row is all a write has to change.
 pub trait UnindexedRecordTable: RecordTable {
+    /// This table in the list that a database is opened with.
+    const SPEC: TableSpec = TableSpec::unindexed::<Self>();
+
     /// Opens the primary record table for writes, creating it if it is missing.
     fn open_write(self, write: &WriteTransaction) -> Result<RecordWriter<'_, Self>, TableErr> {
         let records = RecordWriter::new(write);
@@ -72,6 +75,9 @@ pub trait IndexedRecordTable: RecordTable {
 
     /// The physical name of an indexed record table.
     const INDEXED_PHYSICAL_NAME: &'static str = PhysicalName::indexed::<Self>().encode();
+
+    /// This table in the list that a database is opened with.
+    const SPEC: TableSpec = TableSpec::indexed::<Self>();
 
     /// Opens the record table and its indexes for writes, creating those that
     /// are missing.
@@ -126,11 +132,62 @@ where
     const REDB_TYPE_NAME: &'static str = <T as IndexSchemaIdentity<Name>>::SCHEMA_ID;
 }
 
+/// One declared table and its indexes, with their types erased.
+pub struct TableSpec {
+    pub(crate) id: RecordIdentifier<'static>,
+    pub(crate) physical_name: &'static str,
+    /// Creates the tables that are missing and compares the types of the others.
+    pub(crate) open_write: fn(&::redb::WriteTransaction) -> Result<(), ::redb::TableError>,
+}
+
+impl TableSpec {
+    const fn unindexed<T: UnindexedRecordTable>() -> Self {
+        Self {
+            id: T::ID,
+            physical_name: T::PHYSICAL_NAME,
+            open_write: Self::open_records::<T>,
+        }
+    }
+
+    const fn indexed<T: IndexedRecordTable>() -> Self {
+        Self {
+            id: T::ID,
+            physical_name: T::PHYSICAL_NAME,
+            open_write: |write| {
+                Self::open_records::<T>(write)?;
+                for index in T::INDEXES {
+                    (index.open_write)(write)?;
+                }
+
+                Ok(())
+            },
+        }
+    }
+
+    fn open_records<T: RecordTable>(
+        write: &::redb::WriteTransaction,
+    ) -> Result<(), ::redb::TableError> {
+        let definition =
+            ::redb::TableDefinition::<RecordKey<T>, RecordValue<T>>::new(T::PHYSICAL_NAME);
+
+        write.open_table(definition).map(drop)
+    }
+
+    /// Whether a stored table is this record table with other indexes, which are
+    /// part of its name.
+    pub(crate) fn has_other_indexes(&self, stored: &str) -> bool {
+        let record = format!("<{}>record:", self.id.encode());
+
+        stored.starts_with(&record) && stored != self.physical_name
+    }
+}
+
 /// One declared index of `T`, with its independently storable field type erased.
 pub struct IndexSpec<T: RecordTable> {
     name: Ident<'static>,
     kind: MapKind,
-    open_write: fn(&::redb::WriteTransaction) -> Result<Box<dyn IndexWriter<T> + '_>, TableErr>,
+    open_write:
+        fn(&::redb::WriteTransaction) -> Result<Box<dyn IndexWriter<T> + '_>, ::redb::TableError>,
 }
 
 impl<T: RecordTable> IndexSpec<T> {
@@ -152,9 +209,7 @@ impl<T: RecordTable> IndexSpec<T> {
             kind: MapKind::Set,
             open_write: |write| {
                 let definition = ::redb::TableDefinition::new(Index::<T, Name>::PHYSICAL_NAME);
-                let table = write
-                    .open_table(definition)
-                    .map_err(|error| TableErr::backend("index open", error))?;
+                let table = write.open_table(definition)?;
 
                 Ok(Box::new(IndexTable::<T, Name>::Unique(table)))
             },
@@ -178,9 +233,7 @@ impl<T: RecordTable> IndexSpec<T> {
             open_write: |write| {
                 let definition =
                     ::redb::MultimapTableDefinition::new(MultimapIndex::<T, Name>::PHYSICAL_NAME);
-                let table = write
-                    .open_multimap_table(definition)
-                    .map_err(|error| TableErr::backend("index open", error))?;
+                let table = write.open_multimap_table(definition)?;
 
                 Ok(Box::new(IndexTable::<T, Name>::Multi(table)))
             },
@@ -514,7 +567,8 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
             self.indexes = T::INDEXES
                 .iter()
                 .map(|index| (index.open_write)(self.records.write))
-                .collect::<Result<_, _>>()?;
+                .collect::<Result<_, _>>()
+                .map_err(|error| TableErr::backend("index open", error))?;
         }
 
         Ok(())
