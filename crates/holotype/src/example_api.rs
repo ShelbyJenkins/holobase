@@ -80,6 +80,7 @@ mod table_example {
 
 mod indexed_table_example {
     use super::*;
+    use std::ops::Deref;
 
     #[derive(Clone, Copy)]
     pub struct HumansIndexed<const VERSION: u64>;
@@ -112,13 +113,36 @@ mod indexed_table_example {
         const SCHEMA_ID: &'static str = schema_id!(String);
     }
 
-    impl<const VERSION: u64> HumansIndexed<VERSION> {
-        pub fn created(self) -> MultimapIndex<Self, TS!(created)> {
-            MultimapIndex::new()
+    /// `HumansIndexed` in a read transaction, with a function for each index.
+    pub struct HumansIndexedReader<const VERSION: u64> {
+        records: RecordReader<HumansIndexed<VERSION>>,
+        created: MultimapIndex<HumansIndexed<VERSION>, TS!(created)>,
+        email: Index<HumansIndexed<VERSION>, TS!(email)>,
+    }
+
+    impl<const VERSION: u64> HumansIndexedReader<VERSION> {
+        pub fn new(read: &ReadTransaction) -> Self {
+            Self {
+                records: RecordReader::new(read),
+                created: MultimapIndex::new(),
+                email: Index::new(),
+            }
         }
 
-        pub fn email(self) -> Index<Self, TS!(email)> {
-            Index::new()
+        pub fn created(&self) -> MultimapIndexReader<'_, HumansIndexed<VERSION>, TS!(created)> {
+            MultimapIndexReader::new(&self.created, &self.records)
+        }
+
+        pub fn email(&self) -> IndexReader<'_, HumansIndexed<VERSION>, TS!(email)> {
+            IndexReader::new(&self.email, &self.records)
+        }
+    }
+
+    impl<const VERSION: u64> Deref for HumansIndexedReader<VERSION> {
+        type Target = RecordReader<HumansIndexed<VERSION>>;
+
+        fn deref(&self) -> &Self::Target {
+            &self.records
         }
     }
 
@@ -136,20 +160,20 @@ mod indexed_table_example {
     }
 
     fn example_query_human_by_email(read: &ReadTransaction, email: &str) {
-        let by_email = HumansIndexed::<1>.email().open(read).unwrap();
-        if let Some((_id, human)) = by_email.get(email).unwrap() {
+        let humans = HumansIndexedReader::<1>::new(read);
+        if let Some((_id, human)) = humans.email().get(email).unwrap() {
             assert_eq!(human.view().unwrap().email, *email);
         }
     }
 
     fn example_query_humans_by_created(read: &ReadTransaction, created: &u64) {
-        let by_created = HumansIndexed::<1>.created().open(read).unwrap();
-        for row in by_created.get(created).unwrap() {
+        let humans = HumansIndexedReader::<1>::new(read);
+        for row in humans.created().get(created).unwrap() {
             let (_id, human) = row.unwrap();
             assert_eq!(human.view().unwrap().created, *created);
         }
         // Everyone created since then, the newest first.
-        for row in by_created.range(created..).unwrap().rev() {
+        for row in humans.created().range(created..).unwrap().rev() {
             let (_id, human) = row.unwrap();
             assert!(human.view().unwrap().created >= *created);
         }
@@ -157,7 +181,11 @@ mod indexed_table_example {
 }
 
 mod tables_as_fields_example {
-    use super::{indexed_table_example::HumansIndexed, table_example::Humans, *};
+    use super::{
+        indexed_table_example::{HumansIndexed, HumansIndexedReader},
+        table_example::Humans,
+        *,
+    };
 
     pub struct AppDatabase(Database);
 
@@ -171,7 +199,7 @@ mod tables_as_fields_example {
 
             Ok(AppRead {
                 humans: RecordReader::new(&transaction),
-                humans_indexed: RecordReader::new(&transaction),
+                humans_indexed: HumansIndexedReader::new(&transaction),
                 transaction,
             })
         }
@@ -199,7 +227,7 @@ mod tables_as_fields_example {
     pub struct AppRead {
         pub transaction: ReadTransaction,
         pub humans: RecordReader<Humans<1>>,
-        pub humans_indexed: RecordReader<HumansIndexed<1>>,
+        pub humans_indexed: HumansIndexedReader<1>,
     }
 
     pub struct AppWrite<'write> {
@@ -225,10 +253,19 @@ mod tables_as_fields_example {
 
         let read = database.read().unwrap();
         assert!(read.humans.get(&1).unwrap().is_some());
+    }
 
-        // An index is still opened by hand, in the same transaction.
-        let by_email = HumansIndexed::<1>.email().open(&read.transaction).unwrap();
-        assert!(by_email.get(&human.email).unwrap().is_some());
+    fn example_query_by_index(database: &AppDatabase, human: &Human) -> Result<(), QueryErr> {
+        let read = database.read()?;
+        if let Some((_id, found)) = read.humans_indexed.email().get(&human.email)? {
+            assert_eq!(found.view()?.email, human.email);
+        }
+        for row in read.humans_indexed.created().get(&human.created)? {
+            let (_id, found) = row?;
+            assert_eq!(found.view()?.created, human.created);
+        }
+
+        Ok(())
     }
 }
 
