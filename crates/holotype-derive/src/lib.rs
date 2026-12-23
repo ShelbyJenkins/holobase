@@ -11,6 +11,9 @@
 //! recursive ordering. The macro consumes the helper before emitting rkyv
 //! derives.
 //!
+//! `#[holotype(newtype)]` goes on a struct with one field and hands everything
+//! on to it. In the database file the struct is that field.
+//!
 
 use proc_macro::TokenStream;
 use proc_macro_crate::{FoundCrate, crate_name};
@@ -54,11 +57,7 @@ pub fn holotype(args: TokenStream, item: TokenStream) -> TokenStream {
             proc_macro2::Span::call_site(),
             "`#[holotype(admitted)]` is gone; a type inside a record takes plain `#[holotype]`",
         )),
-        Mode::Newtype => Err(Error::new(
-            proc_macro2::Span::call_site(),
-            "`#[holotype(newtype)]` is not supported yet; use a `#[holotype]` struct with one \
-             named field",
-        )),
+        Mode::Newtype => expand_newtype(&expanded_input, &runtime),
     };
 
     match expansion {
@@ -116,7 +115,8 @@ fn parse_mode(args: TokenStream2) -> Result<Mode, Error> {
         }) else {
             return Err(Error::new_spanned(
                 argument,
-                "unknown `holotype` key or option syntax; write plain `#[holotype]`",
+                "unknown `holotype` key or option syntax; write plain `#[holotype]` or \
+                 `#[holotype(newtype)]`",
             ));
         };
 
@@ -127,7 +127,7 @@ fn parse_mode(args: TokenStream2) -> Result<Mode, Error> {
             _ => {
                 return Err(Error::new_spanned(
                     argument,
-                    "unknown `holotype` mode; write plain `#[holotype]`",
+                    "unknown `holotype` mode; write plain `#[holotype]` or `#[holotype(newtype)]`",
                 ));
             }
         };
@@ -398,6 +398,7 @@ fn expand_structural(
     runtime: &TokenStream2,
 ) -> Result<TokenStream2, Error> {
     validate_admitted_shape(input)?;
+    reject_undescribed_shape(input)?;
 
     let name = &input.ident;
     let item = input;
@@ -421,6 +422,111 @@ fn expand_structural(
         #orderable
 
         #storable
+    })
+}
+
+/// Hands everything on to the one field, as `HumanId` in `example_api.rs` shows.
+fn expand_newtype(input: &DeriveInput, runtime: &TokenStream2) -> Result<TokenStream2, Error> {
+    let only_field = match &input.data {
+        Data::Struct(data) if data.fields.len() == 1 => {
+            data.fields.members().zip(&data.fields).next()
+        }
+        _ => None,
+    };
+    let Some((member, field)) = only_field else {
+        return Err(Error::new_spanned(
+            &input.ident,
+            "`#[holotype(newtype)]` takes a struct with exactly one field; write plain \
+             `#[holotype]` for anything else",
+        ));
+    };
+    for attributes in [&input.attrs, &field.attrs] {
+        reject_helpers(
+            attributes,
+            "a newtype takes no helper; for a payload, use a `#[holotype]` struct with a named \
+             field",
+        )?;
+    }
+    validate_admitted_shape(input)?;
+
+    let name = &input.ident;
+    let inner = &field.ty;
+    let rkyv = rkyv_path(runtime);
+    let admission = expand_admission_items(input, runtime)?;
+    let storable = quote!(<#inner as #runtime::logical::Storable>);
+    let orderable = quote!(<#inner as #runtime::logical::Orderable>);
+
+    Ok(quote! {
+        #[derive(#rkyv::Archive, #rkyv::Serialize, #rkyv::Deserialize)]
+        #[rkyv(crate = #rkyv)]
+        #input
+
+        impl #runtime::__private::Sealed for #name {}
+
+        #admission
+
+        impl #runtime::logical::Orderable for #name {
+            const ORDER_CHECK: () = #runtime::__private::assert_ordered::<#inner>();
+
+            fn cmp_key(left: &[u8], right: &[u8]) -> ::core::cmp::Ordering {
+                #orderable::cmp_key(left, right)
+            }
+
+            fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> ::core::cmp::Ordering {
+                #orderable::cmp_view(left, right)
+            }
+
+            fn cmp_archived(
+                left: &#rkyv::Archived<Self>,
+                right: &#rkyv::Archived<Self>,
+            ) -> ::core::cmp::Ordering {
+                #orderable::cmp_archived(&left.#member, &right.#member)
+            }
+
+            #[inline(always)]
+            fn cmp_key_part(
+                left: &#runtime::__private::KeyPart<'_, #rkyv::Archived<Self>>,
+                right: &#runtime::__private::KeyPart<'_, #rkyv::Archived<Self>>,
+            ) -> ::core::cmp::Ordering {
+                #orderable::cmp_key_part(&left.part(0), &right.part(0))
+            }
+        }
+
+        const _: () = #runtime::__private::assert_ordered::<#name>();
+
+        impl #runtime::logical::Storable for #name {
+            const SCHEMA: &'static #runtime::__private::Schema = #storable::SCHEMA;
+            type Input = #name;
+            type Owned = #name;
+            type View<'a> = #storable::View<'a>;
+            type Bytes<'a> = #storable::Bytes<'a>;
+
+            fn as_input(&self) -> &Self::Input {
+                self
+            }
+
+            fn fixed_width() -> ::core::option::Option<usize> {
+                #storable::fixed_width()
+            }
+
+            fn bytes(
+                value: &Self::Input,
+            ) -> ::core::result::Result<Self::Bytes<'_>, #runtime::logical::CodecErr> {
+                #storable::bytes(#storable::as_input(&value.#member))
+            }
+
+            fn view(
+                bytes: &[u8],
+            ) -> ::core::result::Result<Self::View<'_>, #runtime::logical::CodecErr> {
+                #storable::view(bytes)
+            }
+
+            fn to_owned(
+                view: Self::View<'_>,
+            ) -> ::core::result::Result<Self::Owned, #runtime::logical::CodecErr> {
+                ::core::result::Result::Ok(Self { #member: #storable::to_owned(view)? })
+            }
+        }
     })
 }
 
@@ -958,7 +1064,6 @@ fn validate_common_shape(input: &DeriveInput) -> Result<(), Error> {
     reject_lifetimes(input)?;
     reject_conditional_compilation(input)?;
     reject_custom_rkyv_attrs(input)?;
-    reject_undescribed_shape(input)?;
     Ok(())
 }
 
@@ -980,7 +1085,8 @@ fn reject_undescribed_shape(input: &DeriveInput) -> Result<(), Error> {
             if matches!(data.fields, Fields::Unnamed(_)) {
                 return Err(Error::new_spanned(
                     &data.fields,
-                    "tuple structs are not supported yet; give the fields names",
+                    "tuple structs are not supported yet; give the fields names, or write \
+                     `#[holotype(newtype)]` for a single field",
                 ));
             }
         }
