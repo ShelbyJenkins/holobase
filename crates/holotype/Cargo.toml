@@ -9,7 +9,6 @@ version="0.1.0"
 [dependencies]
 const_format.workspace=true
 const_panic.workspace=true
-paste.workspace=true
 redb.workspace=true
 holotype-derive={path="../holotype-derive", version="0.1.0"}
 rkyv.workspace=true
