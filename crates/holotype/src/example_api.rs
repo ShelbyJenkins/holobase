@@ -36,6 +36,14 @@ mod database_example {
 
         let read = database.read().unwrap();
         assert_eq!(Humans::<1>.open(&read).unwrap().len().unwrap(), 1);
+        drop(database);
+
+        // Indexes that have changed in the code change in the file only on request.
+        let database = match Database::open_existing(path, &tables) {
+            Err(DatabaseErr::IndexesChanged { .. }) => Database::reconcile(path, &tables),
+            opened => opened,
+        };
+        assert!(database.is_ok());
     }
 }
 
