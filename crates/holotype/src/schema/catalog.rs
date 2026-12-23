@@ -45,6 +45,9 @@ pub trait FieldSchema<Name: tstr::IsTStr + ?Sized>: Storable {
     /// The field's stored value type.
     type Value: Storable;
 
+    /// Where this field starts in an archived record.
+    const ARCHIVED_OFFSET: usize;
+
     /// Borrows this field out of the record.
     fn project(&self) -> &Self::Value;
 

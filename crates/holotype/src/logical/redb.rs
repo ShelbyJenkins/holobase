@@ -92,11 +92,7 @@ impl<S: Orderable, I: SchemaIdentity<S>> ::redb::Key for ValueBytes<S, I> {
             assert_ordered::<S>();
         }
 
-        // SAFETY: redb compares only bytes it holds, and every byte it holds
-        // reached it through `ValueBytes::encode`, which builds it from a live
-        // value. Validation stays on the paths that read foreign bytes:
-        // `Storable::view`, which every caller-facing read goes through.
-        unsafe { S::cmp_view(&S::view_for_cmp(left), &S::view_for_cmp(right)) }
+        S::cmp_key(left, right)
     }
 }
 

@@ -105,6 +105,14 @@ macro_rules! native_nonzero {
                 ) -> ::core::cmp::Ordering {
                     native_nonzero!(@archived_compare left, right, $archived_compare)
                 }
+
+                #[inline(always)]
+                fn cmp_key_part(
+                    left: &KeyPart<'_, ::rkyv::Archived<Self>>,
+                    right: &KeyPart<'_, ::rkyv::Archived<Self>>,
+                ) -> ::core::cmp::Ordering {
+                    <$primitive>::cmp_key(left.bytes(), right.bytes())
+                }
             }
 
             const _: () = assert_storable::<$nonzero>();

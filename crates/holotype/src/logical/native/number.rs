@@ -45,6 +45,7 @@ macro_rules! native_scalar_storage {
                     Ok((*value).to_le_bytes())
                 }
 
+                #[inline]
                 fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
                     let array: Self::Bytes<'_> = bytes.try_into().map_err(|_| {
                         CodecErr::new(
@@ -72,6 +73,7 @@ macro_rules! native_scalar_storage {
             impl Orderable for $type {
                 const ORDER_CHECK: () = ();
 
+                #[inline]
                 fn cmp_view(
                     left: &Self::View<'_>,
                     right: &Self::View<'_>,
@@ -89,6 +91,14 @@ macro_rules! native_scalar_storage {
                         &::rkyv::Archived<Self>,
                     ) -> ::core::cmp::Ordering = $archived_compare;
                     compare(left, right)
+                }
+
+                #[inline(always)]
+                fn cmp_key_part(
+                    left: &KeyPart<'_, ::rkyv::Archived<Self>>,
+                    right: &KeyPart<'_, ::rkyv::Archived<Self>>,
+                ) -> ::core::cmp::Ordering {
+                    Self::cmp_key(left.bytes(), right.bytes())
                 }
             }
 

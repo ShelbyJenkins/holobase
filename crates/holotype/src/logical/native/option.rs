@@ -133,6 +133,21 @@ where
             (Some(left), Some(right)) => T::cmp_archived(left, right),
         }
     }
+
+    #[inline(always)]
+    fn cmp_key_part(
+        left: &KeyPart<'_, ::rkyv::Archived<Self>>,
+        right: &KeyPart<'_, ::rkyv::Archived<Self>>,
+    ) -> core::cmp::Ordering {
+        // rkyv writes the same tag byte, then the value.
+        match (left.part::<u8>(0).bytes(), right.part::<u8>(0).bytes()) {
+            ([NONE], [NONE]) => core::cmp::Ordering::Equal,
+            ([NONE], [SOME]) => core::cmp::Ordering::Less,
+            ([SOME], [NONE]) => core::cmp::Ordering::Greater,
+            ([SOME], [SOME]) => T::cmp_key_part(&left.part(1), &right.part(1)),
+            _ => panic!("stored key is malformed: invalid option tag"),
+        }
+    }
 }
 
 const _: () = assert_storable::<Option<u8>>();

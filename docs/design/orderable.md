@@ -17,8 +17,6 @@ Ordinary tables and multimap tables apply this rule differently:
 
 `Key::compare` has no error channel. Invalid key bytes therefore cannot be reported as an ordinary codec error during comparison. Validation or decoding failure is treated as an invariant violation and causes comparison to panic.
 
-todo: insert note about unsafe related to this (the unsafe function)
-
 # Zero-copy archived comparison and short-circuiting
 
 A conventional encoded key must usually be fully deserialized before its Rust `Ord` implementation can run. This is costly because ordering is hot-path work: lookups, inserts, removals, range scans, cursor movement, and tree maintenance may compare a key many times during one logical operation. A lot of those bytes moved around might never even be used for actual ordering operations.

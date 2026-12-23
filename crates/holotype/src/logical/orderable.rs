@@ -13,7 +13,7 @@
 //!
 //! This exists only because some values can be 'payload' only.
 
-use super::*;
+use super::{__private::KeyPart, *};
 
 /// How one root is compared, standalone and inside an archive.
 ///
@@ -35,7 +35,7 @@ use super::*;
 /// own.
 ///
 /// The trait is unsealed, like [`Storable`]. A manual implementation must keep
-/// its two comparators consistent with each other and with its stored bytes.
+/// its comparators consistent with each other and with its stored bytes.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` has no order",
     label = "this type cannot be compared, so it cannot go here",
@@ -50,7 +50,7 @@ pub trait Orderable: Storable {
     #[doc(hidden)]
     const ORDER_CHECK: ();
 
-    /// Reads a view for comparison alone.
+    /// Compares two stored keys.
     ///
     /// Comparison runs once per node visited, for every lookup, insert, removal
     /// and range step, so anything done here is paid per comparison rather than
@@ -59,29 +59,11 @@ pub trait Orderable: Storable {
     /// graph, every comparison re-checks fields the comparator never reads,
     /// including payload fields that exist precisely to be skipped.
     ///
-    /// The default keeps the validating read, so a type is no less safe than
-    /// its [`Storable::view`]. A type overrides this only when its bytes are
-    /// checked at the boundaries instead: [`Storable::bytes`] builds them from
-    /// a live value, and every read a caller can reach goes through
-    /// [`Storable::view`].
-    ///
-    /// # Safety
-    ///
-    /// `bytes` must be a complete encoding of `Self` produced by
-    /// [`Storable::bytes`], unmodified since.
-    ///
-    /// An override may skip validation, which is the point of it, so bytes that
-    /// would have failed validation are undefined behavior here rather than an
-    /// error: a truncated buffer, a foreign encoding, or a corrupted page
-    /// yields a reference built from whatever the bytes happen to say. The
-    /// caller owes the guarantee that validation would otherwise have provided.
-    ///
-    /// An override that reads an archived root additionally relies on
-    /// [`RkyvAdmitted`](crate::__private::RkyvAdmitted) having admitted every
-    /// reachable type, since that is what establishes the alignment the
-    /// unchecked read assumes.
-    unsafe fn view_for_cmp(bytes: &[u8]) -> Self::View<'_> {
-        Self::view_or_panic(bytes)
+    /// The default keeps the validating read. A record or enum overrides this to
+    /// check only what the comparison reads. A malformed key panics, because
+    /// redb gives a comparison no way to return an error.
+    fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
+        Self::cmp_view(&Self::view_or_panic(left), &Self::view_or_panic(right))
     }
 
     /// Compares two decoded standalone roots.
@@ -98,6 +80,18 @@ pub trait Orderable: Storable {
         left: &::rkyv::Archived<Self>,
         right: &::rkyv::Archived<Self>,
     ) -> core::cmp::Ordering;
+
+    /// Compares two archived occurrences that nothing has checked yet.
+    ///
+    /// The default checks each one whole. An override checks everything it reads
+    /// and orders like [`cmp_archived`](Self::cmp_archived).
+    #[doc(hidden)]
+    fn cmp_key_part(
+        left: &KeyPart<'_, ::rkyv::Archived<Self>>,
+        right: &KeyPart<'_, ::rkyv::Archived<Self>>,
+    ) -> core::cmp::Ordering {
+        Self::cmp_archived(left.check(), right.check())
+    }
 }
 
 /// Checks the ordering proof required of a key, index key, or multimap member.

@@ -62,7 +62,10 @@ pub use table::{
 pub mod __private {
     pub use super::{
         orderable::assert_ordered,
-        rkyv::{RkyvAdmitted, assert_archived_size_sum, assert_storable, cmp_field_at},
+        rkyv::{
+            KeyPart, RkyvAdmitted, assert_archived_size_sum, assert_storable, cmp_field_at,
+            cmp_key_field_at,
+        },
         sealed::Sealed,
         table::IndexSchemaIdentity,
     };

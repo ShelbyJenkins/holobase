@@ -64,12 +64,8 @@ where
 {
     const ORDER_CHECK: () = assert_ordered::<T>();
 
-    unsafe fn view_for_cmp(bytes: &[u8]) -> Self::View<'_> {
-        // SAFETY: a box stores its pointee's encoding unchanged, so bytes that
-        // satisfy this method's contract for `Box<T>` satisfy it for `T`. No
-        // unchecked read happens here; whether one happens at all is `T`'s
-        // decision, and `T` states its own reason for it.
-        unsafe { T::view_for_cmp(bytes) }
+    fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
+        T::cmp_key(left, right)
     }
 
     fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {

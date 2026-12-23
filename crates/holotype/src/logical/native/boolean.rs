@@ -65,6 +65,14 @@ impl Orderable for bool {
     ) -> core::cmp::Ordering {
         left.cmp(right)
     }
+
+    #[inline(always)]
+    fn cmp_key_part(
+        left: &KeyPart<'_, ::rkyv::Archived<Self>>,
+        right: &KeyPart<'_, ::rkyv::Archived<Self>>,
+    ) -> core::cmp::Ordering {
+        u8::cmp_key(left.bytes(), right.bytes())
+    }
 }
 
 const _: () = assert_storable::<bool>();

@@ -26,6 +26,100 @@ where
     )
 }
 
+/// Compares one declared field like [`cmp_field_at`], inside keys that nothing
+/// has checked yet.
+#[inline(always)]
+pub fn cmp_key_field_at<Owner, Name, const POSITION: usize>(
+    left: &KeyPart<'_, ::rkyv::Archived<Owner>>,
+    right: &KeyPart<'_, ::rkyv::Archived<Owner>>,
+) -> core::cmp::Ordering
+where
+    Owner: FieldsSchema + FieldSchema<Name>,
+    Name: tstr::IsTStr + ?Sized,
+    FieldValue<Owner, Name>: Orderable,
+{
+    const {
+        FieldDesc::assert_at::<Owner, Name, POSITION, true>();
+        assert_ordered::<FieldValue<Owner, Name>>();
+    }
+
+    let offset = <Owner as FieldSchema<Name>>::ARCHIVED_OFFSET;
+    <FieldValue<Owner, Name> as Orderable>::cmp_key_part(&left.part(offset), &right.part(offset))
+}
+
+/// Where a stored key should hold an archived `T`. Nothing there is checked yet.
+pub struct KeyPart<'key, T> {
+    key: &'key [u8],
+    at: usize,
+    archived: PhantomData<T>,
+}
+
+impl<'key, T> KeyPart<'key, T> {
+    /// rkyv writes the root last, so it ends where the key ends.
+    pub fn root(key: &'key [u8]) -> Self {
+        let at = key
+            .len()
+            .checked_sub(::core::mem::size_of::<T>())
+            .expect("stored key is shorter than its type");
+
+        Self {
+            key,
+            at,
+            archived: PhantomData,
+        }
+    }
+
+    /// Steps to what lies `offset` bytes into this part.
+    pub fn part<U>(&self, offset: usize) -> KeyPart<'key, U> {
+        KeyPart {
+            key: self.key,
+            at: self.at + offset,
+            archived: PhantomData,
+        }
+    }
+
+    /// The bytes of this part itself, without what it points to.
+    pub fn bytes(&self) -> &'key [u8] {
+        &self.key[self.at..][..::core::mem::size_of::<T>()]
+    }
+
+    /// Reads this part after checking all of it.
+    pub fn check(&self) -> &'key T
+    where
+        T: ::rkyv::Portable
+            + for<'a> ::rkyv::bytecheck::CheckBytes<
+                ::rkyv::api::high::HighValidator<'a, ::rkyv::rancor::Error>,
+            >,
+    {
+        ::rkyv::api::high::access_pos::<T, ::rkyv::rancor::Error>(self.key, self.at)
+            .unwrap_or_else(|error| panic!("stored key is malformed: {error}"))
+    }
+}
+
+impl<'key> KeyPart<'key, ::rkyv::string::ArchivedString> {
+    /// Reads text as the bytes that order it, after checking that they lie
+    /// inside the key.
+    #[inline(always)]
+    pub fn text(&self) -> &'key [u8] {
+        let repr = ::rkyv::api::low::access::<
+            ::rkyv::string::repr::ArchivedStringRepr,
+            ::rkyv::rancor::Failure,
+        >(self.bytes())
+        .expect("stored key is malformed");
+        if repr.is_inline() {
+            return repr.as_bytes();
+        }
+
+        // SAFETY: the text is not inline.
+        let offset = unsafe { repr.out_of_line_offset() };
+        let start = self.at.wrapping_add_signed(offset);
+        start
+            .checked_add(repr.len())
+            .and_then(|end| self.key.get(start..end))
+            .expect("stored key is malformed: its text lies outside it")
+    }
+}
+
 /// Marks a type as complete and safe for the direct redb-backed rkyv path.
 ///
 /// Most of what this trait stands for is proved rather than promised. The
@@ -49,12 +143,6 @@ where
 /// buffer. A type that reaches an over-aligned archived type through a vector
 /// therefore passes the root check, and only this trait's recursion into the
 /// element type rejects it.
-///
-/// Skipping that recursion is undefined behavior rather than a wrong answer,
-/// because [`Ordered::view_for_cmp`](super::order::Ordered::view_for_cmp) may
-/// read an archived root without validating it. Validated access reports a
-/// misaligned pointee as an error; unchecked access forms the reference and
-/// hands it to a comparator.
 ///
 /// `#[holotype]` emits `STRUCTURE_CHECK` from the field and variant list, so
 /// for a derived type the claim is made mechanically. A hand-written impl is

@@ -1,5 +1,8 @@
 use super::*;
-use crate::__private::{RkyvAdmitted, assert_archived_size_sum, assert_storable, cmp_field_at};
+use crate::__private::{
+    KeyPart, RkyvAdmitted, assert_archived_size_sum, assert_storable, cmp_field_at,
+    cmp_key_field_at,
+};
 
 pub use crate::logical::table::*;
 
@@ -120,6 +123,7 @@ impl Sealed for Human {}
 
 impl FieldSchema<TS!(created)> for Human {
     type Value = u64;
+    const ARCHIVED_OFFSET: usize = ::core::mem::offset_of!(::rkyv::Archived<Self>, created);
 
     #[inline(always)]
     fn project(&self) -> &Self::Value {
@@ -134,6 +138,7 @@ impl FieldSchema<TS!(created)> for Human {
 
 impl FieldSchema<TS!(updated)> for Human {
     type Value = u64;
+    const ARCHIVED_OFFSET: usize = ::core::mem::offset_of!(::rkyv::Archived<Self>, updated);
 
     #[inline(always)]
     fn project(&self) -> &Self::Value {
@@ -148,6 +153,7 @@ impl FieldSchema<TS!(updated)> for Human {
 
 impl FieldSchema<TS!(email)> for Human {
     type Value = String;
+    const ARCHIVED_OFFSET: usize = ::core::mem::offset_of!(::rkyv::Archived<Self>, email);
 
     #[inline(always)]
     fn project(&self) -> &Self::Value {
@@ -162,6 +168,7 @@ impl FieldSchema<TS!(email)> for Human {
 
 impl FieldSchema<TS!(status)> for Human {
     type Value = HumanStatus;
+    const ARCHIVED_OFFSET: usize = ::core::mem::offset_of!(::rkyv::Archived<Self>, status);
 
     #[inline(always)]
     fn project(&self) -> &Self::Value {
@@ -176,6 +183,7 @@ impl FieldSchema<TS!(status)> for Human {
 
 impl FieldSchema<TS!(photo)> for Human {
     type Value = Vec<u8>;
+    const ARCHIVED_OFFSET: usize = ::core::mem::offset_of!(::rkyv::Archived<Self>, photo);
 
     #[inline(always)]
     fn project(&self) -> &Self::Value {
@@ -236,15 +244,8 @@ impl Orderable for Human {
     // would re-check `email`'s UTF-8 and `photo`'s bounds at every level of
     // every lookup, for a comparator that stops at `created` most of the time
     // and never reads `photo` at all. `Storable::view` still validates.
-    unsafe fn view_for_cmp(bytes: &[u8]) -> Self::View<'_> {
-        // SAFETY: `access_unchecked` forms a reference to the archived root
-        // without checking that the bytes describe one, so it needs both
-        // halves of this method's contract. The caller owes bytes that
-        // `Storable::bytes` produced, which the `redb::Key` impl gets from
-        // redb having stored them. Alignment is owed by `RkyvAdmitted`, whose
-        // `STRUCTURE_CHECK` above admits every type this record reaches, so
-        // nothing in the graph needs more than byte alignment.
-        unsafe { ::rkyv::access_unchecked::<::rkyv::Archived<Human>>(bytes) }
+    fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
+        Self::cmp_key_part(&KeyPart::root(left), &KeyPart::root(right))
     }
 
     fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
@@ -275,6 +276,19 @@ impl Orderable for Human {
             ordering => return ordering,
         }
         core::cmp::Ordering::Equal
+    }
+
+    // The same steps inside unchecked keys. Each field is checked when it is
+    // reached, so a comparison that `created` decides checks nothing else.
+    #[inline(always)]
+    fn cmp_key_part(
+        left: &KeyPart<'_, ::rkyv::Archived<Self>>,
+        right: &KeyPart<'_, ::rkyv::Archived<Self>>,
+    ) -> core::cmp::Ordering {
+        cmp_key_field_at::<Self, TS!(created), 0>(left, right)
+            .then_with(|| cmp_key_field_at::<Self, TS!(updated), 1>(left, right))
+            .then_with(|| cmp_key_field_at::<Self, TS!(email), 2>(left, right))
+            .then_with(|| cmp_key_field_at::<Self, TS!(status), 3>(left, right))
     }
 }
 
@@ -359,11 +373,8 @@ impl Orderable for HumanStatus {
         assert_ordered::<String>();
     };
 
-    unsafe fn view_for_cmp(bytes: &[u8]) -> Self::View<'_> {
-        // SAFETY: as for `Human`. The caller owes bytes from `Storable::bytes`,
-        // and this enum's `STRUCTURE_CHECK` admits its one payload type, so the
-        // archived graph is readable at byte alignment.
-        unsafe { ::rkyv::access_unchecked::<ArchivedHumanStatus>(bytes) }
+    fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
+        Self::cmp_key_part(&KeyPart::root(left), &KeyPart::root(right))
     }
 
     fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
@@ -387,6 +398,22 @@ impl Orderable for HumanStatus {
             (ArchivedHumanStatus::Suspended(left), ArchivedHumanStatus::Suspended(right)) => {
                 String::cmp_archived(left, right)
             }
+        }
+    }
+
+    // An archived enum is `repr(u8)`: the variant's number, then its payload,
+    // with no gap because every archived type has alignment one.
+    #[inline(always)]
+    fn cmp_key_part(
+        left: &KeyPart<'_, ::rkyv::Archived<Self>>,
+        right: &KeyPart<'_, ::rkyv::Archived<Self>>,
+    ) -> core::cmp::Ordering {
+        match (left.part::<u8>(0).bytes(), right.part::<u8>(0).bytes()) {
+            ([0], [0]) => core::cmp::Ordering::Equal,
+            ([0], [1]) => core::cmp::Ordering::Less,
+            ([1], [0]) => core::cmp::Ordering::Greater,
+            ([1], [1]) => String::cmp_key_part(&left.part(1), &right.part(1)),
+            _ => panic!("stored key is malformed: no such variant"),
         }
     }
 }

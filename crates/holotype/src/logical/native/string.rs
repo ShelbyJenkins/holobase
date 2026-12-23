@@ -61,6 +61,14 @@ impl Orderable for String {
     ) -> core::cmp::Ordering {
         left.as_bytes().cmp(right.as_bytes())
     }
+
+    #[inline(always)]
+    fn cmp_key_part(
+        left: &KeyPart<'_, ::rkyv::Archived<Self>>,
+        right: &KeyPart<'_, ::rkyv::Archived<Self>>,
+    ) -> core::cmp::Ordering {
+        left.text().cmp(right.text())
+    }
 }
 
 const _: () = assert_storable::<String>();
