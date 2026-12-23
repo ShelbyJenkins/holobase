@@ -8,6 +8,8 @@ The crate is not a relational database, object mapper, or query engine. redb rem
 
 The implementation baseline recorded for this design is Rust 1.96.0 with the 2024 edition and redb 4.1.0. No nightly-only behavior is part of the design.
 
+todo: rewrite the baseline above, the code now uses redb 5.0.1.
+
 ## Goals
 
 - redb types, guards, table definitions, lifetimes, and errors do not appear in the public API;
