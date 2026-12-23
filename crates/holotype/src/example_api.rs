@@ -640,3 +640,81 @@ impl Storable for HumanStatus {
             .map_err(|error| CodecErr::new(CodecPhase::ToOwned, error.to_string()))
     }
 }
+
+// Conceptual expansion of:
+// #[holotype(newtype)]
+// struct HumanId(u64);
+//
+// In the file it is the `u64` inside: same bytes, same order, same schema id.
+
+#[derive(::rkyv::Archive, ::rkyv::Serialize, ::rkyv::Deserialize)]
+#[rkyv(crate = ::rkyv)]
+pub struct HumanId(u64);
+
+impl Sealed for HumanId {}
+
+impl RkyvAdmitted for HumanId {
+    const STRUCTURE_CHECK: () = {
+        assert_archived_size_sum::<Self>(::core::mem::size_of::<::rkyv::Archived<u64>>());
+        assert_storable::<u64>();
+    };
+}
+
+impl Orderable for HumanId {
+    const ORDER_CHECK: () = assert_ordered::<u64>();
+
+    fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
+        u64::cmp_key(left, right)
+    }
+
+    fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
+        u64::cmp_view(left, right)
+    }
+
+    fn cmp_archived(
+        left: &::rkyv::Archived<Self>,
+        right: &::rkyv::Archived<Self>,
+    ) -> core::cmp::Ordering {
+        u64::cmp_archived(&left.0, &right.0)
+    }
+
+    // The only field, so it starts where the newtype starts.
+    #[inline(always)]
+    fn cmp_key_part(
+        left: &KeyPart<'_, ::rkyv::Archived<Self>>,
+        right: &KeyPart<'_, ::rkyv::Archived<Self>>,
+    ) -> core::cmp::Ordering {
+        u64::cmp_key_part(&left.part(0), &right.part(0))
+    }
+}
+
+const _: () = assert_storable::<HumanId>();
+const _: () = assert_ordered::<HumanId>();
+
+impl Storable for HumanId {
+    const SCHEMA: &'static Schema = u64::SCHEMA;
+    type Input = HumanId;
+    type Owned = HumanId;
+    type View<'a> = <u64 as Storable>::View<'a>;
+    type Bytes<'a> = <u64 as Storable>::Bytes<'a>;
+
+    fn as_input(&self) -> &Self::Input {
+        self
+    }
+
+    fn fixed_width() -> Option<usize> {
+        u64::fixed_width()
+    }
+
+    fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
+        u64::bytes(value.0.as_input())
+    }
+
+    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
+        u64::view(bytes)
+    }
+
+    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
+        <u64 as Storable>::to_owned(view).map(Self)
+    }
+}

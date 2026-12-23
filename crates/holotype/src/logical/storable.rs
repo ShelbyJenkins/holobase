@@ -10,7 +10,7 @@
 //! owns the audited foreign-type floor.
 //!
 //! Structural roots omit their Rust type name from their [schema id](crate::schema). Newtype roots
-//! include their definition-qualified name while encoding the inner root bytes.
+//! have the schema id and the bytes of the inner root.
 
 use super::*;
 
