@@ -104,6 +104,26 @@ impl Schema {
         let _ = self.rendered_len();
     }
 
+    /// Returns whether equal values can still differ, because a field is a payload.
+    pub fn has_payload_field(&self) -> bool {
+        match self {
+            Self::Leaf(_) => false,
+            Self::Newtype { inner, .. }
+            | Self::Boxed(inner)
+            | Self::Sequence(inner)
+            | Self::Optional(inner)
+            | Self::Array { item: inner, .. } => inner.has_payload_field(),
+            Self::Result { ok, err } => ok.has_payload_field() || err.has_payload_field(),
+            Self::Tuple(elements) => elements.iter().any(|element| element.has_payload_field()),
+            Self::Fields(fields) => fields
+                .iter()
+                .any(|field| !field.is_compared() || field.value_schema().has_payload_field()),
+            Self::Variants(variants) => variants
+                .iter()
+                .any(|variant| variant.payload_schema().has_payload_field()),
+        }
+    }
+
     /// Returns the exact byte length of this schema's persistent id.
     pub const fn rendered_len(&self) -> usize {
         match self {

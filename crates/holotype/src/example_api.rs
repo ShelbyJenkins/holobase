@@ -22,6 +22,18 @@ mod table_example {
         const KEY_SCHEMA_ID: &'static str = schema_id!(u64);
         const RECORD_SCHEMA_ID: &'static str = schema_id!(Human);
     }
+
+    impl<const VERSION: u64> UnindexedRecordTable for Humans<VERSION> {}
+
+    fn example_write_human(write: &::redb::WriteTransaction, id: &u64, human: &Human) {
+        let mut humans = Humans::<1>.open_write(write).unwrap();
+        humans.insert(id, human).unwrap();
+        assert!(matches!(humans.insert(id, human), Err(TableErr::KeyExists)));
+        assert!(humans.replace(id, human).unwrap());
+        assert!(humans.remove(id).unwrap().is_some());
+        assert!(!humans.replace(id, human).unwrap());
+        assert!(humans.remove(id).unwrap().is_none());
+    }
 }
 
 mod indexed_table_example {

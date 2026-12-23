@@ -45,6 +45,17 @@ pub trait RecordTable: Sealed + Copy + 'static {
     }
 }
 
+/// A record table without indexes, so its row is all a write has to change.
+pub trait UnindexedRecordTable: RecordTable {
+    /// Opens the primary record table for writes, creating it if it is missing.
+    fn open_write(
+        self,
+        write: &::redb::WriteTransaction,
+    ) -> Result<RecordWriter<'_, Self>, TableErr> {
+        RecordWriter::open(write)
+    }
+}
+
 pub trait IndexedRecordTable: RecordTable {
     /// The record's declared indexes.
     ///
@@ -167,6 +178,8 @@ impl<Record: ?Sized> IndexSpec<Record> {
 pub enum TableErr {
     #[error(transparent)]
     Codec(#[from] CodecErr),
+    #[error("the key already has a record")]
+    KeyExists,
     #[error("table operation {operation} failed: {message}")]
     Backend {
         operation: &'static str,
@@ -235,6 +248,101 @@ impl<T: RecordTable> RecordReader<T> {
             .map_err(|error| TableErr::backend("record get", error))?;
 
         Ok(entry.map(StorableAccess::new))
+    }
+}
+
+/// A primary record table opened for writes.
+pub struct RecordWriter<'write, T: RecordTable> {
+    table: ::redb::Table<
+        'write,
+        ValueBytes<T::Key, TableKeyIdentity<T>>,
+        ValueBytes<T::Record, TableRecordIdentity<T>>,
+    >,
+}
+
+impl<'write, T: RecordTable> RecordWriter<'write, T> {
+    fn open(write: &'write ::redb::WriteTransaction) -> Result<Self, TableErr> {
+        let physical_name = T::physical_name();
+        let definition = ::redb::TableDefinition::new(&physical_name);
+        let table = write
+            .open_table(definition)
+            .map_err(|error| TableErr::backend("record open", error))?;
+
+        Ok(Self { table })
+    }
+
+    /// Stores a new record. Fails if the key already has one.
+    pub fn insert(
+        &mut self,
+        key: &<T::Key as Storable>::Input,
+        record: &<T::Record as Storable>::Input,
+    ) -> Result<(), TableErr> {
+        let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
+        let record = ValueBytes::<T::Record, TableRecordIdentity<T>>::encode(record)?;
+        // The write below can also replace the payload fields of a taken key.
+        // Other keys skip this lookup, which makes a new row about a third slower.
+        if T::Key::SCHEMA.has_payload_field()
+            && self
+                .table
+                .get(key.as_ref())
+                .map_err(|error| TableErr::backend("record insert", error))?
+                .is_some()
+        {
+            return Err(TableErr::KeyExists);
+        }
+
+        let old = self
+            .table
+            .insert(key.as_ref(), record.as_ref())
+            .map_err(|error| TableErr::backend("record insert", error))?
+            .map(|old| old.value().to_vec());
+        let Some(old) = old else {
+            return Ok(());
+        };
+
+        // The key was taken, so its record goes back.
+        self.table
+            .insert(key.as_ref(), old.as_slice())
+            .map_err(|error| TableErr::backend("record insert", error))?;
+
+        Err(TableErr::KeyExists)
+    }
+
+    /// Replaces a key's record. Stores nothing and returns `false` if it has none.
+    pub fn replace(
+        &mut self,
+        key: &<T::Key as Storable>::Input,
+        record: &<T::Record as Storable>::Input,
+    ) -> Result<bool, TableErr> {
+        let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
+        let record = ValueBytes::<T::Record, TableRecordIdentity<T>>::encode(record)?;
+        let Some(mut current) = self
+            .table
+            .get_mut(key.as_ref())
+            .map_err(|error| TableErr::backend("record replace", error))?
+        else {
+            return Ok(false);
+        };
+
+        current
+            .insert(record.as_ref())
+            .map_err(|error| TableErr::backend("record replace", error))?;
+
+        Ok(true)
+    }
+
+    /// Removes a key's record and returns it, or `None` if it has none.
+    pub fn remove(
+        &mut self,
+        key: &<T::Key as Storable>::Input,
+    ) -> Result<Option<StorableAccess<'_, T::Record, TableRecordIdentity<T>>>, TableErr> {
+        let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
+        let old = self
+            .table
+            .remove(key.as_ref())
+            .map_err(|error| TableErr::backend("record remove", error))?;
+
+        Ok(old.map(StorableAccess::new))
     }
 }
 
