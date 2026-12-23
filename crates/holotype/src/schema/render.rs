@@ -342,10 +342,10 @@ const fn assert_rendered(written: usize, expected: usize) {
 macro_rules! schema_id {
     ($stored:ty) => {{
         use $crate::schema::__private as __schema;
-        const SCHEMA: &'static __schema::Schema = <$stored as $crate::logical::Storable>::SCHEMA;
-        const LENGTH: usize = SCHEMA.rendered_len();
-        const RENDERED: [u8; LENGTH] = SCHEMA.render_into::<LENGTH>();
-        __schema::finish(&RENDERED)
+        const __SCHEMA: &'static __schema::Schema = <$stored as $crate::logical::Storable>::SCHEMA;
+        const __LENGTH: usize = __SCHEMA.rendered_len();
+        const __RENDERED: [u8; __LENGTH] = __SCHEMA.render_into::<__LENGTH>();
+        __schema::finish(&__RENDERED)
     }};
 }
 
