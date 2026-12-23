@@ -6,6 +6,7 @@
 
 use super::{
     CodecErr, CodecPhase,
+    database::{ReadTransaction, WriteTransaction},
     orderable::Orderable,
     redb::{KeyAccess, StorableAccess, ValueBytes},
     storable::Storable,
@@ -41,19 +42,16 @@ pub trait RecordTable: Sealed + Copy + 'static {
     }
 
     /// Opens the primary record table for guarded reads.
-    fn open(self, read: &::redb::ReadTransaction) -> Result<RecordReader<Self>, TableErr> {
-        RecordReader::open(read)
+    fn open(self, read: &ReadTransaction) -> Result<RecordReader<Self>, TableErr> {
+        RecordReader::open(&read.transaction)
     }
 }
 
 /// A record table without indexes, so its row is all a write has to change.
 pub trait UnindexedRecordTable: RecordTable {
     /// Opens the primary record table for writes, creating it if it is missing.
-    fn open_write(
-        self,
-        write: &::redb::WriteTransaction,
-    ) -> Result<RecordWriter<'_, Self>, TableErr> {
-        RecordWriter::open(write)
+    fn open_write(self, write: &WriteTransaction) -> Result<RecordWriter<'_, Self>, TableErr> {
+        RecordWriter::open(&write.transaction)
     }
 }
 
@@ -93,9 +91,9 @@ pub trait IndexedRecordTable: RecordTable {
     /// are missing.
     fn open_write(
         self,
-        write: &::redb::WriteTransaction,
+        write: &WriteTransaction,
     ) -> Result<IndexedRecordWriter<'_, Self>, TableErr> {
-        IndexedRecordWriter::open(write)
+        IndexedRecordWriter::open(&write.transaction)
     }
 }
 
@@ -656,16 +654,17 @@ where
     }
 
     /// Opens the index and its records once for guarded, repeated lookups.
-    pub fn open(&self, read: &::redb::ReadTransaction) -> Result<IndexReader<T, Name>, QueryErr> {
+    pub fn open(&self, read: &ReadTransaction) -> Result<IndexReader<T, Name>, QueryErr> {
         let physical_name = self.physical_name();
         let definition = ::redb::TableDefinition::new(&physical_name);
         let table = read
+            .transaction
             .open_table(definition)
             .map_err(|error| QueryErr::backend("index open", error))?;
 
         Ok(IndexReader {
             table,
-            records: RecordReader::open(read)?,
+            records: RecordReader::open(&read.transaction)?,
             field: PhantomData,
         })
     }
@@ -673,7 +672,7 @@ where
     /// Opens the index and reconstructs one key and its record immediately.
     pub fn get_owned(
         &self,
-        read: &::redb::ReadTransaction,
+        read: &ReadTransaction,
         key: &<IndexedValue<T, Name> as Storable>::Input,
     ) -> Result<Option<OwnedRow<T>>, QueryErr> {
         self.open(read)?.get_owned(key)
@@ -799,19 +798,17 @@ where
     }
 
     /// Opens the index and its records once for guarded, repeated lookups.
-    pub fn open(
-        &self,
-        read: &::redb::ReadTransaction,
-    ) -> Result<MultimapIndexReader<T, Name>, QueryErr> {
+    pub fn open(&self, read: &ReadTransaction) -> Result<MultimapIndexReader<T, Name>, QueryErr> {
         let physical_name = self.physical_name();
         let definition = ::redb::MultimapTableDefinition::new(&physical_name);
         let table = read
+            .transaction
             .open_multimap_table(definition)
             .map_err(|error| QueryErr::backend("index open", error))?;
 
         Ok(MultimapIndexReader {
             table,
-            records: RecordReader::open(read)?,
+            records: RecordReader::open(&read.transaction)?,
             field: PhantomData,
         })
     }
@@ -820,7 +817,7 @@ where
     /// immediately.
     pub fn get_owned(
         &self,
-        read: &::redb::ReadTransaction,
+        read: &ReadTransaction,
         key: &<IndexedValue<T, Name> as Storable>::Input,
     ) -> Result<Vec<OwnedRow<T>>, QueryErr> {
         self.open(read)?.get_owned(key)

@@ -6,6 +6,34 @@ use crate::__private::{
 
 pub use crate::logical::table::*;
 
+mod database_example {
+    use super::{table_example::Humans, *};
+
+    fn example_database(path: &std::path::Path, human: &Human) {
+        let missing = Database::open_existing(path);
+        assert!(matches!(missing, Err(DatabaseErr::FileMissing)));
+        let database = Database::create_new(path).unwrap();
+        let second = Database::create_new(path);
+        assert!(matches!(second, Err(DatabaseErr::FileExists)));
+        let second = Database::open_or_create(path);
+        assert!(matches!(second, Err(DatabaseErr::AlreadyOpen)));
+
+        let write = database.write().unwrap();
+        let mut humans = Humans::<1>.open_write(&write).unwrap();
+        humans.insert(&1, human).unwrap();
+        drop(humans);
+        write.commit().unwrap();
+
+        // Dropped without a commit, so the record stays.
+        let write = database.write().unwrap();
+        Humans::<1>.open_write(&write).unwrap().remove(&1).unwrap();
+        drop(write);
+
+        let read = database.read().unwrap();
+        assert_eq!(Humans::<1>.open(&read).unwrap().len().unwrap(), 1);
+    }
+}
+
 mod table_example {
     use super::*;
 
@@ -25,7 +53,7 @@ mod table_example {
 
     impl<const VERSION: u64> UnindexedRecordTable for Humans<VERSION> {}
 
-    fn example_write_human(write: &::redb::WriteTransaction, id: &u64, human: &Human) {
+    fn example_write_human(write: &WriteTransaction, id: &u64, human: &Human) {
         let mut humans = Humans::<1>.open_write(write).unwrap();
         humans.insert(id, human).unwrap();
         assert!(matches!(humans.insert(id, human), Err(TableErr::KeyExists)));
@@ -38,7 +66,7 @@ mod table_example {
         assert!(humans.remove(id).unwrap().is_none());
     }
 
-    fn example_read_humans(read: &::redb::ReadTransaction) {
+    fn example_read_humans(read: &ReadTransaction) {
         let humans = Humans::<1>.open(read).unwrap();
         for row in humans.range(10..20).unwrap() {
             let (id, _human) = row.unwrap();
@@ -96,7 +124,7 @@ mod indexed_table_example {
         }
     }
 
-    fn example_write_human(write: &::redb::WriteTransaction, human: &Human) {
+    fn example_write_human(write: &WriteTransaction, human: &Human) {
         let mut humans = HumansIndexed::<1>.open_write(write).unwrap();
         humans.insert(&1, human).unwrap();
         // `email` is unique, so a second record cannot have the same one.
@@ -109,14 +137,14 @@ mod indexed_table_example {
         humans.insert(&2, human).unwrap();
     }
 
-    fn example_query_human_by_email(read: &::redb::ReadTransaction, email: &str) {
+    fn example_query_human_by_email(read: &ReadTransaction, email: &str) {
         let by_email = HumansIndexed::<1>.email().open(read).unwrap();
         if let Some((_id, human)) = by_email.get(email).unwrap() {
             assert_eq!(human.view().unwrap().email, *email);
         }
     }
 
-    fn example_query_humans_by_created(read: &::redb::ReadTransaction, created: &u64) {
+    fn example_query_humans_by_created(read: &ReadTransaction, created: &u64) {
         let by_created = HumansIndexed::<1>.created().open(read).unwrap();
         for row in by_created.get(created).unwrap() {
             let (_id, human) = row.unwrap();

@@ -13,6 +13,8 @@
 // The modules stay `#[doc(hidden)] pub` rather than bare `mod` only so the doc
 // links between them keep resolving. Nothing is re-exported from them directly.
 #[doc(hidden)]
+pub mod database;
+#[doc(hidden)]
 pub mod native;
 #[doc(hidden)]
 pub mod orderable;
@@ -46,6 +48,7 @@ pub use orderable::Orderable;
 pub use storable::Storable;
 
 pub use self::redb::{KeyAccess, StorableAccess};
+pub use database::{Database, DatabaseErr, ReadTransaction, WriteTransaction};
 pub use table::{
     Index, IndexReader, IndexSpec, IndexedRecordTable, IndexedRecordWriter, MultimapIndex,
     MultimapIndexReader, MultimapValues, OwnedRow, QueryErr, RecordReader, RecordRow, RecordTable,
