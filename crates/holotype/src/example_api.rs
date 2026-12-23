@@ -156,6 +156,82 @@ mod indexed_table_example {
     }
 }
 
+mod tables_as_fields_example {
+    use super::{indexed_table_example::HumansIndexed, table_example::Humans, *};
+
+    pub struct AppDatabase(Database);
+
+    impl AppDatabase {
+        pub fn open_or_create(path: impl AsRef<std::path::Path>) -> Result<Self, DatabaseErr> {
+            Database::open_or_create(path).map(Self)
+        }
+
+        pub fn read(&self) -> Result<AppRead, DatabaseErr> {
+            let transaction = self.0.read()?;
+
+            Ok(AppRead {
+                humans: RecordReader::new(&transaction),
+                humans_indexed: RecordReader::new(&transaction),
+                transaction,
+            })
+        }
+
+        /// Commits the changes if `change` succeeds and drops them if it fails.
+        ///
+        /// Only one write runs at a time, so a second one started inside
+        /// `change` would wait forever.
+        pub fn write<R, E: From<TableErr>>(
+            &self,
+            change: impl FnOnce(&mut AppWrite<'_>) -> Result<R, E>,
+        ) -> Result<R, E> {
+            let transaction = self.0.write().map_err(TableErr::from)?;
+            let result = change(&mut AppWrite {
+                humans: RecordWriter::new(&transaction),
+                humans_indexed: IndexedRecordWriter::new(&transaction),
+                transaction: &transaction,
+            })?;
+            transaction.commit().map_err(TableErr::from)?;
+
+            Ok(result)
+        }
+    }
+
+    pub struct AppRead {
+        pub transaction: ReadTransaction,
+        pub humans: RecordReader<Humans<1>>,
+        pub humans_indexed: RecordReader<HumansIndexed<1>>,
+    }
+
+    pub struct AppWrite<'write> {
+        pub transaction: &'write WriteTransaction,
+        pub humans: RecordWriter<'write, Humans<1>>,
+        pub humans_indexed: IndexedRecordWriter<'write, HumansIndexed<1>>,
+    }
+
+    fn example_write_and_read(database: &AppDatabase, human: &Human) {
+        database
+            .write(|tx| {
+                tx.humans.insert(&1, human)?;
+                tx.humans_indexed.insert(&1, human)
+            })
+            .unwrap();
+
+        // The insert fails because the email is taken, so nothing is removed.
+        let failed = database.write(|tx| {
+            tx.humans.remove(&1)?;
+            tx.humans_indexed.insert(&2, human)
+        });
+        assert!(matches!(failed, Err(TableErr::ValueExists { .. })));
+
+        let read = database.read().unwrap();
+        assert!(read.humans.get(&1).unwrap().is_some());
+
+        // An index is still opened by hand, in the same transaction.
+        let by_email = HumansIndexed::<1>.email().open(&read.transaction).unwrap();
+        assert!(by_email.get(&human.email).unwrap().is_some());
+    }
+}
+
 // #[holotype]
 // struct Human {
 //     #[holotype(many)]

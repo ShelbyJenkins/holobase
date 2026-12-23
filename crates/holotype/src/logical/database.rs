@@ -5,7 +5,7 @@
 //! tables are read and written in.
 
 use ::redb::{DatabaseError, ReadableDatabase, StorageError, backends::FileBackend};
-use std::{fs::OpenOptions, io::ErrorKind, path::Path};
+use std::{fs::OpenOptions, io::ErrorKind, path::Path, sync::Arc};
 
 /// A database operation failure.
 #[derive(Debug, thiserror::Error)]
@@ -87,7 +87,9 @@ impl Database {
             .begin_read()
             .map_err(|error| DatabaseErr::backend("read", error))?;
 
-        Ok(ReadTransaction { transaction })
+        Ok(ReadTransaction {
+            transaction: Arc::new(transaction),
+        })
     }
 
     /// Starts a write transaction. There can be only one, so this waits until any
@@ -104,7 +106,7 @@ impl Database {
 
 /// A database as it was when the transaction started.
 pub struct ReadTransaction {
-    pub(crate) transaction: ::redb::ReadTransaction,
+    pub(crate) transaction: Arc<::redb::ReadTransaction>,
 }
 
 /// Changes that nobody else sees until they are committed. Dropping it discards
