@@ -58,6 +58,8 @@ mod table_example {
     impl<const VERSION: u64> RecordTable for Humans<VERSION> {
         type Key = u64;
         type Record = Human;
+        type Reader = RecordReader<Self>;
+        type Writer<'write> = RecordWriter<'write, Self>;
 
         const ID: RecordIdentifier<'static> = RecordIdentifier::try_new("Humans", VERSION);
         const KEY_SCHEMA_ID: &'static str = schema_id!(u64);
@@ -103,6 +105,8 @@ mod indexed_table_example {
     impl<const VERSION: u64> RecordTable for HumansIndexed<VERSION> {
         type Key = u64;
         type Record = Human;
+        type Reader = HumansIndexedReader<VERSION>;
+        type Writer<'write> = IndexedRecordWriter<'write, Self>;
 
         const ID: RecordIdentifier<'static> = RecordIdentifier::try_new("HumansIndexed", VERSION);
         const KEY_SCHEMA_ID: &'static str = schema_id!(u64);

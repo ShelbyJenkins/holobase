@@ -35,15 +35,23 @@ impl RecordTable {
         // Only the declared version is a table.
         let table = quote!(#name<#version>);
 
-        let (physical_name, index_items) = if indexes.is_empty() {
+        let (table_items, index_items) = if indexes.is_empty() {
+            let table_items = quote! {
+                type Reader = #runtime::logical::RecordReader<Self>;
+                type Writer<'write> = #runtime::logical::RecordWriter<'write, Self>;
+            };
             let unindexed = quote!(impl #runtime::logical::UnindexedRecordTable for #table {});
-            (None, unindexed)
+            (table_items, unindexed)
         } else {
-            let physical_name = quote! {
+            let reader = format_ident!("{name}Reader");
+            let table_items = quote! {
+                type Reader = #reader<#version>;
+                type Writer<'write> = #runtime::logical::IndexedRecordWriter<'write, Self>;
+
                 const PHYSICAL_NAME: &'static str =
                     <Self as #runtime::logical::IndexedRecordTable>::INDEXED_PHYSICAL_NAME;
             };
-            (Some(physical_name), self.expand_indexes(&runtime, &table))
+            (table_items, self.expand_indexes(&runtime, &table))
         };
 
         Ok(quote! {
@@ -61,7 +69,7 @@ impl RecordTable {
                 const KEY_SCHEMA_ID: &'static str = #runtime::schema_id!(#key);
                 const RECORD_SCHEMA_ID: &'static str = #runtime::schema_id!(#record);
 
-                #physical_name
+                #table_items
             }
 
             #index_items

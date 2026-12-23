@@ -36,6 +36,10 @@ pub trait RecordTable: Sealed + Copy + 'static {
     /// record with nothing to compare is a legal value here.
     type Key: Orderable;
     type Record: Storable + FieldsSchema;
+    /// This table in a read transaction, with a function for each of its indexes.
+    type Reader;
+    /// This table in a write transaction.
+    type Writer<'write>;
 
     const ID: RecordIdentifier<'static>;
     const KEY_SCHEMA_ID: &'static str;
