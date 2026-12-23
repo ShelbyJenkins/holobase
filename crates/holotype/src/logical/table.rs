@@ -36,10 +36,8 @@ pub trait RecordTable: Sealed + Copy + 'static {
     const KEY_SCHEMA_ID: &'static str;
     const RECORD_SCHEMA_ID: &'static str;
 
-    /// Returns the physical name of the primary record table.
-    fn physical_name() -> String {
-        format!("<{}>record:{}", Self::ID.encode(), RecordKind::UnindexedSet)
-    }
+    /// The physical name of the primary record table.
+    const PHYSICAL_NAME: &'static str = PhysicalName::unindexed::<Self>().encode();
 
     /// Opens the primary record table for guarded reads.
     fn open(self, read: &ReadTransaction) -> Result<RecordReader<Self>, TableErr> {
@@ -63,29 +61,8 @@ pub trait IndexedRecordTable: RecordTable {
     /// declarations when constructed.
     const INDEXES: &'static [IndexSpec<Self>];
 
-    /// Returns the physical name of an indexed record table.
-    fn indexed_physical_name() -> String {
-        // Sorted, so declaring the indexes in another order keeps the same name.
-        let mut indexes: Vec<_> = Self::INDEXES.iter().collect();
-        indexes.sort_by_key(|index| index.name);
-        debug_assert!(
-            indexes.windows(2).all(|pair| pair[0].name != pair[1].name),
-            "declared indexes must not repeat a field"
-        );
-
-        let indexes = indexes
-            .iter()
-            .map(|index| format!("{}:{}", index.name.encode(), index.kind))
-            .collect::<Vec<_>>()
-            .join(",");
-
-        format!(
-            "<{}>record:{}:[{}]",
-            Self::ID.encode(),
-            RecordKind::IndexedSet,
-            indexes
-        )
-    }
+    /// The physical name of an indexed record table.
+    const INDEXED_PHYSICAL_NAME: &'static str = PhysicalName::indexed::<Self>().encode();
 
     /// Opens the record table and its indexes for writes, creating those that
     /// are missing.
@@ -161,8 +138,7 @@ impl<T: RecordTable> IndexSpec<T> {
             name: Ident::from_type_name::<Name>(),
             kind: MapKind::Set,
             open_write: |write| {
-                let physical_name = Index::<T, Name>::new().physical_name();
-                let definition = ::redb::TableDefinition::new(&physical_name);
+                let definition = ::redb::TableDefinition::new(Index::<T, Name>::PHYSICAL_NAME);
                 let table = write
                     .open_table(definition)
                     .map_err(|error| TableErr::backend("index open", error))?;
@@ -187,8 +163,8 @@ impl<T: RecordTable> IndexSpec<T> {
             name: Ident::from_type_name::<Name>(),
             kind: MapKind::Map,
             open_write: |write| {
-                let physical_name = MultimapIndex::<T, Name>::new().physical_name();
-                let definition = ::redb::MultimapTableDefinition::new(&physical_name);
+                let definition =
+                    ::redb::MultimapTableDefinition::new(MultimapIndex::<T, Name>::PHYSICAL_NAME);
                 let table = write
                     .open_multimap_table(definition)
                     .map_err(|error| TableErr::backend("index open", error))?;
@@ -196,6 +172,27 @@ impl<T: RecordTable> IndexSpec<T> {
                 Ok(Box::new(IndexTable::<T, Name>::Multi(table)))
             },
         }
+    }
+
+    /// Returns the index with the first name after `last`.
+    const fn next_by_name(
+        indexes: &'static [Self],
+        last: Option<Ident<'static>>,
+    ) -> Option<&'static Self> {
+        let mut next: Option<&'static Self> = None;
+        let mut at = 0;
+        while at < indexes.len() {
+            let index = &indexes[at];
+            let is_listed = matches!(last, Some(last) if !last.const_lt(&index.name));
+            let is_later = matches!(next, Some(next) if !index.name.const_lt(&next.name));
+            if !is_listed && !is_later {
+                next = Some(index);
+            }
+
+            at += 1;
+        }
+
+        next
     }
 }
 
@@ -271,8 +268,7 @@ pub struct RecordReader<T: RecordTable> {
 
 impl<T: RecordTable> RecordReader<T> {
     fn open(read: &::redb::ReadTransaction) -> Result<Self, TableErr> {
-        let physical_name = T::physical_name();
-        let definition = ::redb::TableDefinition::new(&physical_name);
+        let definition = ::redb::TableDefinition::new(T::PHYSICAL_NAME);
         let table = read
             .open_table(definition)
             .map_err(|error| TableErr::backend("record open", error))?;
@@ -357,8 +353,7 @@ pub struct RecordWriter<'write, T: RecordTable> {
 
 impl<'write, T: RecordTable> RecordWriter<'write, T> {
     fn open(write: &'write ::redb::WriteTransaction) -> Result<Self, TableErr> {
-        let physical_name = T::physical_name();
-        let definition = ::redb::TableDefinition::new(&physical_name);
+        let definition = ::redb::TableDefinition::new(T::PHYSICAL_NAME);
         let table = write
             .open_table(definition)
             .map_err(|error| TableErr::backend("record open", error))?;
@@ -618,7 +613,6 @@ where
     T::Record: FieldSchema<Name>,
     IndexedValue<T, Name>: Orderable,
 {
-    record: RecordIdentifier<'static>,
     table: PhantomData<fn() -> *const T>,
     field: PhantomData<fn() -> *const Name>,
 }
@@ -630,9 +624,11 @@ where
     T::Record: FieldSchema<Name>,
     IndexedValue<T, Name>: Orderable,
 {
+    /// The physical redb table name backing this index.
+    pub const PHYSICAL_NAME: &'static str = PhysicalName::index::<T, Name>(MapKind::SET).encode();
+
     pub const fn new() -> Self {
         Self {
-            record: T::ID,
             table: PhantomData,
             field: PhantomData,
         }
@@ -643,20 +639,9 @@ where
         Ident::from_type_name::<Name>()
     }
 
-    /// Returns the physical redb table name backing this index.
-    pub fn physical_name(&self) -> String {
-        format!(
-            "<{}>index:{}:{}",
-            self.record.encode(),
-            self.name().encode(),
-            MapKind::Set
-        )
-    }
-
     /// Opens the index and its records once for guarded, repeated lookups.
     pub fn open(&self, read: &ReadTransaction) -> Result<IndexReader<T, Name>, QueryErr> {
-        let physical_name = self.physical_name();
-        let definition = ::redb::TableDefinition::new(&physical_name);
+        let definition = ::redb::TableDefinition::new(Self::PHYSICAL_NAME);
         let table = read
             .transaction
             .open_table(definition)
@@ -762,7 +747,6 @@ where
     T::Record: FieldSchema<Name>,
     IndexedValue<T, Name>: Orderable,
 {
-    record: RecordIdentifier<'static>,
     table: PhantomData<fn() -> *const T>,
     field: PhantomData<fn() -> *const Name>,
 }
@@ -774,9 +758,11 @@ where
     T::Record: FieldSchema<Name>,
     IndexedValue<T, Name>: Orderable,
 {
+    /// The physical redb multimap name backing this index.
+    pub const PHYSICAL_NAME: &'static str = PhysicalName::index::<T, Name>(MapKind::MAP).encode();
+
     pub const fn new() -> Self {
         Self {
-            record: T::ID,
             table: PhantomData,
             field: PhantomData,
         }
@@ -787,20 +773,9 @@ where
         Ident::from_type_name::<Name>()
     }
 
-    /// Returns the physical redb multimap name backing this index.
-    pub fn physical_name(&self) -> String {
-        format!(
-            "<{}>index:{}:{}",
-            self.record.encode(),
-            self.name().encode(),
-            MapKind::Map
-        )
-    }
-
     /// Opens the index and its records once for guarded, repeated lookups.
     pub fn open(&self, read: &ReadTransaction) -> Result<MultimapIndexReader<T, Name>, QueryErr> {
-        let physical_name = self.physical_name();
-        let definition = ::redb::MultimapTableDefinition::new(&physical_name);
+        let definition = ::redb::MultimapTableDefinition::new(Self::PHYSICAL_NAME);
         let table = read
             .transaction
             .open_multimap_table(definition)
@@ -1016,5 +991,78 @@ where
         }
 
         Ok(())
+    }
+}
+
+/// A physical table name, put together at compile time.
+struct PhysicalName(const_format::StrWriter<[u8; PhysicalName::MAX_LEN]>);
+
+impl PhysicalName {
+    const MAX_LEN: usize = 1024;
+
+    const fn unindexed<T: RecordTable>() -> Self {
+        let mut name = const_format::StrWriter::new([0; Self::MAX_LEN]);
+        const_format::unwrap!(const_format::writec!(
+            name,
+            "<{}>record:{}",
+            T::ID.encode(),
+            RecordKind::UNINDEXED_SET,
+        ));
+
+        Self(name)
+    }
+
+    const fn indexed<T: IndexedRecordTable>() -> Self {
+        let mut name = const_format::StrWriter::new([0; Self::MAX_LEN]);
+        const_format::unwrap!(const_format::writec!(
+            name,
+            "<{}>record:{}:[",
+            T::ID.encode(),
+            RecordKind::INDEXED_SET,
+        ));
+
+        // Sorted, so declaring the indexes in another order keeps the same name.
+        let mut fits = true;
+        let mut listed = 0;
+        let mut last = None;
+        while let Some(index) = IndexSpec::next_by_name(T::INDEXES, last) {
+            let separator = if listed == 0 { "" } else { "," };
+            let kind = match index.kind {
+                MapKind::Set => MapKind::SET,
+                MapKind::Map => MapKind::MAP,
+            };
+            fits &= const_format::writec!(name, "{}{}:{}", separator, index.name.encode(), kind)
+                .is_ok();
+
+            listed += 1;
+            last = Some(index.name);
+        }
+        assert!(
+            listed == T::INDEXES.len(),
+            "declared indexes must not repeat a field"
+        );
+        fits &= const_format::writec!(name, "]").is_ok();
+        assert!(fits, "the indexes do not fit in the table name");
+
+        Self(name)
+    }
+
+    const fn index<T: RecordTable, Name: tstr::IsTStr>(kind: &str) -> Self {
+        let mut name = const_format::StrWriter::new([0; Self::MAX_LEN]);
+        const_format::unwrap!(const_format::writec!(
+            name,
+            "<{}>index:{}:{}",
+            T::ID.encode(),
+            Ident::from_type_name::<Name>().encode(),
+            kind,
+        ));
+
+        Self(name)
+    }
+
+    const fn encode(&self) -> &str {
+        let name: &const_format::StrWriter = &self.0;
+
+        name.as_str()
     }
 }

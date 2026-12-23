@@ -109,6 +109,23 @@ impl<'a> Ident<'a> {
         true
     }
 
+    /// Whether this name sorts before the other.
+    pub const fn const_lt(&self, other: &Self) -> bool {
+        let left = self.value.as_bytes();
+        let right = other.value.as_bytes();
+
+        let mut index = 0;
+        while index < left.len() && index < right.len() {
+            if left[index] != right[index] {
+                return left[index] < right[index];
+            }
+
+            index += 1;
+        }
+
+        left.len() < right.len()
+    }
+
     pub const fn encode(&self) -> &'a str {
         self.value
     }

@@ -94,9 +94,7 @@ mod indexed_table_example {
         const KEY_SCHEMA_ID: &'static str = schema_id!(u64);
         const RECORD_SCHEMA_ID: &'static str = schema_id!(Human);
 
-        fn physical_name() -> String {
-            Self::indexed_physical_name()
-        }
+        const PHYSICAL_NAME: &'static str = Self::INDEXED_PHYSICAL_NAME;
     }
 
     impl<const VERSION: u64> IndexedRecordTable for HumansIndexed<VERSION> {
