@@ -51,6 +51,10 @@ impl RkyvAdmitted for String {
 impl Orderable for String {
     const ORDER_CHECK: () = ();
 
+    fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
+        left.cmp(right)
+    }
+
     fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
         (*left).cmp(*right)
     }
