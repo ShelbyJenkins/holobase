@@ -5,6 +5,7 @@
 //! tables are read and written in.
 
 use super::TableSpec;
+use crate::identity::Ident;
 use ::redb::{
     DatabaseError, MultimapTableHandle, ReadOnlyDatabase, ReadableDatabase, ReadableTable,
     StorageError, TableDefinition, TableError, TableHandle, backends::FileBackend,
@@ -31,6 +32,18 @@ pub enum DatabaseErr {
         stored: String,
         declared: &'static str,
     },
+    #[error("the index table {index} is missing, opening with `reconcile` creates and fills it")]
+    IndexMissing { index: String },
+    #[error(
+        "records {:?} and {:?} of {table} have the same {}, so it cannot be unique",
+        .keys[0], .keys[1], .field.encode()
+    )]
+    ValueShared {
+        table: &'static str,
+        field: Ident<'static>,
+        /// The keys of both records as they are stored. `Storable::view` reads them.
+        keys: Box<[Vec<u8>; 2]>,
+    },
     #[error("database operation {operation} failed: {message}")]
     Backend {
         operation: &'static str,
@@ -39,10 +52,19 @@ pub enum DatabaseErr {
 }
 
 impl DatabaseErr {
-    fn backend(operation: &'static str, error: impl core::fmt::Display) -> Self {
+    pub(crate) fn backend(operation: &'static str, error: impl core::fmt::Display) -> Self {
         Self::Backend {
             operation,
             message: error.to_string(),
+        }
+    }
+
+    pub(crate) fn table(error: TableError) -> Self {
+        match error {
+            TableError::Storage(error) => Self::backend("open", error),
+            error => Self::TableChanged {
+                message: error.to_string(),
+            },
         }
     }
 }
@@ -107,6 +129,40 @@ impl Database {
         Self::new(::redb::Database::create(path), tables)
     }
 
+    /// Opens the database in an existing file, and changes its indexes to the
+    /// declared ones if they differ.
+    ///
+    /// New indexes are filled from the records, and those that are not declared any
+    /// more are removed. All of it is one commit, so either everything changes or
+    /// nothing does.
+    pub fn reconcile(path: impl AsRef<Path>, tables: &[TableSpec]) -> Result<Self, DatabaseErr> {
+        let opened = Self::open_existing(path.as_ref(), tables);
+        if !matches!(
+            opened,
+            Err(DatabaseErr::IndexesChanged { .. } | DatabaseErr::IndexMissing { .. })
+        ) {
+            return opened;
+        }
+
+        // Without the list, because the tables are compared below.
+        let database = Self::new(::redb::Database::open(path), &[])?;
+        let write = database.write()?;
+        let transaction = &write.transaction;
+        for table in tables {
+            table
+                .remove_other_indexes(transaction)
+                .map_err(DatabaseErr::table)?;
+            (table.open_write)(transaction).map_err(DatabaseErr::table)?;
+        }
+        // No record is read before the types of all tables are compared.
+        for table in tables {
+            (table.fill_indexes)(transaction)?;
+        }
+        write.commit()?;
+
+        Ok(database)
+    }
+
     fn new(
         opened: Result<::redb::Database, DatabaseError>,
         tables: &[TableSpec],
@@ -164,17 +220,13 @@ impl Database {
     /// missing.
     fn check_tables(&self, tables: &[TableSpec]) -> Result<(), DatabaseErr> {
         let backend = |error| DatabaseErr::backend("open", error);
-        let changed = |error| match error {
-            TableError::Storage(error) => backend(error),
-            error => DatabaseErr::TableChanged {
-                message: error.to_string(),
-            },
-        };
         let stored = Self::stored_tables(&self.database)?;
         let write = self.write()?;
         let transaction = &write.transaction;
         if stored.is_empty() {
-            let mut marker = transaction.open_table(Self::MARKER).map_err(changed)?;
+            let mut marker = transaction
+                .open_table(Self::MARKER)
+                .map_err(DatabaseErr::table)?;
             marker.insert((), Self::FORMAT).map_err(backend)?;
         }
         for (at, table) in tables.iter().enumerate() {
@@ -182,14 +234,18 @@ impl Database {
                 tables[..at].iter().all(|other| other.id != table.id),
                 "listed tables must not share a name and version"
             );
-
+        }
+        for table in tables {
             if let Some(name) = stored.iter().find(|name| table.has_other_indexes(name)) {
                 return Err(DatabaseErr::IndexesChanged {
                     stored: name.clone(),
                     declared: table.physical_name,
                 });
             }
-            (table.open_write)(transaction).map_err(changed)?;
+            if let Some(index) = table.missing_index(&stored) {
+                return Err(DatabaseErr::IndexMissing { index });
+            }
+            (table.open_write)(transaction).map_err(DatabaseErr::table)?;
         }
 
         // A commit waits for the disk, so there is none unless a table is new.

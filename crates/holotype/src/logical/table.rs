@@ -17,7 +17,9 @@ use crate::{
     logical::Sealed,
     schema::__private::{FieldSchema, FieldValue, FieldsSchema},
 };
-use ::redb::{ReadableMultimapTable, ReadableTable, ReadableTableMetadata};
+use ::redb::{
+    MultimapTableHandle, ReadableMultimapTable, ReadableTable, ReadableTableMetadata, TableHandle,
+};
 use core::{cell::OnceCell, marker::PhantomData, ops::RangeBounds};
 use std::sync::{Arc, OnceLock};
 
@@ -138,6 +140,8 @@ pub struct TableSpec {
     pub(crate) physical_name: &'static str,
     /// Creates the tables that are missing and compares the types of the others.
     pub(crate) open_write: fn(&::redb::WriteTransaction) -> Result<(), ::redb::TableError>,
+    /// Adds the records to the indexes that have no entries yet.
+    pub(crate) fill_indexes: fn(&::redb::WriteTransaction) -> Result<(), DatabaseErr>,
 }
 
 impl TableSpec {
@@ -145,7 +149,8 @@ impl TableSpec {
         Self {
             id: T::ID,
             physical_name: T::PHYSICAL_NAME,
-            open_write: Self::open_records::<T>,
+            open_write: |write| Self::open_records::<T>(write).map(drop),
+            fill_indexes: |_| Ok(()),
         }
     }
 
@@ -161,16 +166,23 @@ impl TableSpec {
 
                 Ok(())
             },
+            fill_indexes: |write| {
+                let records = Self::open_records::<T>(write).map_err(DatabaseErr::table)?;
+                for index in T::INDEXES {
+                    (index.open_write)(write)
+                        .map_err(DatabaseErr::table)?
+                        .fill(&records)?;
+                }
+
+                Ok(())
+            },
         }
     }
 
     fn open_records<T: RecordTable>(
         write: &::redb::WriteTransaction,
-    ) -> Result<(), ::redb::TableError> {
-        let definition =
-            ::redb::TableDefinition::<RecordKey<T>, RecordValue<T>>::new(T::PHYSICAL_NAME);
-
-        write.open_table(definition).map(drop)
+    ) -> Result<::redb::Table<'_, RecordKey<T>, RecordValue<T>>, ::redb::TableError> {
+        write.open_table(::redb::TableDefinition::new(T::PHYSICAL_NAME))
     }
 
     /// Whether a stored table is this record table with other indexes, which are
@@ -179,6 +191,52 @@ impl TableSpec {
         let record = format!("<{}>record:", self.id.encode());
 
         stored.starts_with(&record) && stored != self.physical_name
+    }
+
+    /// Returns a declared index whose table is missing beside the stored record table.
+    pub(crate) fn missing_index(&self, stored: &[String]) -> Option<String> {
+        if !stored.iter().any(|name| name == self.physical_name) {
+            return None;
+        }
+
+        // The record table's name lists the declared ones: `[created:map,email:set]`.
+        let (_, declared) = self.physical_name.strip_suffix(']')?.split_once('[')?;
+        declared
+            .split_terminator(',')
+            .map(|index| format!("<{}>index:{index}", self.id.encode()))
+            .find(|index| !stored.contains(index))
+    }
+
+    /// Gives the stored record table its declared name and deletes the indexes that
+    /// are not declared.
+    pub(crate) fn remove_other_indexes(
+        &self,
+        write: &::redb::WriteTransaction,
+    ) -> Result<(), ::redb::TableError> {
+        let prefix = format!("<{}>index:", self.id.encode());
+        let is_other = |stored: &str| {
+            stored.strip_prefix(&prefix).is_some_and(|index| {
+                // The record table's name lists the declared ones: `[created:map,email:set]`.
+                let mut declared = self.physical_name.split(['[', ',', ']']);
+                declared.all(|declared| declared != index)
+            })
+        };
+
+        for table in write.list_tables()? {
+            if self.has_other_indexes(table.name()) {
+                let name = ::redb::TableDefinition::<(), ()>::new(self.physical_name);
+                write.rename_table(table, name)?;
+            } else if is_other(table.name()) {
+                write.delete_table(table)?;
+            }
+        }
+        for table in write.list_multimap_tables()? {
+            if is_other(table.name()) {
+                write.delete_multimap_table(table)?;
+            }
+        }
+
+        Ok(())
     }
 }
 
@@ -428,14 +486,16 @@ pub struct RecordWriter<'write, T: RecordTable> {
     table: OnceCell<::redb::Table<'write, RecordKey<T>, RecordValue<T>>>,
 }
 
-impl<'write, T: RecordTable> RecordWriter<'write, T> {
+impl<'write, T: UnindexedRecordTable> RecordWriter<'write, T> {
     pub fn new(write: &'write WriteTransaction) -> Self {
         Self {
             write: &write.transaction,
             table: OnceCell::new(),
         }
     }
+}
 
+impl<'write, T: RecordTable> RecordWriter<'write, T> {
     fn table(&self) -> Result<&::redb::Table<'write, RecordKey<T>, RecordValue<T>>, TableErr> {
         if let Some(table) = self.table.get() {
             return Ok(table);
@@ -557,7 +617,10 @@ pub struct IndexedRecordWriter<'write, T: IndexedRecordTable> {
 impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
     pub fn new(write: &'write WriteTransaction) -> Self {
         Self {
-            records: RecordWriter::new(write),
+            records: RecordWriter {
+                write: &write.transaction,
+                table: OnceCell::new(),
+            },
             indexes: Vec::new(),
         }
     }
@@ -1031,6 +1094,12 @@ trait IndexWriter<T: RecordTable> {
         old: Option<&::rkyv::Archived<T::Record>>,
         new: Option<&::rkyv::Archived<T::Record>>,
     ) -> Result<(), TableErr>;
+
+    /// Adds an entry for every record, unless the index has entries already.
+    fn fill(
+        &mut self,
+        records: &::redb::Table<'_, RecordKey<T>, RecordValue<T>>,
+    ) -> Result<(), DatabaseErr>;
 }
 
 /// The redb table behind one open index.
@@ -1099,6 +1168,55 @@ where
                 Self::Multi(table) => table.remove(old.as_ref(), key).map(drop),
             }
             .map_err(|error| TableErr::backend("index remove", error))?;
+        }
+
+        Ok(())
+    }
+
+    fn fill(
+        &mut self,
+        records: &::redb::Table<'_, RecordKey<T>, RecordValue<T>>,
+    ) -> Result<(), DatabaseErr> {
+        fn backend(error: impl core::fmt::Display) -> DatabaseErr {
+            DatabaseErr::backend("index fill", error)
+        }
+
+        let is_empty = match self {
+            Self::Unique(table) => table.is_empty(),
+            Self::Multi(table) => table.is_empty(),
+        };
+        if !is_empty.map_err(backend)? {
+            return Ok(());
+        }
+
+        for row in records.iter().map_err(backend)? {
+            let (key, record) = row.map_err(backend)?;
+            let damaged = |error: ::rkyv::rancor::Error| {
+                let (table, key) = (T::ID.encode(), key.value());
+                backend(format_args!("record {key:?} of {table}: {error}"))
+            };
+            let record = ::rkyv::access::<::rkyv::Archived<T::Record>, ::rkyv::rancor::Error>(
+                record.value(),
+            )
+            .map_err(damaged)?;
+            let value = ::rkyv::deserialize::<IndexedValue<T, Name>, ::rkyv::rancor::Error>(
+                <T::Record as FieldSchema<Name>>::project_archived(record),
+            )
+            .map_err(damaged)?;
+            let value = IndexKey::<T, Name>::encode(value.as_input()).map_err(backend)?;
+            let other = match self {
+                Self::Unique(table) => table
+                    .insert(value.as_ref(), key.value())
+                    .map(|other| other.map(|other| other.value().to_vec())),
+                Self::Multi(table) => table.insert(value.as_ref(), key.value()).map(|_| None),
+            };
+            if let Some(other) = other.map_err(backend)? {
+                return Err(DatabaseErr::ValueShared {
+                    table: T::ID.encode(),
+                    field: Ident::from_type_name::<Name>(),
+                    keys: Box::new([other, key.value().to_vec()]),
+                });
+            }
         }
 
         Ok(())
