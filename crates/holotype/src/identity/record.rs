@@ -150,6 +150,11 @@ impl<'a> RecordIdentifier<'a> {
         })
     }
 
+    pub const fn const_eq(&self, other: &Self) -> bool {
+        self.version.0.get() == other.version.0.get()
+            && const_format::utils::str_eq(self.name.value, other.name.value)
+    }
+
     pub const fn encode(&self) -> &str {
         let (encoded, _) = self.encoded.split_at(self.encoded_len.get() as usize);
 

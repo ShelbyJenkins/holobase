@@ -183,6 +183,23 @@ impl TableSpec {
         }
     }
 
+    /// Refuses a list in which two tables have the same name and version.
+    #[doc(hidden)]
+    pub const fn assert_distinct(tables: &[Self]) {
+        let mut left = 0;
+        while left < tables.len() {
+            let id = &tables[left].id;
+            let mut right = left + 1;
+            while right < tables.len() {
+                if id.const_eq(&tables[right].id) {
+                    const_panic::concat_panic!("two listed tables have the name ", id.encode());
+                }
+                right += 1;
+            }
+            left += 1;
+        }
+    }
+
     fn open_records<T: RecordTable>(
         write: &::redb::WriteTransaction,
     ) -> Result<::redb::Table<'_, RecordKey<T>, RecordValue<T>>, ::redb::TableError> {

@@ -229,12 +229,7 @@ impl Database {
                 .map_err(DatabaseErr::table)?;
             marker.insert((), Self::FORMAT).map_err(backend)?;
         }
-        for (at, table) in tables.iter().enumerate() {
-            assert!(
-                tables[..at].iter().all(|other| other.id != table.id),
-                "listed tables must not share a name and version"
-            );
-        }
+        TableSpec::assert_distinct(tables);
         for table in tables {
             if let Some(name) = stored.iter().find(|name| table.has_other_indexes(name)) {
                 return Err(DatabaseErr::IndexesChanged {
