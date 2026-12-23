@@ -48,8 +48,8 @@ pub use storable::Storable;
 pub use self::redb::{KeyAccess, StorableAccess};
 pub use table::{
     Index, IndexReader, IndexSpec, IndexedRecordTable, IndexedRecordWriter, MultimapIndex,
-    MultimapIndexReader, MultimapValues, QueryErr, RecordReader, RecordTable, RecordWriter,
-    TableErr, UnindexedRecordTable,
+    MultimapIndexReader, MultimapValues, QueryErr, RecordReader, RecordRow, RecordTable,
+    RecordWriter, TableErr, UnindexedRecordTable,
 };
 
 // ------------------------------------------------------------------------- //

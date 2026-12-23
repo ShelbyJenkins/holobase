@@ -16,8 +16,8 @@ use crate::{
     logical::Sealed,
     schema::__private::{FieldSchema, FieldValue, FieldsSchema},
 };
-use ::redb::{ReadableMultimapTable, ReadableTable};
-use core::marker::PhantomData;
+use ::redb::{ReadableMultimapTable, ReadableTable, ReadableTableMetadata};
+use core::{marker::PhantomData, ops::RangeBounds};
 
 type IndexedValue<T, Name> = FieldValue<<T as RecordTable>::Record, Name>;
 type IndexKey<T, Name> = ValueBytes<IndexedValue<T, Name>, TableIndexIdentity<T, Name>>;
@@ -247,6 +247,12 @@ impl QueryErr {
     }
 }
 
+/// A key and its record, neither decoded yet.
+pub type RecordRow<'table, T> = (
+    KeyAccess<'table, <T as RecordTable>::Key, TableKeyIdentity<T>>,
+    StorableAccess<'table, <T as RecordTable>::Record, TableRecordIdentity<T>>,
+);
+
 /// An opened primary record table.
 pub struct RecordReader<T: RecordTable> {
     table: ::redb::ReadOnlyTable<
@@ -279,6 +285,43 @@ impl<T: RecordTable> RecordReader<T> {
 
         Ok(entry.map(StorableAccess::new))
     }
+
+    /// Iterates over the records in a range of keys, in key order. `..` is all of
+    /// them.
+    pub fn range(
+        &self,
+        keys: impl RangeBounds<<T::Key as Storable>::Input>,
+    ) -> Result<impl DoubleEndedIterator<Item = Result<RecordRow<'_, T>, TableErr>>, TableErr> {
+        Self::range_in(&self.table, keys)
+    }
+
+    /// Returns the number of records.
+    pub fn len(&self) -> Result<u64, TableErr> {
+        self.table
+            .len()
+            .map_err(|error| TableErr::backend("record len", error))
+    }
+
+    /// Reads a range of a record table that is open for reads or for writes.
+    fn range_in<'table>(
+        table: &'table impl ReadableTable<
+            ValueBytes<T::Key, TableKeyIdentity<T>>,
+            ValueBytes<T::Record, TableRecordIdentity<T>>,
+        >,
+        keys: impl RangeBounds<<T::Key as Storable>::Input>,
+    ) -> Result<impl DoubleEndedIterator<Item = Result<RecordRow<'table, T>, TableErr>>, TableErr>
+    {
+        let backend = |error| TableErr::backend("record range", error);
+        let rows =
+            ValueBytes::<T::Key, TableKeyIdentity<T>>::with_range(keys, |keys| table.range(keys))?
+                .map_err(backend)?;
+
+        Ok(rows.map(move |row| {
+            let (key, record) = row.map_err(backend)?;
+
+            Ok((KeyAccess::new(key), StorableAccess::new(record)))
+        }))
+    }
 }
 
 /// A primary record table opened for writes.
@@ -299,6 +342,36 @@ impl<'write, T: RecordTable> RecordWriter<'write, T> {
             .map_err(|error| TableErr::backend("record open", error))?;
 
         Ok(Self { table })
+    }
+
+    /// Looks up a record, with the changes this transaction has made.
+    pub fn get(
+        &self,
+        key: &<T::Key as Storable>::Input,
+    ) -> Result<Option<StorableAccess<'_, T::Record, TableRecordIdentity<T>>>, TableErr> {
+        let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
+        let entry = self
+            .table
+            .get(key.as_ref())
+            .map_err(|error| TableErr::backend("record get", error))?;
+
+        Ok(entry.map(StorableAccess::new))
+    }
+
+    /// Iterates over the records in a range of keys, in key order. `..` is all of
+    /// them.
+    pub fn range(
+        &self,
+        keys: impl RangeBounds<<T::Key as Storable>::Input>,
+    ) -> Result<impl DoubleEndedIterator<Item = Result<RecordRow<'_, T>, TableErr>>, TableErr> {
+        RecordReader::range_in(&self.table, keys)
+    }
+
+    /// Returns the number of records.
+    pub fn len(&self) -> Result<u64, TableErr> {
+        self.table
+            .len()
+            .map_err(|error| TableErr::backend("record len", error))
     }
 
     /// Stores a new record. Fails if the key already has one.
@@ -374,6 +447,28 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
             .collect::<Result<_, _>>()?;
 
         Ok(Self { records, indexes })
+    }
+
+    /// Looks up a record, with the changes this transaction has made.
+    pub fn get(
+        &self,
+        key: &<T::Key as Storable>::Input,
+    ) -> Result<Option<StorableAccess<'_, T::Record, TableRecordIdentity<T>>>, TableErr> {
+        self.records.get(key)
+    }
+
+    /// Iterates over the records in a range of keys, in key order. `..` is all of
+    /// them.
+    pub fn range(
+        &self,
+        keys: impl RangeBounds<<T::Key as Storable>::Input>,
+    ) -> Result<impl DoubleEndedIterator<Item = Result<RecordRow<'_, T>, TableErr>>, TableErr> {
+        self.records.range(keys)
+    }
+
+    /// Returns the number of records.
+    pub fn len(&self) -> Result<u64, TableErr> {
+        self.records.len()
     }
 
     /// Stores a new record. Fails if the key already has one, or if another

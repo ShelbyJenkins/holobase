@@ -30,9 +30,23 @@ mod table_example {
         humans.insert(id, human).unwrap();
         assert!(matches!(humans.insert(id, human), Err(TableErr::KeyExists)));
         assert!(humans.replace(id, human).unwrap());
+        // Copied out, because nothing can be written while a record is borrowed.
+        let stored = humans.get(id).unwrap().unwrap().to_owned().unwrap();
+        assert!(humans.replace(id, &stored).unwrap());
         assert!(humans.remove(id).unwrap().is_some());
         assert!(!humans.replace(id, human).unwrap());
         assert!(humans.remove(id).unwrap().is_none());
+    }
+
+    fn example_read_humans(read: &::redb::ReadTransaction) {
+        let humans = Humans::<1>.open(read).unwrap();
+        for row in humans.range(10..20).unwrap() {
+            let (id, _human) = row.unwrap();
+            assert!((10..20).contains(&id.view().unwrap()));
+        }
+        // All records, the last one first.
+        let all = humans.range(..).unwrap().rev().map(Result::unwrap);
+        assert_eq!(all.count() as u64, humans.len().unwrap());
     }
 }
 

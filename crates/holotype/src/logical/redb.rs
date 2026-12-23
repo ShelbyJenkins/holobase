@@ -1,5 +1,6 @@
 use super::*;
 use crate::identity::SchemaIdentity;
+use core::ops::{Bound, RangeBounds};
 
 /// redb sees every storable column as opaque bytes; the [`Storable`] impl
 /// does the rest.
@@ -61,6 +62,27 @@ impl<S: Orderable, I: SchemaIdentity<S>> ValueBytes<S, I> {
         table.insert(key, old.as_slice())?;
 
         Ok(false)
+    }
+
+    /// Encodes the ends of a range of keys and passes them to `read`.
+    pub(crate) fn with_range<R>(
+        keys: impl RangeBounds<S::Input>,
+        read: impl FnOnce((Bound<&[u8]>, Bound<&[u8]>)) -> R,
+    ) -> Result<R, CodecErr> {
+        let encode = |end| {
+            Ok::<_, CodecErr>(match end {
+                Bound::Included(key) => Bound::Included(Self::encode(key)?),
+                Bound::Excluded(key) => Bound::Excluded(Self::encode(key)?),
+                Bound::Unbounded => Bound::Unbounded,
+            })
+        };
+        let start = encode(keys.start_bound())?;
+        let end = encode(keys.end_bound())?;
+
+        Ok(read((
+            start.as_ref().map(AsRef::as_ref),
+            end.as_ref().map(AsRef::as_ref),
+        )))
     }
 }
 
