@@ -193,6 +193,20 @@ impl TableSpec {
         stored.starts_with(&record) && stored != self.physical_name
     }
 
+    /// Returns a declared index whose table is missing beside the stored record table.
+    pub(crate) fn missing_index(&self, stored: &[String]) -> Option<String> {
+        if !stored.iter().any(|name| name == self.physical_name) {
+            return None;
+        }
+
+        // The record table's name lists the declared ones: `[created:map,email:set]`.
+        let (_, declared) = self.physical_name.strip_suffix(']')?.split_once('[')?;
+        declared
+            .split_terminator(',')
+            .map(|index| format!("<{}>index:{index}", self.id.encode()))
+            .find(|index| !stored.contains(index))
+    }
+
     /// Gives the stored record table its declared name and deletes the indexes that
     /// are not declared.
     pub(crate) fn remove_other_indexes(

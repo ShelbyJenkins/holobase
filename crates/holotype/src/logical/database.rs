@@ -32,6 +32,8 @@ pub enum DatabaseErr {
         stored: String,
         declared: &'static str,
     },
+    #[error("the index table {index} is missing, opening with `reconcile` creates and fills it")]
+    IndexMissing { index: String },
     #[error(
         "records {:?} and {:?} of {table} have the same {}, so it cannot be unique",
         .keys[0], .keys[1], .field.encode()
@@ -135,7 +137,10 @@ impl Database {
     /// nothing does.
     pub fn reconcile(path: impl AsRef<Path>, tables: &[TableSpec]) -> Result<Self, DatabaseErr> {
         let opened = Self::open_existing(path.as_ref(), tables);
-        if !matches!(opened, Err(DatabaseErr::IndexesChanged { .. })) {
+        if !matches!(
+            opened,
+            Err(DatabaseErr::IndexesChanged { .. } | DatabaseErr::IndexMissing { .. })
+        ) {
             return opened;
         }
 
@@ -236,6 +241,9 @@ impl Database {
                     stored: name.clone(),
                     declared: table.physical_name,
                 });
+            }
+            if let Some(index) = table.missing_index(&stored) {
+                return Err(DatabaseErr::IndexMissing { index });
             }
             (table.open_write)(transaction).map_err(DatabaseErr::table)?;
         }
