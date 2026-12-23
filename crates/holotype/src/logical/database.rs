@@ -4,7 +4,11 @@
 //! Opens and creates database files, and starts the transactions that their
 //! tables are read and written in.
 
-use ::redb::{DatabaseError, ReadableDatabase, StorageError, backends::FileBackend};
+use super::TableSpec;
+use ::redb::{
+    DatabaseError, MultimapTableHandle, ReadOnlyDatabase, ReadableDatabase, ReadableTable,
+    StorageError, TableDefinition, TableError, TableHandle, backends::FileBackend,
+};
 use std::{fs::OpenOptions, io::ErrorKind, path::Path, sync::Arc};
 
 /// A database operation failure.
@@ -14,8 +18,19 @@ pub enum DatabaseErr {
     FileExists,
     #[error("the database file does not exist")]
     FileMissing,
+    #[error("the database file has tables but no holotype marker")]
+    FileForeign,
+    #[error("the database file has format {found} instead of {}", Database::FORMAT)]
+    FileFormat { found: u64 },
     #[error("the database is already open")]
     AlreadyOpen,
+    #[error("a stored table differs from its declaration: {message}")]
+    TableChanged { message: String },
+    #[error("{stored} is now declared as {declared}, opening with `reconcile` changes its indexes")]
+    IndexesChanged {
+        stored: String,
+        declared: &'static str,
+    },
     #[error("database operation {operation} failed: {message}")]
     Backend {
         operation: &'static str,
@@ -33,13 +48,23 @@ impl DatabaseErr {
 }
 
 /// An open database file.
+///
+/// It is opened with the list of all its tables. Those that the file does not have
+/// yet are created, and one that is stored with other types or indexes is an error.
+/// Stored tables that are not listed are left alone.
 pub struct Database {
     database: ::redb::Database,
 }
 
 impl Database {
+    /// Goes up when the encoding or order of values or the naming of tables changes,
+    /// because nothing else in a file shows that.
+    const FORMAT: u64 = 1;
+    /// Marks a file as ours. Its only row is the format.
+    const MARKER: TableDefinition<'static, (), u64> = TableDefinition::new("holotype");
+
     /// Creates a database in a new file.
-    pub fn create_new(path: impl AsRef<Path>) -> Result<Self, DatabaseErr> {
+    pub fn create_new(path: impl AsRef<Path>, tables: &[TableSpec]) -> Result<Self, DatabaseErr> {
         // redb opens a file that exists, so the new one is made here.
         let file = OpenOptions::new()
             .read(true)
@@ -51,32 +76,130 @@ impl Database {
                 _ => DatabaseErr::backend("create", error),
             })?;
 
-        Self::new(::redb::Database::builder().create_with_backend(FileBackend::new(file)))
+        Self::new(
+            ::redb::Database::builder().create_with_backend(FileBackend::new(file)),
+            tables,
+        )
     }
 
     /// Opens the database in an existing file.
-    pub fn open_existing(path: impl AsRef<Path>) -> Result<Self, DatabaseErr> {
+    pub fn open_existing(
+        path: impl AsRef<Path>,
+        tables: &[TableSpec],
+    ) -> Result<Self, DatabaseErr> {
+        Self::check_file(path.as_ref())?;
         match ::redb::Database::open(path) {
             Err(DatabaseError::Storage(StorageError::Io(error)))
                 if error.kind() == ErrorKind::NotFound =>
             {
                 Err(DatabaseErr::FileMissing)
             }
-            opened => Self::new(opened),
+            opened => Self::new(opened, tables),
         }
     }
 
     /// Opens the database in a file, or creates it if the file is missing.
-    pub fn open_or_create(path: impl AsRef<Path>) -> Result<Self, DatabaseErr> {
-        Self::new(::redb::Database::create(path))
+    pub fn open_or_create(
+        path: impl AsRef<Path>,
+        tables: &[TableSpec],
+    ) -> Result<Self, DatabaseErr> {
+        Self::check_file(path.as_ref())?;
+        Self::new(::redb::Database::create(path), tables)
     }
 
-    fn new(opened: Result<::redb::Database, DatabaseError>) -> Result<Self, DatabaseErr> {
-        match opened {
-            Ok(database) => Ok(Self { database }),
-            Err(DatabaseError::DatabaseAlreadyOpen) => Err(DatabaseErr::AlreadyOpen),
-            Err(error) => Err(DatabaseErr::backend("open", error)),
+    fn new(
+        opened: Result<::redb::Database, DatabaseError>,
+        tables: &[TableSpec],
+    ) -> Result<Self, DatabaseErr> {
+        let database = match opened {
+            Ok(database) => Self { database },
+            Err(DatabaseError::DatabaseAlreadyOpen) => return Err(DatabaseErr::AlreadyOpen),
+            Err(error) => return Err(DatabaseErr::backend("open", error)),
+        };
+        database.check_tables(tables)?;
+
+        Ok(database)
+    }
+
+    /// Refuses a file that is not ours while it is still unchanged, because redb
+    /// writes to every file that it opens for writing.
+    fn check_file(path: &Path) -> Result<(), DatabaseErr> {
+        match ReadOnlyDatabase::open(path) {
+            Ok(database) => Self::stored_tables(&database).map(drop),
+            // It is missing or empty, needs a repair before it can be read, or fails
+            // to open for writing too.
+            Err(_) => Ok(()),
         }
+    }
+
+    /// Returns the names of all stored tables, or fails if they are not ours.
+    fn stored_tables(database: &impl ReadableDatabase) -> Result<Vec<String>, DatabaseErr> {
+        let backend = |error| DatabaseErr::backend("open", error);
+        let read = database
+            .begin_read()
+            .map_err(|error| DatabaseErr::backend("open", error))?;
+        let tables = read.list_tables().map_err(backend)?;
+        let multimap_tables = read.list_multimap_tables().map_err(backend)?;
+        let stored: Vec<_> = tables
+            .map(|table| table.name().to_owned())
+            .chain(multimap_tables.map(|table| table.name().to_owned()))
+            .collect();
+        if stored.is_empty() {
+            return Ok(stored);
+        }
+
+        let format = match read.open_table(Self::MARKER) {
+            Ok(marker) => marker.get(()).map_err(backend)?.map(|row| row.value()),
+            Err(TableError::Storage(error)) => return Err(backend(error)),
+            Err(_) => None,
+        };
+        match format {
+            Some(Self::FORMAT) => Ok(stored),
+            Some(found) => Err(DatabaseErr::FileFormat { found }),
+            None => Err(DatabaseErr::FileForeign),
+        }
+    }
+
+    /// Compares the listed tables with the stored ones and creates those that are
+    /// missing.
+    fn check_tables(&self, tables: &[TableSpec]) -> Result<(), DatabaseErr> {
+        let backend = |error| DatabaseErr::backend("open", error);
+        let changed = |error| match error {
+            TableError::Storage(error) => backend(error),
+            error => DatabaseErr::TableChanged {
+                message: error.to_string(),
+            },
+        };
+        let stored = Self::stored_tables(&self.database)?;
+        let write = self.write()?;
+        let transaction = &write.transaction;
+        if stored.is_empty() {
+            let mut marker = transaction.open_table(Self::MARKER).map_err(changed)?;
+            marker.insert((), Self::FORMAT).map_err(backend)?;
+        }
+        for (at, table) in tables.iter().enumerate() {
+            assert!(
+                tables[..at].iter().all(|other| other.id != table.id),
+                "listed tables must not share a name and version"
+            );
+
+            if let Some(name) = stored.iter().find(|name| table.has_other_indexes(name)) {
+                return Err(DatabaseErr::IndexesChanged {
+                    stored: name.clone(),
+                    declared: table.physical_name,
+                });
+            }
+            (table.open_write)(transaction).map_err(changed)?;
+        }
+
+        // A commit waits for the disk, so there is none unless a table is new.
+        let tables_now = transaction.list_tables().map_err(backend)?.count();
+        let multimaps_now = transaction.list_multimap_tables().map_err(backend)?.count();
+        if tables_now + multimaps_now > stored.len() {
+            write.commit()?;
+        }
+
+        Ok(())
     }
 
     /// Starts a read transaction. It sees the database as it is now, whatever is

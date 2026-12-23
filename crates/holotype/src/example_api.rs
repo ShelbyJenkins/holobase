@@ -10,13 +10,18 @@ mod database_example {
     use super::{table_example::Humans, *};
 
     fn example_database(path: &std::path::Path, human: &Human) {
-        let missing = Database::open_existing(path);
+        let tables = [Humans::<1>::SPEC];
+        let missing = Database::open_existing(path, &tables);
         assert!(matches!(missing, Err(DatabaseErr::FileMissing)));
-        let database = Database::create_new(path).unwrap();
-        let second = Database::create_new(path);
+        let database = Database::create_new(path, &tables).unwrap();
+        let second = Database::create_new(path, &tables);
         assert!(matches!(second, Err(DatabaseErr::FileExists)));
-        let second = Database::open_or_create(path);
+        let second = Database::open_or_create(path, &tables);
         assert!(matches!(second, Err(DatabaseErr::AlreadyOpen)));
+
+        // The table is there before anything is written to it.
+        let read = database.read().unwrap();
+        assert_eq!(Humans::<1>.open(&read).unwrap().len().unwrap(), 0);
 
         let write = database.write().unwrap();
         let mut humans = Humans::<1>.open_write(&write).unwrap();
@@ -190,8 +195,10 @@ mod tables_as_fields_example {
     pub struct AppDatabase(Database);
 
     impl AppDatabase {
+        const TABLES: &'static [TableSpec] = &[Humans::<1>::SPEC, HumansIndexed::<1>::SPEC];
+
         pub fn open_or_create(path: impl AsRef<std::path::Path>) -> Result<Self, DatabaseErr> {
-            Database::open_or_create(path).map(Self)
+            Database::open_or_create(path, Self::TABLES).map(Self)
         }
 
         pub fn read(&self) -> Result<AppRead, DatabaseErr> {

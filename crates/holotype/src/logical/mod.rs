@@ -52,7 +52,7 @@ pub use database::{Database, DatabaseErr, ReadTransaction, WriteTransaction};
 pub use table::{
     Index, IndexReader, IndexSpec, IndexedRecordTable, IndexedRecordWriter, MultimapIndex,
     MultimapIndexReader, MultimapValues, OwnedRow, QueryErr, RecordReader, RecordRow, RecordTable,
-    RecordWriter, TableErr, UnindexedRecordTable,
+    RecordWriter, TableErr, TableSpec, UnindexedRecordTable,
 };
 
 // ------------------------------------------------------------------------- //
