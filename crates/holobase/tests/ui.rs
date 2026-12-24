@@ -7,10 +7,12 @@ use std::{
 const FAIL_CASES: &[(&str, usize)] = &[
     ("fail_helper_syntax", 10),
     ("fail_macro_modes", 3),
-    ("fail_unsupported_shapes", 14),
+    ("fail_unsupported_shapes", 16),
     ("fail_clean_item", 1),
     ("fail_unsupported_item", 1),
     ("fail_newtype_shapes", 8),
+    ("fail_table_syntax", 5),
+    ("fail_table_twice", 1),
 ];
 
 #[test]

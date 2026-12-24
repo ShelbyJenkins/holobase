@@ -103,6 +103,29 @@ mod raw_custom_rkyv {
     }
 }
 
+mod hidden_field_type {
+    use super::holobase;
+
+    #[holobase]
+    struct Tag {
+        value: u64,
+    }
+
+    #[holobase]
+    enum Hiding {
+        Value(Tag),
+    }
+}
+
+mod hidden_enum {
+    use super::holobase;
+
+    #[holobase]
+    enum ArchivedTag {
+        Value(u64),
+    }
+}
+
 mod packed_named {
     use super::holobase;
 

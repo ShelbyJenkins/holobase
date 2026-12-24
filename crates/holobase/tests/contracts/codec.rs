@@ -35,6 +35,22 @@ struct F64ArchiveRoot {
     value: f64,
 }
 
+#[holobase]
+struct StoredRecord {
+    id: u32,
+    short: String,
+    long: String,
+    numbers: Vec<u16>,
+    #[holobase(payload)]
+    choice: StoredChoice,
+}
+
+#[holobase]
+enum StoredChoice {
+    Nothing,
+    Amount(u16, i32),
+}
+
 fn assert_view_rejected<S: Storable>(bytes: &[u8]) {
     let error = S::view(bytes)
         .err()
@@ -189,5 +205,40 @@ fn fixed_width_nonzero_roots_enforce_the_codec_contract() {
         i128::MIN,
         -0x0012_3456_789a_bcde_ffed_cba9_8765_4321,
         i128::MAX
+    );
+}
+
+/// Every file has these bytes. If they change, `Database::FORMAT` has to go up.
+#[test]
+fn stored_bytes_are_exact() {
+    let value = (
+        258,
+        Some("a".to_owned()),
+        vec!["bc".to_owned(), String::new()],
+    );
+    assert_eq!(
+        <(u16, Option<String>, Vec<String>)>::bytes(&value).unwrap(),
+        [2, 1, 2, 1, b'a', 4, 2, b'b', b'c', 0],
+    );
+
+    let record = StoredRecord {
+        id: 258,
+        short: "short".to_owned(),
+        long: "more than eight".to_owned(),
+        numbers: vec![1, 2],
+        choice: StoredChoice::Amount(3, -2),
+    };
+    assert_eq!(
+        StoredRecord::bytes(&record).unwrap().as_ref(),
+        [
+            b"more than eight".as_slice(),
+            &[1, 0, 2, 0],
+            &[2, 1, 0, 0],
+            b"short\xFF\xFF\xFF",
+            &[143, 0, 0, 0, 225, 255, 255, 255],
+            &[232, 255, 255, 255, 2, 0, 0, 0],
+            &[1, 3, 0, 254, 255, 255, 255],
+        ]
+        .concat(),
     );
 }

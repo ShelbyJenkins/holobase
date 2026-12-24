@@ -12,11 +12,30 @@ use core::{
         NonZeroU32, NonZeroU64, NonZeroU128,
     },
 };
-use holobase::holobase;
+use holobase::{database, holobase, record_table};
 
 #[holobase]
 struct Parent {
     id: u64,
+}
+
+record_table!(
+    /// A comment on a table.
+    u64, Parent, R, 1,
+    indexes(
+        /// A comment on an index.
+        unique id,
+    ),
+);
+record_table!(u64, Parent, E, 1);
+
+database! {
+    /// A comment on a database, whose tables have the names of type parameters.
+    CommentedDatabase {
+        /// A comment on its table.
+        r: R<1>,
+        e: E<1>,
+    }
 }
 
 mod domain {
@@ -129,6 +148,17 @@ impl AssociatedLength for ConstSelfMarker {
 #[holobase]
 enum Archived {
     Value(u64),
+}
+
+/// rkyv's code for an enum has these names too.
+#[holobase]
+enum Tag {
+    Value(u64),
+}
+
+#[holobase]
+enum VariantA {
+    A(self::Tag),
 }
 
 fn function_local_types_compile() {

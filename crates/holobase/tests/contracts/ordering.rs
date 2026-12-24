@@ -3,7 +3,7 @@
 //!
 //! Exercises generated comparison behavior from a downstream crate.
 
-use core::cmp::Ordering;
+use core::{cmp::Ordering, marker::PhantomData, num::NonZero};
 use holobase::{holobase, logical::Orderable};
 
 #[holobase]
@@ -26,6 +26,10 @@ struct FloatFields {
     single: f32,
     double: f64,
 }
+
+#[holobase(newtype)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Newtype(u16);
 
 /// Compares the stored bytes like redb does. Comparing the views must agree.
 fn compare<T: Orderable>(left: &T, right: &T) -> Ordering {
@@ -187,5 +191,86 @@ fn float_roots_and_archived_fields_follow_total_cmp() {
                 expected
             );
         }
+    }
+}
+
+/// Compares every pair of the values, alone and as fields.
+macro_rules! assert_ordered_like_rust {
+    ($($type:ty: $values:expr,)*) => {$({
+        #[holobase]
+        #[derive(PartialEq, Eq, PartialOrd, Ord)]
+        struct Inner {
+            value: $type,
+        }
+
+        #[holobase]
+        #[derive(PartialEq, Eq, PartialOrd, Ord)]
+        struct Outer {
+            inner: Inner,
+            value: $type,
+        }
+
+        let values = Vec::<$type>::from_iter($values);
+        let mut records = Vec::new();
+        for left in &values {
+            for right in &values {
+                assert_eq!(compare(left, right), left.cmp(right), stringify!($type));
+                records.push(Outer {
+                    inner: Inner { value: left.clone() },
+                    value: right.clone(),
+                });
+            }
+        }
+        for left in &records {
+            for right in &records {
+                assert_eq!(compare(left, right), left.cmp(right), stringify!($type));
+            }
+        }
+    })*};
+}
+
+/// Compares numbers whose bytes are in another order than the numbers.
+macro_rules! assert_numbers_are_ordered {
+    ($($number:ident)*) => {$(
+        let numbers = [
+            <$number>::MIN,
+            -1_i8 as $number,
+            0,
+            1,
+            256_u16 as $number,
+            <$number>::MAX,
+        ];
+        assert_ordered_like_rust! {
+            $number: numbers,
+            NonZero<$number>: numbers.into_iter().filter_map(NonZero::new),
+        }
+    )*};
+}
+
+#[test]
+fn types_are_ordered_like_their_rust_values() {
+    assert_numbers_are_ordered!(u8 u16 u32 u64 u128 i8 i16 i32 i64 i128);
+
+    let text = String::from;
+    assert_ordered_like_rust! {
+        bool: [false, true],
+        char: ['\0', 'a', 'é', '😀'],
+        String: ["", "\0", "a", "aa", "b", "é", "😀"].map(text),
+        (): [()],
+        PhantomData<u8>: [PhantomData],
+        Newtype: [1, 256].map(Newtype),
+        Box<i16>: [-1, 1, 256].map(Box::new),
+        Option<i16>: [None, Some(-1), Some(1), Some(256)],
+        Option<Option<bool>>: [None, Some(None), Some(Some(false)), Some(Some(true))],
+        Result<i16, String>: [Ok(-1), Ok(1), Ok(256), Err(text("")), Err(text("a"))],
+        [i16; 2]: [[-1, 1], [1, -1], [1, 256], [256, 1]],
+        [String; 2]: [["", "b"], ["aa", "a"], ["b", ""]].map(|texts| texts.map(text)),
+        Vec<u8>: [vec![], vec![0], vec![0, 0], vec![1]],
+        Vec<String>: [vec![], vec![""], vec!["aa"], vec!["aa", ""], vec!["b"]]
+            .map(|texts| texts.into_iter().map(text).collect()),
+        Vec<Vec<i16>>: [vec![], vec![vec![]], vec![vec![-1, 1]], vec![vec![1]], vec![vec![256]]],
+        (i16,): [(-1,), (1,), (256,)],
+        (String, i16): [("", 256), ("aa", -1), ("aa", 1), ("b", -1)].map(|(a, b)| (text(a), b)),
+        (Option<u8>, char, bool): [(None, 'b', true), (Some(0), 'a', true), (Some(0), 'b', false)],
     }
 }

@@ -430,3 +430,192 @@ impl<T> Drop for CatchDrop<T> {
         let _ = CodecErr::catch(|| drop(self.0.take()));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! Only this module can use a disk that fails, because a database is opened by
+    //! its path.
+
+    use super::*;
+    use crate::{
+        holobase,
+        logical::{IndexedRecordTable, QueryErr},
+        record_table,
+    };
+    use ::redb::{BackendError, StorageBackend, backends::InMemoryBackend};
+    use core::sync::atomic::AtomicUsize;
+
+    #[holobase]
+    struct Human {
+        email: String,
+        created: u64,
+    }
+
+    impl Human {
+        /// Every field has the order of the ids, and only a few humans fit in a page.
+        fn new(id: u64) -> Self {
+            Self {
+                email: format!("{id:01000}@x"),
+                created: id / 3,
+            }
+        }
+    }
+
+    record_table!(u64, Human, Humans, 1, indexes(unique email, many created));
+
+    /// A disk in memory. One of its operations can fail, and those after it work.
+    #[derive(Debug, Clone)]
+    struct Disk {
+        bytes: Arc<InMemoryBackend>,
+        operations_until_failure: Arc<AtomicUsize>,
+    }
+
+    impl Disk {
+        const PAGE: usize = 4096;
+
+        /// Makes a disk that has the humans 0 to 9.
+        fn new() -> Self {
+            let disk = Self {
+                bytes: Arc::new(InMemoryBackend::new()),
+                operations_until_failure: Arc::new(AtomicUsize::new(usize::MAX)),
+            };
+            let database = disk.open().unwrap();
+            let write = database.write().unwrap();
+            let mut humans = Humans::<1>.open_write(&write).unwrap();
+            for id in 0..10 {
+                humans.insert(&id, &Human::new(id)).unwrap();
+            }
+            drop(humans);
+            write.commit().unwrap();
+
+            disk
+        }
+
+        /// Opens the database without a cache, so it reads everything from the disk.
+        fn open(&self) -> Result<Database, DatabaseErr> {
+            let opened = CodecErr::catch(|| {
+                ::redb::Database::builder()
+                    .set_cache_size(0)
+                    .create_with_backend(self.clone())
+            })?;
+
+            Database::new(opened, &[Humans::<1>::SPEC])
+        }
+
+        fn step(&self) -> Result<(), BackendError> {
+            match self
+                .operations_until_failure
+                .fetch_sub(1, Ordering::Relaxed)
+            {
+                0 => Err(std::io::Error::other("the disk failed").into()),
+                _ => Ok(()),
+            }
+        }
+    }
+
+    impl StorageBackend for Disk {
+        fn len(&self) -> Result<u64, BackendError> {
+            self.step()?;
+            self.bytes.len()
+        }
+
+        fn read(&self, offset: u64, out: &mut [u8]) -> Result<(), BackendError> {
+            self.step()?;
+            self.bytes.read(offset, out)
+        }
+
+        fn set_len(&self, len: u64) -> Result<(), BackendError> {
+            self.step()?;
+            self.bytes.set_len(len)
+        }
+
+        fn sync_data(&self) -> Result<(), BackendError> {
+            self.step()?;
+            self.bytes.sync_data()
+        }
+
+        fn write(&self, offset: u64, data: &[u8]) -> Result<(), BackendError> {
+            self.step()?;
+            self.bytes.write(offset, data)
+        }
+    }
+
+    /// Reads the ids of all humans by each index and skips errors, so it only ends if
+    /// a range does.
+    fn read(database: &Database) -> Result<[Vec<u64>; 2], QueryErr> {
+        let humans = HumansReader::<1>::new(&database.read()?);
+        let by_email = humans.email().range(..)?.flatten();
+        let by_created = humans.created().range(..)?.flatten();
+
+        Ok([
+            by_email.flat_map(|(id, _)| id.to_owned()).collect(),
+            by_created.flat_map(|(id, _)| id.to_owned()).collect(),
+        ])
+    }
+
+    /// Replaces the humans 0 to 9 by 10 to 19, and goes on after an error.
+    fn change(database: &Database) -> Result<(), DatabaseErr> {
+        let write = database.write()?;
+        let mut has_failed = false;
+        if let Ok(mut humans) = Humans::<1>.open_write(&write) {
+            for id in 0..10 {
+                has_failed |= humans.remove(&id).is_err();
+                has_failed |= humans.insert(&(id + 10), &Human::new(id + 10)).is_err();
+            }
+        }
+        let committed = write.commit();
+        if has_failed {
+            assert!(matches!(committed, Err(DatabaseErr::WriteFailed)));
+        }
+
+        committed
+    }
+
+    #[test]
+    fn a_failing_disk_never_stores_half_a_write() {
+        for operations in (0..).step_by(5) {
+            let disk = Disk::new();
+            let until_failure = &disk.operations_until_failure;
+            until_failure.store(operations, Ordering::Relaxed);
+            let changed = disk.open().and_then(|database| {
+                let _ = read(&database);
+                change(&database)
+            });
+            let has_failed = until_failure.swap(usize::MAX, Ordering::Relaxed) > operations;
+
+            let [by_email, by_created] = read(&disk.open().unwrap()).unwrap();
+            assert_eq!(by_email, by_created);
+            if by_email.iter().copied().ne(10..20) {
+                assert!(changed.is_err() && by_email.into_iter().eq(0..10));
+            }
+            if !has_failed {
+                return;
+            }
+        }
+    }
+
+    /// redb itself panics at many damaged pages, also when it undoes a write or closes.
+    #[test]
+    fn a_damaged_page_never_causes_a_panic() {
+        let use_everything = |database: Database| {
+            let _ = read(&database);
+            let _ = change(&database);
+            // redb panics here after a commit that panicked.
+            let _ = database.write();
+        };
+        // The number 1 also marks a leaf page, so redb goes on reading.
+        let damage = [1; Disk::PAGE];
+        for offset in (0..Disk::new().bytes.len().unwrap()).step_by(Disk::PAGE) {
+            let disk = Disk::new();
+            let database = disk.open().unwrap();
+            disk.bytes.write(offset, &damage).unwrap();
+            use_everything(database);
+
+            let disk = Disk::new();
+            disk.bytes.write(offset, &damage).unwrap();
+            if let Ok(database) = disk.open() {
+                use_everything(database);
+            }
+        }
+    }
+}
