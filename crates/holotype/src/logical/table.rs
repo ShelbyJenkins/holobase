@@ -494,29 +494,51 @@ impl<T: RecordTable> RecordReader<T> {
             ValueBytes::<T::Key, TableKeyIdentity<T>>::with_range(keys, |keys| table.range(keys))?
                 .map_err(backend)?;
 
-        Ok(Steps(Some(rows.map(move |row| {
+        Ok(Steps::new(rows.map(move |row| {
             let (key, record) = row.map_err(backend)?;
 
             Ok((KeyAccess::new(key), StorableAccess::new(record)))
-        }))))
+        })))
     }
 }
 
 /// The rows of a range, or the members of an index entry. A step that panics at
-/// damaged data returns an error instead, and is the last one.
-struct Steps<Rows>(Option<Rows>);
+/// damaged data returns an error instead. The first error is the last step, because
+/// redb would go on returning errors forever.
+struct Steps<Rows> {
+    rows: Rows,
+    failed: bool,
+}
 
 impl<Rows> Steps<Rows> {
+    fn new(rows: Rows) -> Self {
+        Self {
+            rows,
+            failed: false,
+        }
+    }
+
     #[inline]
     fn step<Row, Error: From<CodecErr>>(
         &mut self,
         step: impl FnOnce(&mut Rows) -> Option<Result<Row, Error>>,
     ) -> Option<Result<Row, Error>> {
-        let rows = self.0.as_mut()?;
+        if self.failed {
+            return None;
+        }
 
         // `CodecErr::catch` would copy every row once more.
-        catch_unwind(AssertUnwindSafe(|| step(rows))).unwrap_or_else(|panic| {
-            self.0 = None;
+        catch_unwind(AssertUnwindSafe(|| {
+            let row = step(&mut self.rows);
+            // Checking the row after the call would copy it too.
+            if let Some(Err(_)) = row {
+                self.failed = true;
+            }
+
+            row
+        }))
+        .unwrap_or_else(|panic| {
+            self.failed = true;
 
             Some(Err(CodecErr::from_panic(panic).into()))
         })
@@ -985,11 +1007,14 @@ where
         let entries =
             IndexKey::<T, Name>::with_range(keys, |keys| table.range(keys))?.map_err(backend)?;
 
-        Ok(Steps(Some(entries.map(move |entry| {
+        let keys = Steps::new(entries.map(move |entry| {
             let (_, key) = entry.map_err(backend)?;
 
-            records.indexed(KeyAccess::new(key))
-        }))))
+            Ok::<_, QueryErr>(KeyAccess::new(key))
+        }));
+
+        // A record that cannot be read does not end the range.
+        Ok(keys.map(|key| records.indexed(key?)))
     }
 }
 
@@ -1078,7 +1103,7 @@ where
             .map_err(|error| QueryErr::backend("index get", error))?;
 
         Ok(MultimapValues {
-            members: Steps(Some(members)),
+            members: Steps::new(members),
         })
     }
 
@@ -1124,13 +1149,13 @@ where
         let table = self.index.table(&records.read)?;
         let entries =
             IndexKey::<T, Name>::with_range(keys, |keys| table.range(keys))?.map_err(backend)?;
-        let entries = Steps(Some(entries.map(move |entry| {
+        let entries = Steps::new(entries.map(move |entry| {
             let (_, members) = entry.map_err(backend)?;
 
             Ok(MultimapValues {
-                members: Steps(Some(members)),
+                members: Steps::new(members),
             })
-        })));
+        }));
         let keys = entries.flat_map(|entry| {
             let (members, error) = match entry {
                 Ok(members) => (Some(members), None),
