@@ -20,8 +20,8 @@ mod record_table;
 
 use proc_macro::TokenStream;
 use proc_macro_crate::{FoundCrate, crate_name};
-use proc_macro2::TokenStream as TokenStream2;
-use quote::{format_ident, quote, quote_spanned};
+use proc_macro2::{TokenStream as TokenStream2, TokenTree};
+use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::{
     Data, DataEnum, DeriveInput, Error, Fields, Ident, Token, Type, ext::IdentExt, parse::Parser,
     parse_macro_input, punctuated::Punctuated, spanned::Spanned,
@@ -392,6 +392,11 @@ impl ResolvedOrdering {
         match &mut input.data {
             Data::Struct(data) => Ok(Self::Struct(ResolvedGroup::fields(&mut data.fields)?)),
             Data::Enum(data) => {
+                let hidden = hidden_names(data);
+                // Only names like `ArchivedTag` can hide the enum itself.
+                if input.ident.to_string().starts_with("Archived") {
+                    reject_hidden(&input.ident, &hidden, "rename it")?;
+                }
                 for variant in &data.variants {
                     reject_helpers(
                         &variant.attrs,
@@ -403,6 +408,7 @@ impl ResolvedOrdering {
                             "a variant's fields take no helper; for a payload, let the variant \
                              hold a `#[holobase]` struct",
                         )?;
+                        reject_hidden_types(field.ty.to_token_stream(), &hidden)?;
                     }
                 }
                 Ok(Self::Enum)
@@ -423,6 +429,48 @@ fn reject_helpers(attributes: &[syn::Attribute], message: &'static str) -> Resul
     Ok(())
 }
 
+/// The types that rkyv's code for an enum has too. There they hide the user's.
+fn hidden_names(data: &DataEnum) -> Vec<Ident> {
+    let mut names = ["Tag", "Discriminant", "ArchivedTag"]
+        .map(|name| format_ident!("{name}"))
+        .to_vec();
+    for variant in &data.variants {
+        if !matches!(variant.fields, Fields::Unit) {
+            names.push(format_ident!("Variant{}", variant.ident));
+            names.push(format_ident!("ArchivedVariant{}", variant.ident));
+        }
+    }
+
+    names
+}
+
+fn reject_hidden_types(tokens: TokenStream2, hidden: &[Ident]) -> Result<(), Error> {
+    let mut after_colon = false;
+    for token in tokens {
+        match &token {
+            TokenTree::Group(group) => reject_hidden_types(group.stream(), hidden)?,
+            TokenTree::Ident(name) if !after_colon => {
+                reject_hidden(name, hidden, &format!("write `self::{name}`"))?;
+            }
+            _ => {}
+        }
+        after_colon = matches!(&token, TokenTree::Punct(punct) if punct.as_char() == ':');
+    }
+
+    Ok(())
+}
+
+fn reject_hidden(name: &Ident, hidden: &[Ident], advice: &str) -> Result<(), Error> {
+    if hidden.contains(name) {
+        return Err(Error::new_spanned(
+            name,
+            format!("rkyv's code for an enum has its own `{name}`, which hides this one; {advice}"),
+        ));
+    }
+
+    Ok(())
+}
+
 // ------------------------------------------------------------------------- //
 // Top-level expansions
 // ------------------------------------------------------------------------- //
@@ -436,6 +484,7 @@ fn expand_structural(
     reject_undescribed_shape(input)?;
 
     let name = &input.ident;
+    let vis = &input.vis;
     let item = input;
     let rkyv = rkyv_path(runtime);
     let schema = logical_schema_tokens(input, ordering, runtime)?;
@@ -443,10 +492,26 @@ fn expand_structural(
     let orderable = expand_orderable_impl(input, ordering, runtime)?;
     let storable = expand_storable_impl(input, runtime);
 
+    // The archived type of an enum named `Tag` would be hidden, so it gets another name.
+    let archived = format_ident!("Archived{}", name);
+    let other_name = format_ident!("{archived}Enum");
+    let is_hidden =
+        matches!(&input.data, Data::Enum(data) if hidden_names(data).contains(&archived));
+    let rename = is_hidden.then(|| quote!(#[rkyv(archived = #other_name)]));
+    let alias = is_hidden.then(|| {
+        quote! {
+            /// The archived enum.
+            #vis type #archived = #other_name;
+        }
+    });
+
     Ok(quote! {
         #[derive(#rkyv::Archive, #rkyv::Serialize, #rkyv::Deserialize)]
         #[rkyv(crate = #rkyv)]
+        #rename
         #item
+
+        #alias
 
         impl #runtime::__private::Sealed for #name {}
 
