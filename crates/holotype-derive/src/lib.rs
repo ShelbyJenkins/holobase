@@ -56,10 +56,6 @@ pub fn holotype(args: TokenStream, item: TokenStream) -> TokenStream {
     let expansion = match mode {
         Mode::Structural => ResolvedOrdering::take(&mut expanded_input)
             .and_then(|ordering| expand_structural(&expanded_input, &ordering, &runtime)),
-        Mode::Admitted => Err(Error::new(
-            proc_macro2::Span::call_site(),
-            "`#[holotype(admitted)]` is gone; a type inside a record takes plain `#[holotype]`",
-        )),
         Mode::Newtype => expand_newtype(&expanded_input, &runtime),
     };
 
@@ -124,7 +120,6 @@ pub fn derive_rkyv_admitted(input: TokenStream) -> TokenStream {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Structural,
-    Admitted,
     Newtype,
 }
 
@@ -132,7 +127,6 @@ impl Mode {
     fn name(self) -> &'static str {
         match self {
             Self::Structural => "structural",
-            Self::Admitted => "admitted",
             Self::Newtype => "newtype",
         }
     }
@@ -164,7 +158,6 @@ fn parse_mode(args: TokenStream2) -> Result<Mode, Error> {
 
         let mode = match identifier.unraw().to_string().as_str() {
             "structural" => Mode::Structural,
-            "admitted" => Mode::Admitted,
             "newtype" => Mode::Newtype,
             _ => {
                 return Err(Error::new_spanned(
