@@ -645,9 +645,10 @@ impl<'write, T: RecordTable> RecordWriter<'write, T> {
         let record = ValueBytes::<T::Record, TableRecordIdentity<T>>::encode(record)?;
         let write = self.write;
         let table = self.table_mut()?;
-        let stored = write
-            .attempt(|| ValueBytes::insert_new(table, key.as_ref(), record.as_ref()))?
-            .map_err(|error| TableErr::backend("record insert", error))?;
+        let stored = write.attempt(|| {
+            ValueBytes::insert_new(table, key.as_ref(), record.as_ref())
+                .map_err(|error| TableErr::backend("record insert", error))
+        })?;
 
         if stored {
             Ok(())
@@ -679,7 +680,7 @@ impl<'write, T: RecordTable> RecordWriter<'write, T> {
                 .map_err(|error| TableErr::backend("record replace", error))?;
 
             Ok(true)
-        })?
+        })
     }
 
     /// Removes a key's record and returns it, or `None` if it has none.
@@ -690,9 +691,11 @@ impl<'write, T: RecordTable> RecordWriter<'write, T> {
         let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
         let write = self.write;
         let table = self.table_mut()?;
-        let old = write
-            .attempt(|| table.remove(key.as_ref()))?
-            .map_err(|error| TableErr::backend("record remove", error))?;
+        let old = write.attempt(|| {
+            table
+                .remove(key.as_ref())
+                .map_err(|error| TableErr::backend("record remove", error))
+        })?;
 
         Ok(old.map(StorableAccess::new))
     }
@@ -783,7 +786,7 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
             }
 
             Ok(())
-        })?
+        })
     }
 
     /// Replaces a key's record. Stores nothing and returns `false` if it has
@@ -810,15 +813,12 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
 
             let old = Self::archived(current.value())?;
             Self::update_indexes(&mut self.indexes, key.as_ref(), Some(old), Some(new))?;
-            if let Err(error) = current.insert(record.as_ref()) {
-                // The indexes have changed, so they go back.
-                let old = Self::archived(current.value())?;
-                Self::update_indexes(&mut self.indexes, key.as_ref(), Some(new), Some(old))?;
-                return Err(TableErr::backend("record replace", error));
-            }
+            current
+                .insert(record.as_ref())
+                .map_err(|error| TableErr::backend("record replace", error))?;
 
             Ok(true)
-        })?
+        })
     }
 
     /// Removes a key's record and returns it, or `None` if it has none.
@@ -855,7 +855,7 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
                 .map_err(|error| TableErr::backend("record remove", error))?;
 
             Ok(old.map(StorableAccess::new))
-        })?
+        })
     }
 
     fn archived(record: &[u8]) -> Result<&::rkyv::Archived<T::Record>, CodecErr> {

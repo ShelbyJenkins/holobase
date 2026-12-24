@@ -4,7 +4,7 @@
 //! Opens and creates database files, and starts the transactions that their
 //! tables are read and written in.
 
-use super::{CodecErr, TableSpec};
+use super::{CodecErr, TableErr, TableSpec};
 use crate::identity::Ident;
 use ::redb::{
     DatabaseError, MultimapTableHandle, ReadOnlyDatabase, ReadableDatabase, ReadableTable,
@@ -45,8 +45,8 @@ pub enum DatabaseErr {
         /// The keys of both records as they are stored. `Storable::view` reads them.
         keys: Box<[Vec<u8>; 2]>,
     },
-    #[error("nothing was stored: a write of this transaction met damaged data")]
-    Damaged,
+    #[error("nothing was stored: an earlier write of this transaction failed")]
+    WriteFailed,
     #[error(transparent)]
     Codec(#[from] CodecErr),
     #[error("database operation {operation} failed: {message}")]
@@ -304,17 +304,25 @@ pub struct WriteTransaction {
 }
 
 impl WriteTransaction {
-    /// Makes one write. Damaged data can stop it half way, so nothing can be
-    /// committed after that.
-    pub(crate) fn attempt<R>(&self, write: impl FnOnce() -> R) -> Result<R, CodecErr> {
-        CodecErr::catch(write).inspect_err(|_| self.damaged.store(true, Ordering::Relaxed))
+    /// Makes one write. Damaged data or an error of redb can stop it half way, so
+    /// nothing can be committed after that.
+    pub(crate) fn attempt<R>(
+        &self,
+        write: impl FnOnce() -> Result<R, TableErr>,
+    ) -> Result<R, TableErr> {
+        let written = CodecErr::catch(write);
+        if matches!(written, Err(_) | Ok(Err(TableErr::Backend { .. }))) {
+            self.damaged.store(true, Ordering::Relaxed);
+        }
+
+        written?
     }
 
     /// Stores all of the changes or none. After an error it can be either, and the
     /// database may have to be opened again before the next write.
     pub fn commit(self) -> Result<(), DatabaseErr> {
         if self.damaged.into_inner() {
-            return Err(DatabaseErr::Damaged);
+            return Err(DatabaseErr::WriteFailed);
         }
 
         CodecErr::catch(|| self.transaction.commit())?
