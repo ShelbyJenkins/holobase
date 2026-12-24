@@ -4,11 +4,10 @@ extern crate self as holotype;
 
 pub use holotype_derive::{RkyvAdmitted, database, holotype, record_table};
 
+pub mod example_api;
 pub mod identity;
 pub mod logical;
 pub mod schema;
-// pub mod map_catalog;
-pub mod example_api;
 
 /// Implementation support for generated storage contracts.
 ///
@@ -42,39 +41,11 @@ use tstr::TS;
 //     pub use tstr;
 // }
 
-#[derive(Debug)]
-enum RecordKind {
-    UnindexedSet,
-    IndexedSet,
-    Map,
-}
+enum RecordKind {}
 
 impl RecordKind {
     const UNINDEXED_SET: &'static str = "unindexed_set";
     const INDEXED_SET: &'static str = "indexed_set";
-    const MAP: &'static str = "map";
-
-    fn decode(record_str: &str) -> Option<Self> {
-        if record_str == Self::UNINDEXED_SET {
-            Some(Self::UnindexedSet)
-        } else if record_str == Self::INDEXED_SET {
-            Some(Self::IndexedSet)
-        } else if record_str == Self::MAP {
-            Some(Self::Map)
-        } else {
-            None
-        }
-    }
-}
-
-impl core::fmt::Display for RecordKind {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            RecordKind::UnindexedSet => write!(f, "{}", Self::UNINDEXED_SET),
-            RecordKind::IndexedSet => write!(f, "{}", Self::INDEXED_SET),
-            RecordKind::Map => write!(f, "{}", Self::MAP),
-        }
-    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -86,23 +57,4 @@ pub enum MapKind {
 impl MapKind {
     const SET: &'static str = "set";
     const MAP: &'static str = "map";
-
-    fn decode(index_str: &str) -> Option<Self> {
-        if index_str == Self::SET {
-            Some(Self::Set)
-        } else if index_str == Self::MAP {
-            Some(Self::Map)
-        } else {
-            None
-        }
-    }
-}
-
-impl core::fmt::Display for MapKind {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            MapKind::Set => write!(f, "{}", Self::SET),
-            MapKind::Map => write!(f, "{}", Self::MAP),
-        }
-    }
 }

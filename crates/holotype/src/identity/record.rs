@@ -1,14 +1,5 @@
 #[derive(Debug, thiserror::Error)]
 pub enum RecordIdErr {
-    #[error("record_id_str cannot be empty")]
-    Empty,
-
-    #[error(
-        "record_id_str is missing the '{}' separator between name and version",
-        RecordIdentifier::SEPARATOR
-    )]
-    MissingSeparator,
-
     #[error("invalid record name: {0}")]
     RecordName(#[from] RecordNameErr),
 
@@ -30,14 +21,6 @@ const_format::impl_fmt! {
         formatter: &mut const_format::Formatter<'_>,
     ) -> Result<(), const_format::Error> {
         match self {
-            Self::Empty => {
-                formatter.write_str("record_id_str cannot be empty")
-            }
-            Self::MissingSeparator => const_format::writec!(
-                formatter,
-                "record_id_str is missing the '{}' separator between name and version",
-                RecordIdentifier::SEPARATOR,
-            ),
             Self::RecordName(error) => {
                 match formatter.write_str("invalid record name: ") {
                     Ok(()) => error.const_display_fmt(formatter),
@@ -162,24 +145,6 @@ impl<'a> RecordIdentifier<'a> {
             Ok(id) => id,
             Err(_) => panic!("encoded record identifier is not valid UTF-8"),
         }
-    }
-
-    /// Decodes a record identifier from its `{name}:{version}` manifest.
-    ///
-    /// The resulting identifier borrows its name from `id_str`.
-    pub fn decode(id_str: &'a str) -> Result<Self, RecordIdErr> {
-        if id_str.is_empty() {
-            return Err(RecordIdErr::Empty);
-        }
-
-        let Some((name, version)) = id_str.split_once(Self::SEPARATOR) else {
-            return Err(RecordIdErr::MissingSeparator);
-        };
-
-        let name = RecordName::try_new(name)?;
-        let version = RecordVersion::decode(version)?;
-
-        Self::try_from_validated(name, version)
     }
 }
 

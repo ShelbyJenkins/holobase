@@ -130,10 +130,6 @@ impl<'a> Ident<'a> {
         self.value
     }
 
-    pub const fn decode(ident_str: &'a str) -> Result<Self, IdentErr> {
-        Self::try_new(ident_str)
-    }
-
     /// Rejects a name that a persistent schema id could not be read back from.
     ///
     /// [`try_new`](Self::try_new) bounds a name so it fits a table name. This
