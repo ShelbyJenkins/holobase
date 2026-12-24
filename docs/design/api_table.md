@@ -1,4 +1,4 @@
-Holotype record tables and indexes
+Holobase record tables and indexes
 
 # Scope and vocabulary
 
@@ -16,15 +16,15 @@ They are constructed and validated during const evaluation and own physical nami
 # Record fields and selectors
 
 ```rust
-#[holotype]
+#[holobase]
 struct Human {
-    #[holotype(unique, 3)]
+    #[holobase(unique, 3)]
     email: String,
-    #[holotype(many, 1)]
+    #[holobase(many, 1)]
     created: u64,
-    #[holotype(many, 2)]
+    #[holobase(many, 2)]
     updated: u64,
-    #[holotype(payload)]
+    #[holobase(payload)]
     photo: Vec<u8>
 }
 ```

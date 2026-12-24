@@ -1,4 +1,4 @@
-# Holotype
+# Holobase
 
 Pending documentation tasks
 
