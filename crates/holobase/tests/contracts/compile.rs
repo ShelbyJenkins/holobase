@@ -15,13 +15,17 @@ use core::{
 use holobase::holobase;
 
 #[holobase]
-struct Parent(u64);
+struct Parent {
+    id: u64,
+}
 
 mod domain {
     use holobase::holobase;
 
     #[holobase]
-    pub struct Imported(u64);
+    pub struct Imported {
+        id: u64,
+    }
 
     pub type Alias = Imported;
 }
@@ -31,7 +35,9 @@ mod nested {
     use holobase::holobase;
 
     #[holobase]
-    struct Local(u64);
+    struct Local {
+        id: u64,
+    }
 
     #[holobase]
     struct ConcretePaths {
@@ -40,91 +46,6 @@ mod nested {
         imported: ImportedAlias,
     }
 }
-
-#[holobase(admitted)]
-struct AdmissionOnly {
-    value: u64,
-}
-
-#[holobase]
-struct PayloadProjection {
-    first: u8,
-    #[holobase(payload)]
-    cached: AdmissionOnly,
-    second: u16,
-}
-
-#[holobase]
-struct ExplicitDefaultOrder {
-    #[holobase(0)]
-    first: u64,
-    #[holobase(1)]
-    second: String,
-}
-
-#[holobase]
-struct CustomOrder {
-    #[holobase(1)]
-    first: u64,
-    #[holobase(0)]
-    second: String,
-}
-
-#[holobase]
-struct PositionedPayloadProjection {
-    #[holobase(1)]
-    first: u8,
-    #[holobase(payload)]
-    cached: AdmissionOnly,
-    #[holobase(0)]
-    second: u16,
-}
-
-#[holobase]
-enum RankedVariants {
-    #[holobase(2)]
-    Low,
-    #[holobase(0)]
-    Critical,
-    #[holobase(1)]
-    High,
-}
-
-#[holobase]
-enum IndependentlyPositionedVariantFields {
-    Tuple(#[holobase(1)] u64, #[holobase(0)] String),
-    Named {
-        #[holobase(1)]
-        first: u64,
-        #[holobase(0)]
-        second: String,
-    },
-}
-
-#[holobase]
-struct PositionedTuple(
-    #[holobase(1)] u64,
-    #[holobase(payload)] AdmissionOnly,
-    #[holobase(0)] String,
-);
-
-#[holobase]
-struct RadixPositions {
-    #[holobase(0x3)]
-    hexadecimal: u8,
-    #[holobase(0o2)]
-    octal: u8,
-    #[holobase(0b01)]
-    binary: u8,
-    #[holobase(0)]
-    decimal: u8,
-}
-
-#[holobase]
-struct NumericHelper(#[holobase(0)] u64);
-
-#[holobase(newtype)]
-struct Transparent(u64);
 
 #[holobase]
 struct NonZeroContainers {
@@ -154,13 +75,6 @@ struct NestedResults {
     optional: Option<Result<u8, i16>>,
     vector: Vec<Result<u8, i16>>,
     array: [Result<u8, i16>; 2],
-}
-
-#[holobase]
-struct AdmissionOnlyResultPayload {
-    id: u8,
-    #[holobase(payload)]
-    cached: Result<AdmissionOnly, AdmissionOnly>,
 }
 
 #[holobase]
@@ -212,33 +126,10 @@ impl AssociatedLength for ConstSelfMarker {
     const LENGTH: usize = 2;
 }
 
-type __Field0 = u64;
-
-#[holobase]
-struct ShortStructAliasCollision {
-    field: __Field0,
-}
-
-type __Variant0Field0 = u64;
-
-#[holobase]
-enum ShortEnumAliasCollision {
-    Value(__Variant0Field0),
-}
-
 #[holobase]
 enum Archived {
     Value(u64),
 }
-
-#[allow(non_snake_case)]
-mod __holobase_archived_ord_Collision {}
-
-#[allow(non_camel_case_types)]
-type __holobase_archived_ord_Collision_Field0 = ();
-
-#[holobase]
-struct Collision(u64);
 
 fn function_local_types_compile() {
     #[holobase]

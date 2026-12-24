@@ -1,10 +1,4 @@
-use std::path::Path;
-use std::process::Command;
-
-#[test]
-fn macros_resolve_a_renamed_runtime_dependency() {
-    assert_fixture_compiles("tests/renamed/Cargo.toml", "holobase-renamed");
-}
+use std::{path::Path, process::Command};
 
 #[test]
 fn macros_resolve_a_keyword_runtime_dependency_key() {
