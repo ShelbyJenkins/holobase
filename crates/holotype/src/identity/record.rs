@@ -249,15 +249,6 @@ impl<'a> RecordName<'a> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum RecordVersionErr {
-    #[error("version_str cannot be empty")]
-    Empty,
-
-    #[error("version must contain only ASCII digits")]
-    NonNumeric,
-
-    #[error("version exceeds u64::MAX")]
-    ExceedsMaxValue,
-
     #[error("version must be greater than zero")]
     Zero,
 }
@@ -270,15 +261,6 @@ const_format::impl_fmt! {
         formatter: &mut const_format::Formatter<'_>,
     ) -> Result<(), const_format::Error> {
         match self {
-            Self::Empty => {
-                formatter.write_str("version_str cannot be empty")
-            }
-            Self::NonNumeric => {
-                formatter.write_str("version must contain only ASCII digits")
-            }
-            Self::ExceedsMaxValue => {
-                formatter.write_str("version exceeds u64::MAX")
-            }
             Self::Zero => {
                 formatter.write_str("version must be greater than zero")
             }
@@ -299,25 +281,5 @@ impl RecordVersion {
         };
 
         Ok(Self(version))
-    }
-
-    fn decode(version_str: &str) -> Result<Self, RecordVersionErr> {
-        if version_str.is_empty() {
-            return Err(RecordVersionErr::Empty);
-        }
-
-        if !version_str.bytes().all(|byte| byte.is_ascii_digit()) {
-            return Err(RecordVersionErr::NonNumeric);
-        }
-
-        let version = version_str
-            .parse::<u64>()
-            .map_err(|_| RecordVersionErr::ExceedsMaxValue)?;
-
-        Self::try_new(version)
-    }
-
-    pub fn validate(version_str: &str) -> Result<(), RecordVersionErr> {
-        Self::decode(version_str).map(|_| ())
     }
 }

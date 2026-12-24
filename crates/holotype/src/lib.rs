@@ -4,10 +4,11 @@ extern crate self as holotype;
 
 pub use holotype_derive::{RkyvAdmitted, database, holotype, record_table};
 
-pub mod example_api;
 pub mod identity;
 pub mod logical;
 pub mod schema;
+
+pub mod example_api;
 
 /// Implementation support for generated storage contracts.
 ///
@@ -24,22 +25,10 @@ pub mod __private {
 }
 
 use core::marker::PhantomData;
-// use record_id_old::*;
 use identity::*;
 use logical::*;
 use schema::*;
 use tstr::TS;
-
-// /// Re-exports for macro-emitted code. Not public API.
-// #[doc(hidden)]
-// pub mod __private {
-//     pub use crate::{
-//         field::*,
-//         logical::{ArchivedOrd, Schema, SchemaEntry},
-//     };
-//     pub use rkyv;
-//     pub use tstr;
-// }
 
 enum RecordKind {}
 
