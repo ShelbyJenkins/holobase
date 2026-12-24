@@ -116,8 +116,8 @@ where
             (false, true) => core::cmp::Ordering::Less,
             (true, false) => core::cmp::Ordering::Greater,
             (true, true) => T::cmp_view(
-                &T::view_or_panic(left_payload),
-                &T::view_or_panic(right_payload),
+                &T::view_or_raise(left_payload),
+                &T::view_or_raise(right_payload),
             ),
         }
     }
@@ -145,7 +145,7 @@ where
             ([NONE], [SOME]) => core::cmp::Ordering::Less,
             ([SOME], [NONE]) => core::cmp::Ordering::Greater,
             ([SOME], [SOME]) => T::cmp_key_part(&left.part(1), &right.part(1)),
-            _ => panic!("stored key is malformed: invalid option tag"),
+            _ => CodecErr::raise("invalid option tag"),
         }
     }
 }

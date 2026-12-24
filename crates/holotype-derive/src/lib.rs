@@ -1042,7 +1042,7 @@ fn key_variant_match(data: &DataEnum, runtime: &TokenStream2) -> TokenStream2 {
         match (left.part::<u8>(0).bytes(), right.part::<u8>(0).bytes()) {
             #( #arms, )*
             ([left @ 0..=#last], [right @ 0..=#last]) => ::core::cmp::Ord::cmp(left, right),
-            _ => ::core::panic!("stored key is malformed: no such variant"),
+            _ => #runtime::logical::CodecErr::raise("no such variant"),
         }
     }
 }

@@ -79,10 +79,13 @@ impl<S: Orderable, I: SchemaIdentity<S>> ValueBytes<S, I> {
         let start = encode(keys.start_bound())?;
         let end = encode(keys.end_bound())?;
 
-        Ok(read((
-            start.as_ref().map(AsRef::as_ref),
-            end.as_ref().map(AsRef::as_ref),
-        )))
+        // redb compares the two ends.
+        CodecErr::catch(|| {
+            read((
+                start.as_ref().map(AsRef::as_ref),
+                end.as_ref().map(AsRef::as_ref),
+            ))
+        })
     }
 }
 
@@ -155,7 +158,7 @@ impl<'guard, S: Storable + ?Sized, I: SchemaIdentity<S>> StorableAccess<'guard, 
 
     /// Decodes a view borrowing this access.
     pub fn view(&self) -> Result<S::View<'_>, CodecErr> {
-        S::view(self.guard.value())
+        S::view(CodecErr::catch(|| self.guard.value())?)
     }
 
     /// Decodes a view borrowing this access, panicking on malformed bytes.
@@ -195,7 +198,7 @@ impl<'guard, S: Storable + ?Sized, I: SchemaIdentity<S>> KeyAccess<'guard, S, I>
 
     /// Decodes a view borrowing this access.
     pub fn view(&self) -> Result<S::View<'_>, CodecErr> {
-        S::view(self.guard.value())
+        S::view(CodecErr::catch(|| self.guard.value())?)
     }
 
     /// Decodes a view borrowing this access, panicking on malformed bytes.

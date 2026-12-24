@@ -4,12 +4,13 @@
 //! Opens and creates database files, and starts the transactions that their
 //! tables are read and written in.
 
-use super::TableSpec;
+use super::{CodecErr, TableSpec};
 use crate::identity::Ident;
 use ::redb::{
     DatabaseError, MultimapTableHandle, ReadOnlyDatabase, ReadableDatabase, ReadableTable,
     StorageError, TableDefinition, TableError, TableHandle, backends::FileBackend,
 };
+use core::sync::atomic::{AtomicBool, Ordering};
 use std::{fs::OpenOptions, io::ErrorKind, path::Path, sync::Arc};
 
 /// A database operation failure.
@@ -44,6 +45,10 @@ pub enum DatabaseErr {
         /// The keys of both records as they are stored. `Storable::view` reads them.
         keys: Box<[Vec<u8>; 2]>,
     },
+    #[error("nothing was stored: a write of this transaction met damaged data")]
+    Damaged,
+    #[error(transparent)]
+    Codec(#[from] CodecErr),
     #[error("database operation {operation} failed: {message}")]
     Backend {
         operation: &'static str,
@@ -110,7 +115,7 @@ impl Database {
         tables: &[TableSpec],
     ) -> Result<Self, DatabaseErr> {
         Self::check_file(path.as_ref())?;
-        match ::redb::Database::open(path) {
+        match CodecErr::catch(|| ::redb::Database::open(path))? {
             Err(DatabaseError::Storage(StorageError::Io(error)))
                 if error.kind() == ErrorKind::NotFound =>
             {
@@ -126,7 +131,7 @@ impl Database {
         tables: &[TableSpec],
     ) -> Result<Self, DatabaseErr> {
         Self::check_file(path.as_ref())?;
-        Self::new(::redb::Database::create(path), tables)
+        Self::new(CodecErr::catch(|| ::redb::Database::create(path))?, tables)
     }
 
     /// Opens the database in an existing file, and changes its indexes to the
@@ -145,22 +150,24 @@ impl Database {
         }
 
         // Without the list, because the tables are compared below.
-        let database = Self::new(::redb::Database::open(path), &[])?;
-        let write = database.write()?;
-        let transaction = &write.transaction;
-        for table in tables {
-            table
-                .remove_other_indexes(transaction)
-                .map_err(DatabaseErr::table)?;
-            (table.open_write)(transaction).map_err(DatabaseErr::table)?;
-        }
-        // No record is read before the types of all tables are compared.
-        for table in tables {
-            (table.fill_indexes)(transaction)?;
-        }
-        write.commit()?;
+        let database = Self::new(CodecErr::catch(|| ::redb::Database::open(path))?, &[])?;
+        CodecErr::catch(|| {
+            let write = database.write()?;
+            let transaction = &write.transaction;
+            for table in tables {
+                table
+                    .remove_other_indexes(transaction)
+                    .map_err(DatabaseErr::table)?;
+                (table.open_write)(transaction).map_err(DatabaseErr::table)?;
+            }
+            // No record is read before the types of all tables are compared.
+            for table in tables {
+                (table.fill_indexes)(transaction)?;
+            }
+            write.commit()?;
 
-        Ok(database)
+            Ok(database)
+        })?
     }
 
     fn new(
@@ -172,20 +179,24 @@ impl Database {
             Err(DatabaseError::DatabaseAlreadyOpen) => return Err(DatabaseErr::AlreadyOpen),
             Err(error) => return Err(DatabaseErr::backend("open", error)),
         };
-        database.check_tables(tables)?;
+        TableSpec::assert_distinct(tables);
 
-        Ok(database)
+        CodecErr::catch(|| {
+            database.check_tables(tables)?;
+
+            Ok(database)
+        })?
     }
 
     /// Refuses a file that is not ours while it is still unchanged, because redb
     /// writes to every file that it opens for writing.
     fn check_file(path: &Path) -> Result<(), DatabaseErr> {
-        match ReadOnlyDatabase::open(path) {
+        CodecErr::catch(|| match ReadOnlyDatabase::open(path) {
             Ok(database) => Self::stored_tables(&database).map(drop),
             // It is missing or empty, needs a repair before it can be read, or fails
             // to open for writing too.
             Err(_) => Ok(()),
-        }
+        })?
     }
 
     /// Returns the names of all stored tables, or fails if they are not ours.
@@ -229,7 +240,6 @@ impl Database {
                 .map_err(DatabaseErr::table)?;
             marker.insert((), Self::FORMAT).map_err(backend)?;
         }
-        TableSpec::assert_distinct(tables);
         for table in tables {
             if let Some(name) = stored.iter().find(|name| table.has_other_indexes(name)) {
                 return Err(DatabaseErr::IndexesChanged {
@@ -274,7 +284,10 @@ impl Database {
             .begin_write()
             .map_err(|error| DatabaseErr::backend("write", error))?;
 
-        Ok(WriteTransaction { transaction })
+        Ok(WriteTransaction {
+            transaction,
+            damaged: AtomicBool::new(false),
+        })
     }
 }
 
@@ -287,14 +300,24 @@ pub struct ReadTransaction {
 /// them.
 pub struct WriteTransaction {
     pub(crate) transaction: ::redb::WriteTransaction,
+    damaged: AtomicBool,
 }
 
 impl WriteTransaction {
+    /// Makes one write. Damaged data can stop it half way, so nothing can be
+    /// committed after that.
+    pub(crate) fn attempt<R>(&self, write: impl FnOnce() -> R) -> Result<R, CodecErr> {
+        CodecErr::catch(write).inspect_err(|_| self.damaged.store(true, Ordering::Relaxed))
+    }
+
     /// Stores all of the changes or none. After an error it can be either, and the
     /// database may have to be opened again before the next write.
     pub fn commit(self) -> Result<(), DatabaseErr> {
-        self.transaction
-            .commit()
+        if self.damaged.into_inner() {
+            return Err(DatabaseErr::Damaged);
+        }
+
+        CodecErr::catch(|| self.transaction.commit())?
             .map_err(|error| DatabaseErr::backend("commit", error))
     }
 }

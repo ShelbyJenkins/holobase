@@ -83,6 +83,7 @@ pub enum CodecPhase {
     Bytes,
     View,
     ToOwned,
+    Compare,
 }
 
 impl core::fmt::Display for CodecPhase {
@@ -91,6 +92,7 @@ impl core::fmt::Display for CodecPhase {
             CodecPhase::Bytes => "bytes",
             CodecPhase::View => "view",
             CodecPhase::ToOwned => "to_owned",
+            CodecPhase::Compare => "compare",
         })
     }
 }
@@ -107,5 +109,32 @@ impl CodecErr {
     /// Creates a codec failure for one round-trip phase.
     pub fn new(phase: CodecPhase, message: String) -> Self {
         Self { phase, message }
+    }
+
+    /// Leaves a comparison that met a damaged key. redb lets a comparison return
+    /// only an order, so [`catch`](Self::catch) returns the error.
+    #[doc(hidden)]
+    #[cold]
+    pub fn raise(message: impl core::fmt::Display) -> ! {
+        let error = Self::new(CodecPhase::Compare, message.to_string());
+        // Nothing can return it here, so it prints its message instead.
+        if cfg!(panic = "abort") {
+            panic!("{error}");
+        }
+
+        std::panic::resume_unwind(Box::new(error))
+    }
+
+    /// Makes a call to redb. Returns an error if a comparison raised one, or if redb
+    /// itself panicked, as it can on a damaged page.
+    pub(crate) fn catch<R>(call: impl FnOnce() -> R) -> Result<R, Self> {
+        std::panic::catch_unwind(core::panic::AssertUnwindSafe(call)).map_err(Self::from_panic)
+    }
+
+    pub(crate) fn from_panic(panic: Box<dyn core::any::Any + Send>) -> Self {
+        match panic.downcast::<Self>() {
+            Ok(error) => *error,
+            Err(_) => Self::new(CodecPhase::Compare, "redb panicked".to_owned()),
+        }
     }
 }

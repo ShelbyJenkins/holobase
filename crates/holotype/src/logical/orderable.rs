@@ -60,10 +60,16 @@ pub trait Orderable: Storable {
     /// including payload fields that exist precisely to be skipped.
     ///
     /// The default keeps the validating read. A record or enum overrides this to
-    /// check only what the comparison reads. A malformed key panics, because
-    /// redb gives a comparison no way to return an error.
+    /// check only what the comparison reads. A malformed key leaves it through
+    /// `CodecErr::raise`, because redb gives a comparison no way to return an error.
     fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
-        Self::cmp_view(&Self::view_or_panic(left), &Self::view_or_panic(right))
+        Self::cmp_view(&Self::view_or_raise(left), &Self::view_or_raise(right))
+    }
+
+    /// Decodes a stored key inside a comparison.
+    #[doc(hidden)]
+    fn view_or_raise(key: &[u8]) -> Self::View<'_> {
+        Self::view(key).unwrap_or_else(|error| CodecErr::raise(error.message))
     }
 
     /// Compares two decoded standalone roots.

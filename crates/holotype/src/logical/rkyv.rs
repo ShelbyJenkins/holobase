@@ -60,7 +60,7 @@ impl<'key, T> KeyPart<'key, T> {
         let at = key
             .len()
             .checked_sub(::core::mem::size_of::<T>())
-            .expect("stored key is shorter than its type");
+            .unwrap_or_else(|| CodecErr::raise("the key is shorter than its type"));
 
         Self {
             key,
@@ -92,7 +92,7 @@ impl<'key, T> KeyPart<'key, T> {
             >,
     {
         ::rkyv::api::high::access_pos::<T, ::rkyv::rancor::Error>(self.key, self.at)
-            .unwrap_or_else(|error| panic!("stored key is malformed: {error}"))
+            .unwrap_or_else(|error| CodecErr::raise(error))
     }
 }
 
@@ -105,7 +105,7 @@ impl<'key> KeyPart<'key, ::rkyv::string::ArchivedString> {
             ::rkyv::string::repr::ArchivedStringRepr,
             ::rkyv::rancor::Failure,
         >(self.bytes())
-        .expect("stored key is malformed");
+        .unwrap_or_else(|_| CodecErr::raise("invalid text length"));
         if repr.is_inline() {
             return repr.as_bytes();
         }
@@ -116,7 +116,7 @@ impl<'key> KeyPart<'key, ::rkyv::string::ArchivedString> {
         start
             .checked_add(repr.len())
             .and_then(|end| self.key.get(start..end))
-            .expect("stored key is malformed: its text lies outside it")
+            .unwrap_or_else(|| CodecErr::raise("a text lies outside the key"))
     }
 }
 

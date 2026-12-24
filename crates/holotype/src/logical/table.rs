@@ -21,7 +21,10 @@ use ::redb::{
     MultimapTableHandle, ReadableMultimapTable, ReadableTable, ReadableTableMetadata, TableHandle,
 };
 use core::{cell::OnceCell, marker::PhantomData, ops::RangeBounds};
-use std::sync::{Arc, OnceLock};
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::{Arc, OnceLock},
+};
 
 type IndexedValue<T, Name> = FieldValue<<T as RecordTable>::Record, Name>;
 type IndexKey<T, Name> = ValueBytes<IndexedValue<T, Name>, TableIndexIdentity<T, Name>>;
@@ -441,9 +444,8 @@ impl<T: RecordTable> RecordReader<T> {
         key: &<T::Key as Storable>::Input,
     ) -> Result<Option<StorableAccess<'_, T::Record, TableRecordIdentity<T>>>, TableErr> {
         let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
-        let entry = self
-            .table()?
-            .get(key.as_ref())
+        let table = self.table()?;
+        let entry = CodecErr::catch(|| table.get(key.as_ref()))?
             .map_err(|error| TableErr::backend("record get", error))?;
 
         Ok(entry.map(StorableAccess::new))
@@ -470,9 +472,8 @@ impl<T: RecordTable> RecordReader<T> {
         &'table self,
         key: KeyAccess<'table, T::Key, TableKeyIdentity<T>>,
     ) -> Result<RecordRow<'table, T>, QueryErr> {
-        let record = self
-            .table()?
-            .get(key.bytes())
+        let table = self.table()?;
+        let record = CodecErr::catch(|| table.get(key.bytes()))?
             .map_err(|error| TableErr::backend("record get", error))?
             .ok_or(QueryErr::RecordMissing)?;
 
@@ -493,24 +494,67 @@ impl<T: RecordTable> RecordReader<T> {
             ValueBytes::<T::Key, TableKeyIdentity<T>>::with_range(keys, |keys| table.range(keys))?
                 .map_err(backend)?;
 
-        Ok(rows.map(move |row| {
+        Ok(Steps(Some(rows.map(move |row| {
             let (key, record) = row.map_err(backend)?;
 
             Ok((KeyAccess::new(key), StorableAccess::new(record)))
-        }))
+        }))))
+    }
+}
+
+/// The rows of a range, or the members of an index entry. A step that panics at
+/// damaged data returns an error instead, and is the last one.
+struct Steps<Rows>(Option<Rows>);
+
+impl<Rows> Steps<Rows> {
+    #[inline]
+    fn step<Row, Error: From<CodecErr>>(
+        &mut self,
+        step: impl FnOnce(&mut Rows) -> Option<Result<Row, Error>>,
+    ) -> Option<Result<Row, Error>> {
+        let rows = self.0.as_mut()?;
+
+        // `CodecErr::catch` would copy every row once more.
+        catch_unwind(AssertUnwindSafe(|| step(rows))).unwrap_or_else(|panic| {
+            self.0 = None;
+
+            Some(Err(CodecErr::from_panic(panic).into()))
+        })
+    }
+}
+
+impl<Row, Error, Rows> Iterator for Steps<Rows>
+where
+    Error: From<CodecErr>,
+    Rows: Iterator<Item = Result<Row, Error>>,
+{
+    type Item = Rows::Item;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.step(Rows::next)
+    }
+}
+
+impl<Row, Error, Rows> DoubleEndedIterator for Steps<Rows>
+where
+    Error: From<CodecErr>,
+    Rows: DoubleEndedIterator<Item = Result<Row, Error>>,
+{
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.step(Rows::next_back)
     }
 }
 
 /// A primary record table in a write transaction, opened when it is first used.
 pub struct RecordWriter<'write, T: RecordTable> {
-    write: &'write ::redb::WriteTransaction,
+    write: &'write WriteTransaction,
     table: OnceCell<::redb::Table<'write, RecordKey<T>, RecordValue<T>>>,
 }
 
 impl<'write, T: UnindexedRecordTable> RecordWriter<'write, T> {
     pub fn new(write: &'write WriteTransaction) -> Self {
         Self {
-            write: &write.transaction,
+            write,
             table: OnceCell::new(),
         }
     }
@@ -525,6 +569,7 @@ impl<'write, T: RecordTable> RecordWriter<'write, T> {
         let definition = ::redb::TableDefinition::new(T::PHYSICAL_NAME);
         let table = self
             .write
+            .transaction
             .open_table(definition)
             .map_err(|error| TableErr::backend("record open", error))?;
 
@@ -545,9 +590,8 @@ impl<'write, T: RecordTable> RecordWriter<'write, T> {
         key: &<T::Key as Storable>::Input,
     ) -> Result<Option<StorableAccess<'_, T::Record, TableRecordIdentity<T>>>, TableErr> {
         let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
-        let entry = self
-            .table()?
-            .get(key.as_ref())
+        let table = self.table()?;
+        let entry = CodecErr::catch(|| table.get(key.as_ref()))?
             .map_err(|error| TableErr::backend("record get", error))?;
 
         Ok(entry.map(StorableAccess::new))
@@ -577,7 +621,10 @@ impl<'write, T: RecordTable> RecordWriter<'write, T> {
     ) -> Result<(), TableErr> {
         let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
         let record = ValueBytes::<T::Record, TableRecordIdentity<T>>::encode(record)?;
-        let stored = ValueBytes::insert_new(self.table_mut()?, key.as_ref(), record.as_ref())
+        let write = self.write;
+        let table = self.table_mut()?;
+        let stored = write
+            .attempt(|| ValueBytes::insert_new(table, key.as_ref(), record.as_ref()))?
             .map_err(|error| TableErr::backend("record insert", error))?;
 
         if stored {
@@ -595,19 +642,22 @@ impl<'write, T: RecordTable> RecordWriter<'write, T> {
     ) -> Result<bool, TableErr> {
         let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
         let record = ValueBytes::<T::Record, TableRecordIdentity<T>>::encode(record)?;
-        let Some(mut current) = self
-            .table_mut()?
-            .get_mut(key.as_ref())
-            .map_err(|error| TableErr::backend("record replace", error))?
-        else {
-            return Ok(false);
-        };
 
-        current
-            .insert(record.as_ref())
-            .map_err(|error| TableErr::backend("record replace", error))?;
+        self.write.attempt(|| {
+            let Some(mut current) = self
+                .table_mut()?
+                .get_mut(key.as_ref())
+                .map_err(|error| TableErr::backend("record replace", error))?
+            else {
+                return Ok(false);
+            };
 
-        Ok(true)
+            current
+                .insert(record.as_ref())
+                .map_err(|error| TableErr::backend("record replace", error))?;
+
+            Ok(true)
+        })?
     }
 
     /// Removes a key's record and returns it, or `None` if it has none.
@@ -616,9 +666,10 @@ impl<'write, T: RecordTable> RecordWriter<'write, T> {
         key: &<T::Key as Storable>::Input,
     ) -> Result<Option<StorableAccess<'_, T::Record, TableRecordIdentity<T>>>, TableErr> {
         let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
-        let old = self
-            .table_mut()?
-            .remove(key.as_ref())
+        let write = self.write;
+        let table = self.table_mut()?;
+        let old = write
+            .attempt(|| table.remove(key.as_ref()))?
             .map_err(|error| TableErr::backend("record remove", error))?;
 
         Ok(old.map(StorableAccess::new))
@@ -639,7 +690,7 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
     pub fn new(write: &'write WriteTransaction) -> Self {
         Self {
             records: RecordWriter {
-                write: &write.transaction,
+                write,
                 table: OnceCell::new(),
             },
             indexes: Vec::new(),
@@ -650,7 +701,7 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
         if self.indexes.is_empty() {
             self.indexes = T::INDEXES
                 .iter()
-                .map(|index| (index.open_write)(self.records.write))
+                .map(|index| (index.open_write)(&self.records.write.transaction))
                 .collect::<Result<_, _>>()
                 .map_err(|error| TableErr::backend("index open", error))?;
         }
@@ -692,21 +743,25 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
         let new = Self::archived(record.as_ref())?;
         self.open_indexes()?;
 
-        let stored =
-            ValueBytes::insert_new(self.records.table_mut()?, key.as_ref(), record.as_ref())
-                .map_err(|error| TableErr::backend("record insert", error))?;
-        if !stored {
-            return Err(TableErr::KeyExists);
-        }
-        if let Err(error) = Self::update_indexes(&mut self.indexes, key.as_ref(), None, Some(new)) {
-            self.records
-                .table_mut()?
-                .remove(key.as_ref())
-                .map_err(|error| TableErr::backend("record insert", error))?;
-            return Err(error);
-        }
+        self.records.write.attempt(|| {
+            let stored =
+                ValueBytes::insert_new(self.records.table_mut()?, key.as_ref(), record.as_ref())
+                    .map_err(|error| TableErr::backend("record insert", error))?;
+            if !stored {
+                return Err(TableErr::KeyExists);
+            }
+            if let Err(error) =
+                Self::update_indexes(&mut self.indexes, key.as_ref(), None, Some(new))
+            {
+                self.records
+                    .table_mut()?
+                    .remove(key.as_ref())
+                    .map_err(|error| TableErr::backend("record insert", error))?;
+                return Err(error);
+            }
 
-        Ok(())
+            Ok(())
+        })?
     }
 
     /// Replaces a key's record. Stores nothing and returns `false` if it has
@@ -720,25 +775,28 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
         let record = ValueBytes::<T::Record, TableRecordIdentity<T>>::encode(record)?;
         let new = Self::archived(record.as_ref())?;
         self.open_indexes()?;
-        let Some(mut current) = self
-            .records
-            .table_mut()?
-            .get_mut(key.as_ref())
-            .map_err(|error| TableErr::backend("record replace", error))?
-        else {
-            return Ok(false);
-        };
 
-        let old = Self::archived(current.value())?;
-        Self::update_indexes(&mut self.indexes, key.as_ref(), Some(old), Some(new))?;
-        if let Err(error) = current.insert(record.as_ref()) {
-            // The indexes have changed, so they go back.
+        self.records.write.attempt(|| {
+            let Some(mut current) = self
+                .records
+                .table_mut()?
+                .get_mut(key.as_ref())
+                .map_err(|error| TableErr::backend("record replace", error))?
+            else {
+                return Ok(false);
+            };
+
             let old = Self::archived(current.value())?;
-            Self::update_indexes(&mut self.indexes, key.as_ref(), Some(new), Some(old))?;
-            return Err(TableErr::backend("record replace", error));
-        }
+            Self::update_indexes(&mut self.indexes, key.as_ref(), Some(old), Some(new))?;
+            if let Err(error) = current.insert(record.as_ref()) {
+                // The indexes have changed, so they go back.
+                let old = Self::archived(current.value())?;
+                Self::update_indexes(&mut self.indexes, key.as_ref(), Some(new), Some(old))?;
+                return Err(TableErr::backend("record replace", error));
+            }
 
-        Ok(true)
+            Ok(true)
+        })?
     }
 
     /// Removes a key's record and returns it, or `None` if it has none.
@@ -748,31 +806,34 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
     ) -> Result<Option<StorableAccess<'_, T::Record, TableRecordIdentity<T>>>, TableErr> {
         let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
         self.open_indexes()?;
-        let Some(old) = self
-            .records
-            .table()?
-            .get(key.as_ref())
-            .map_err(|error| TableErr::backend("record remove", error))?
-        else {
-            return Ok(None);
-        };
 
-        // Read before it is removed, so that a damaged record changes nothing.
-        Self::update_indexes(
-            &mut self.indexes,
-            key.as_ref(),
-            Some(Self::archived(old.value())?),
-            None,
-        )?;
-        drop(old);
+        self.records.write.attempt(|| {
+            let Some(old) = self
+                .records
+                .table()?
+                .get(key.as_ref())
+                .map_err(|error| TableErr::backend("record remove", error))?
+            else {
+                return Ok(None);
+            };
 
-        let old = self
-            .records
-            .table_mut()?
-            .remove(key.as_ref())
-            .map_err(|error| TableErr::backend("record remove", error))?;
+            // Read before it is removed, so that a damaged record changes nothing.
+            Self::update_indexes(
+                &mut self.indexes,
+                key.as_ref(),
+                Some(Self::archived(old.value())?),
+                None,
+            )?;
+            drop(old);
 
-        Ok(old.map(StorableAccess::new))
+            let old = self
+                .records
+                .table_mut()?
+                .remove(key.as_ref())
+                .map_err(|error| TableErr::backend("record remove", error))?;
+
+            Ok(old.map(StorableAccess::new))
+        })?
     }
 
     fn archived(record: &[u8]) -> Result<&::rkyv::Archived<T::Record>, CodecErr> {
@@ -881,10 +942,8 @@ where
         key: &<IndexedValue<T, Name> as Storable>::Input,
     ) -> Result<Option<KeyAccess<'read, T::Key, TableKeyIdentity<T>>>, QueryErr> {
         let key = ValueBytes::<IndexedValue<T, Name>, TableIndexIdentity<T, Name>>::encode(key)?;
-        let entry = self
-            .index
-            .table(&self.records.read)?
-            .get(key.as_ref())
+        let table = self.index.table(&self.records.read)?;
+        let entry = CodecErr::catch(|| table.get(key.as_ref()))?
             .map_err(|error| QueryErr::backend("index get", error))?;
 
         Ok(entry.map(KeyAccess::new))
@@ -926,11 +985,11 @@ where
         let entries =
             IndexKey::<T, Name>::with_range(keys, |keys| table.range(keys))?.map_err(backend)?;
 
-        Ok(entries.map(move |entry| {
+        Ok(Steps(Some(entries.map(move |entry| {
             let (_, key) = entry.map_err(backend)?;
 
             records.indexed(KeyAccess::new(key))
-        }))
+        }))))
     }
 }
 
@@ -1014,13 +1073,13 @@ where
         key: &<IndexedValue<T, Name> as Storable>::Input,
     ) -> Result<MultimapValues<'read, T::Key, TableKeyIdentity<T>>, QueryErr> {
         let key = ValueBytes::<IndexedValue<T, Name>, TableIndexIdentity<T, Name>>::encode(key)?;
-        let members = self
-            .index
-            .table(&self.records.read)?
-            .get(key.as_ref())
+        let table = self.index.table(&self.records.read)?;
+        let members = CodecErr::catch(|| table.get(key.as_ref()))?
             .map_err(|error| QueryErr::backend("index get", error))?;
 
-        Ok(MultimapValues { members })
+        Ok(MultimapValues {
+            members: Steps(Some(members)),
+        })
     }
 
     /// Returns a lazy iterator over matching keys and their records.
@@ -1065,10 +1124,17 @@ where
         let table = self.index.table(&records.read)?;
         let entries =
             IndexKey::<T, Name>::with_range(keys, |keys| table.range(keys))?.map_err(backend)?;
-        let keys = entries.flat_map(move |entry| {
+        let entries = Steps(Some(entries.map(move |entry| {
+            let (_, members) = entry.map_err(backend)?;
+
+            Ok(MultimapValues {
+                members: Steps(Some(members)),
+            })
+        })));
+        let keys = entries.flat_map(|entry| {
             let (members, error) = match entry {
-                Ok((_, members)) => (Some(MultimapValues { members }), None),
-                Err(error) => (None, Some(Err(backend(error)))),
+                Ok(members) => (Some(members), None),
+                Err(error) => (None, Some(Err(error))),
             };
 
             members.into_iter().flatten().chain(error)
@@ -1080,27 +1146,31 @@ where
 
 /// A lazy guarded iterator over multimap members.
 pub struct MultimapValues<'reader, S: Orderable, I: SchemaIdentity<S>> {
-    members: ::redb::MultimapValue<'reader, ValueBytes<S, I>>,
+    members: Steps<::redb::MultimapValue<'reader, ValueBytes<S, I>>>,
 }
 
 impl<'reader, S: Orderable, I: SchemaIdentity<S>> Iterator for MultimapValues<'reader, S, I> {
     type Item = Result<KeyAccess<'reader, S, I>, QueryErr>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.members.next().map(|member| {
-            member
-                .map(KeyAccess::new)
-                .map_err(|error| QueryErr::backend("index member", error))
+        self.members.step(|members| {
+            members.next().map(|member| {
+                member
+                    .map(KeyAccess::new)
+                    .map_err(|error| QueryErr::backend("index member", error))
+            })
         })
     }
 }
 
 impl<S: Orderable, I: SchemaIdentity<S>> DoubleEndedIterator for MultimapValues<'_, S, I> {
     fn next_back(&mut self) -> Option<Self::Item> {
-        self.members.next_back().map(|member| {
-            member
-                .map(KeyAccess::new)
-                .map_err(|error| QueryErr::backend("index member", error))
+        self.members.step(|members| {
+            members.next_back().map(|member| {
+                member
+                    .map(KeyAccess::new)
+                    .map_err(|error| QueryErr::backend("index member", error))
+            })
         })
     }
 }

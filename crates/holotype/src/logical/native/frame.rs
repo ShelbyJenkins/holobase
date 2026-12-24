@@ -142,8 +142,8 @@ pub(super) fn cmp_next<T: Orderable>(
     left: &mut Frame<'_>,
     right: &mut Frame<'_>,
 ) -> core::cmp::Ordering {
-    let left = T::view_or_panic(left.take::<T>().unwrap_or_else(|error| panic!("{error}")));
-    let right = T::view_or_panic(right.take::<T>().unwrap_or_else(|error| panic!("{error}")));
+    let left = T::view_or_raise(left.take::<T>().unwrap_or_else(|error| panic!("{error}")));
+    let right = T::view_or_raise(right.take::<T>().unwrap_or_else(|error| panic!("{error}")));
 
     T::cmp_view(&left, &right)
 }

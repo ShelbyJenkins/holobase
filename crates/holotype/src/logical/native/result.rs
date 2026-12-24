@@ -120,14 +120,14 @@ where
 
         match (left_is_ok, right_is_ok) {
             (true, true) => T::cmp_view(
-                &T::view_or_panic(left_payload),
-                &T::view_or_panic(right_payload),
+                &T::view_or_raise(left_payload),
+                &T::view_or_raise(right_payload),
             ),
             (true, false) => core::cmp::Ordering::Less,
             (false, true) => core::cmp::Ordering::Greater,
             (false, false) => E::cmp_view(
-                &E::view_or_panic(left_payload),
-                &E::view_or_panic(right_payload),
+                &E::view_or_raise(left_payload),
+                &E::view_or_raise(right_payload),
             ),
         }
     }

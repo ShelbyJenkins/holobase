@@ -616,7 +616,7 @@ impl Orderable for HumanStatus {
             ([0], [1]) => core::cmp::Ordering::Less,
             ([1], [0]) => core::cmp::Ordering::Greater,
             ([1], [1]) => String::cmp_key_part(&left.part(1), &right.part(1)),
-            _ => panic!("stored key is malformed: no such variant"),
+            _ => CodecErr::raise("no such variant"),
         }
     }
 }
