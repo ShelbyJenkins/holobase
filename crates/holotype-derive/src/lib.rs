@@ -788,12 +788,7 @@ fn expand_storable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenStr
             ) -> ::core::result::Result<#rkyv::util::AlignedVec, #runtime::logical::CodecErr> {
                 const { #runtime::__private::assert_storable::<#name>() };
 
-                #rkyv::to_bytes::<#rkyv::rancor::Error>(value).map_err(|error| {
-                    #runtime::logical::CodecErr::new(
-                        #runtime::logical::CodecPhase::Bytes,
-                        ::std::string::ToString::to_string(&error),
-                    )
-                })
+                #runtime::__private::to_bytes(value)
             }
 
             fn view(

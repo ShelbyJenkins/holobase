@@ -11,7 +11,7 @@ use ::redb::{
     StorageError, TableDefinition, TableError, TableHandle, backends::FileBackend,
 };
 use core::{
-    ops::Deref,
+    ops::{Deref, DerefMut},
     sync::atomic::{AtomicBool, Ordering},
 };
 use std::{fs::OpenOptions, io::ErrorKind, path::Path, sync::Arc};
@@ -271,9 +271,7 @@ impl Database {
     /// Starts a read transaction. It sees the database as it is now, whatever is
     /// written later.
     pub fn read(&self) -> Result<ReadTransaction, DatabaseErr> {
-        let transaction = self
-            .database
-            .begin_read()
+        let transaction = CodecErr::catch(|| self.database.begin_read())?
             .map_err(|error| DatabaseErr::backend("read", error))?;
 
         Ok(ReadTransaction {
@@ -335,16 +333,22 @@ impl WriteTransaction {
     }
 }
 
-/// redb's database or write transaction. Dropping it closes the file or undoes the
+/// redb's database, write transaction or table. Dropping it closes it or undoes the
 /// writes, where redb can panic at damaged data. The panic ends here, because a drop
 /// cannot return an error.
-pub struct CatchDrop<T>(Option<T>);
+pub struct CatchDrop<T>(pub Option<T>);
 
 impl<T> Deref for CatchDrop<T> {
     type Target = T;
 
     fn deref(&self) -> &T {
         self.0.as_ref().expect("only `commit` takes it")
+    }
+}
+
+impl<T> DerefMut for CatchDrop<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        self.0.as_mut().expect("only `commit` takes it")
     }
 }
 

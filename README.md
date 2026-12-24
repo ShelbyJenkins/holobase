@@ -9,8 +9,7 @@ Conditions in which it may panic
 
 - A function whose name ends in `_or_panic` fails.
 - A database is opened with a list that has the same table twice. `database!` refuses such a list when compiling.
-- A key or record is 2 GiB or larger.
-- The file is damaged while the database is open.
+- A key or record is 2 GiB or larger and the program is built with `panic = "abort"`.
 
 Conditions in which a damaged file may end the program, which cannot be caught
 

@@ -1,5 +1,17 @@
 use super::*;
 
+/// Encodes a record. rkyv panics if it takes 2 GiB or more, which is an error here.
+pub fn to_bytes<T: RkyvAdmitted>(value: &T) -> Result<::rkyv::util::AlignedVec, CodecErr> {
+    CodecErr::catch(|| {
+        ::rkyv::to_bytes::<::rkyv::rancor::Error>(value)
+            .map_err(|error| CodecErr::new(CodecPhase::Bytes, error.to_string()))
+    })
+    .unwrap_or_else(|_| {
+        let message = "the value takes 2 GiB or more".to_owned();
+        Err(CodecErr::new(CodecPhase::Bytes, message))
+    })
+}
+
 /// Compares one declared field after checking its persistent position and role.
 ///
 /// The descriptor list is evaluated only by the compile-time assertion. The

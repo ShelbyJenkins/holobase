@@ -6,7 +6,7 @@
 
 use super::{
     CodecErr, CodecPhase,
-    database::{DatabaseErr, ReadTransaction, WriteTransaction},
+    database::{CatchDrop, DatabaseErr, ReadTransaction, WriteTransaction},
     orderable::Orderable,
     redb::{KeyAccess, StorableAccess, ValueBytes},
     storable::Storable,
@@ -291,7 +291,7 @@ impl<T: RecordTable> IndexSpec<T> {
             kind: MapKind::Set,
             open_write: |write| {
                 let definition = ::redb::TableDefinition::new(Index::<T, Name>::PHYSICAL_NAME);
-                let table = write.open_table(definition)?;
+                let table = CatchDrop(Some(write.open_table(definition)?));
 
                 Ok(Box::new(IndexTable::<T, Name>::Unique(table)))
             },
@@ -315,7 +315,7 @@ impl<T: RecordTable> IndexSpec<T> {
             open_write: |write| {
                 let definition =
                     ::redb::MultimapTableDefinition::new(MultimapIndex::<T, Name>::PHYSICAL_NAME);
-                let table = write.open_multimap_table(definition)?;
+                let table = CatchDrop(Some(write.open_multimap_table(definition)?));
 
                 Ok(Box::new(IndexTable::<T, Name>::Multi(table)))
             },
@@ -430,9 +430,7 @@ impl<T: RecordTable> RecordReader<T> {
         }
 
         let definition = ::redb::TableDefinition::new(T::PHYSICAL_NAME);
-        let table = self
-            .read
-            .open_table(definition)
+        let table = CodecErr::catch(|| self.read.open_table(definition))?
             .map_err(|error| TableErr::backend("record open", error))?;
 
         Ok(self.table.get_or_init(|| table))
@@ -570,7 +568,7 @@ where
 /// A primary record table in a write transaction, opened when it is first used.
 pub struct RecordWriter<'write, T: RecordTable> {
     write: &'write WriteTransaction,
-    table: OnceCell<::redb::Table<'write, RecordKey<T>, RecordValue<T>>>,
+    table: OnceCell<CatchDrop<::redb::Table<'write, RecordKey<T>, RecordValue<T>>>>,
 }
 
 impl<'write, T: UnindexedRecordTable> RecordWriter<'write, T> {
@@ -591,11 +589,10 @@ impl<'write, T: RecordTable> RecordWriter<'write, T> {
         let definition = ::redb::TableDefinition::new(T::PHYSICAL_NAME);
         let table = self
             .write
-            .transaction
-            .open_table(definition)
+            .attempt(|| Ok(self.write.transaction.open_table(definition)))?
             .map_err(|error| TableErr::backend("record open", error))?;
 
-        Ok(self.table.get_or_init(|| table))
+        Ok(self.table.get_or_init(|| CatchDrop(Some(table))))
     }
 
     fn table_mut(
@@ -630,9 +627,9 @@ impl<'write, T: RecordTable> RecordWriter<'write, T> {
 
     /// Returns the number of records.
     pub fn len(&self) -> Result<u64, TableErr> {
-        self.table()?
-            .len()
-            .map_err(|error| TableErr::backend("record len", error))
+        let table = self.table()?;
+
+        CodecErr::catch(|| table.len())?.map_err(|error| TableErr::backend("record len", error))
     }
 
     /// Stores a new record. Fails if the key already has one.
@@ -723,11 +720,15 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
 
     fn open_indexes(&mut self) -> Result<(), TableErr> {
         if self.indexes.is_empty() {
+            let write = self.records.write;
             self.indexes = T::INDEXES
                 .iter()
-                .map(|index| (index.open_write)(&self.records.write.transaction))
-                .collect::<Result<_, _>>()
-                .map_err(|error| TableErr::backend("index open", error))?;
+                .map(|index| {
+                    write
+                        .attempt(|| Ok((index.open_write)(&write.transaction)))?
+                        .map_err(|error| TableErr::backend("index open", error))
+                })
+                .collect::<Result<_, _>>()?;
         }
 
         Ok(())
@@ -921,8 +922,7 @@ where
         }
 
         let definition = ::redb::TableDefinition::new(Self::PHYSICAL_NAME);
-        let table = read
-            .open_table(definition)
+        let table = CodecErr::catch(|| read.open_table(definition))?
             .map_err(|error| QueryErr::backend("index open", error))?;
 
         Ok(self.table.get_or_init(|| table))
@@ -1055,8 +1055,7 @@ where
         }
 
         let definition = ::redb::MultimapTableDefinition::new(Self::PHYSICAL_NAME);
-        let table = read
-            .open_multimap_table(definition)
+        let table = CodecErr::catch(|| read.open_multimap_table(definition))?
             .map_err(|error| QueryErr::backend("index open", error))?;
 
         Ok(self.table.get_or_init(|| table))
@@ -1222,10 +1221,8 @@ where
     T::Record: FieldSchema<Name>,
     IndexedValue<T, Name>: Orderable,
 {
-    Unique(::redb::Table<'write, IndexKey<T, Name>, ValueBytes<T::Key, TableKeyIdentity<T>>>),
-    Multi(
-        ::redb::MultimapTable<'write, IndexKey<T, Name>, ValueBytes<T::Key, TableKeyIdentity<T>>>,
-    ),
+    Unique(CatchDrop<::redb::Table<'write, IndexKey<T, Name>, RecordKey<T>>>),
+    Multi(CatchDrop<::redb::MultimapTable<'write, IndexKey<T, Name>, RecordKey<T>>>),
 }
 
 impl<T, Name> IndexWriter<T> for IndexTable<'_, T, Name>

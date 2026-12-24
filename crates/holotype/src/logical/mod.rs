@@ -68,7 +68,7 @@ pub mod __private {
         orderable::assert_ordered,
         rkyv::{
             KeyPart, RkyvAdmitted, assert_archived_size_sum, assert_storable, cmp_field_at,
-            cmp_key_field_at,
+            cmp_key_field_at, to_bytes,
         },
         sealed::Sealed,
         table::IndexSchemaIdentity,
