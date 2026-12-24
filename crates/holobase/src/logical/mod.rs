@@ -48,7 +48,7 @@ pub use orderable::Orderable;
 pub use storable::Storable;
 
 pub use self::redb::{KeyAccess, StorableAccess};
-pub use database::{Database, DatabaseErr, ReadTransaction, WriteTransaction};
+pub use database::{Database, DatabaseErr, ReadTransaction, Transaction, WriteTransaction};
 pub use table::{
     Index, IndexReader, IndexSpec, IndexedRecordTable, IndexedRecordWriter, MultimapIndex,
     MultimapIndexReader, MultimapValues, OwnedRow, QueryErr, RecordReader, RecordRow, RecordTable,
@@ -71,7 +71,7 @@ pub mod __private {
             cmp_key_field_at, to_bytes,
         },
         sealed::Sealed,
-        table::IndexSchemaIdentity,
+        table::{IndexSchemaIdentity, IndexWriter, ReaderInWrite},
     };
     pub use crate::identity::{Ident, IdentErr};
     pub use crate::schema::__private::*;

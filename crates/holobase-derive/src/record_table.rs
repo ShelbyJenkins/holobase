@@ -2,7 +2,7 @@
 //! ================================
 //!
 //! `record_table!` writes out a table and, if it has indexes, its reader with
-//! a function for each of them.
+//! a function for each of them. A write selects through the same reader.
 
 use super::*;
 use proc_macro2::Span;
@@ -92,12 +92,15 @@ impl RecordTable {
             ..
         } = self;
         let reader = format_ident!("{name}Reader");
-        let reader_doc = format!("`{name}` in a read transaction, with a function for each index.");
+        let reader_doc = format!("`{name}` in a transaction, with a function for each index.");
+        // Named after the table, so it cannot hide a type that is used below.
+        let tx = format_ident!("{name}Tx");
 
         let mut specs = TokenStream2::new();
         let mut schema_ids = TokenStream2::new();
         let mut members = TokenStream2::new();
         let mut values = TokenStream2::new();
+        let mut writers = TokenStream2::new();
         let mut functions = TokenStream2::new();
         for TableIndex {
             docs,
@@ -132,14 +135,19 @@ impl RecordTable {
                 }
             });
             members.extend(quote_spanned! {span=>
-                #member: #runtime::logical::#index<#table, #field_name>,
+                #member: #runtime::logical::#index<#table, #field_name, #tx>,
             });
             values.extend(quote_spanned! {span=>
                 #member: #runtime::logical::#index::new(),
             });
+            writers.extend(quote_spanned! {span=>
+                &mut self.#member as &mut dyn #runtime::__private::IndexWriter<'write, #table>,
+            });
             functions.extend(quote_spanned! {span=>
                 #(#docs)*
-                pub fn #field(&self) -> #runtime::logical::#index_reader<'_, #table, #field_name> {
+                pub fn #field(
+                    &self,
+                ) -> #runtime::logical::#index_reader<'_, #table, #field_name, #tx> {
                     #runtime::logical::#index_reader::new(&self.#member, &self.records)
                 }
             });
@@ -148,21 +156,27 @@ impl RecordTable {
         quote! {
             impl #runtime::logical::IndexedRecordTable for #table {
                 const INDEXES: &'static [#runtime::logical::IndexSpec<Self>] = &[#specs];
+
+                type ReaderInWrite<'write> =
+                    #reader<#version, &'write #runtime::logical::WriteTransaction>;
             }
 
             #schema_ids
 
             #[doc = #reader_doc]
-            #vis struct #reader<const VERSION: u64> {
-                records: #runtime::logical::RecordReader<#table>,
+            #vis struct #reader<
+                const VERSION: u64,
+                #tx: #runtime::logical::Transaction = #runtime::logical::ReadTransaction,
+            > {
+                records: #runtime::logical::RecordReader<#table, #tx>,
                 #members
             }
 
-            impl #reader<#version> {
+            impl<#tx: #runtime::logical::Transaction> #reader<#version, #tx> {
                 /// Reads the table in this transaction.
-                pub fn new(read: &#runtime::logical::ReadTransaction) -> Self {
+                pub fn new(transaction: &#tx) -> Self {
                     Self {
-                        records: #runtime::logical::RecordReader::new(read),
+                        records: #runtime::logical::RecordReader::new(transaction),
                         #values
                     }
                 }
@@ -170,11 +184,33 @@ impl RecordTable {
                 #functions
             }
 
-            impl ::core::ops::Deref for #reader<#version> {
-                type Target = #runtime::logical::RecordReader<#table>;
+            impl<#tx: #runtime::logical::Transaction> ::core::ops::Deref for #reader<#version, #tx> {
+                type Target = #runtime::logical::RecordReader<#table, #tx>;
 
                 fn deref(&self) -> &Self::Target {
                     &self.records
+                }
+            }
+
+            impl<'write> #runtime::__private::ReaderInWrite<'write, #table>
+                for #reader<#version, &'write #runtime::logical::WriteTransaction>
+            {
+                fn new(write: &'write #runtime::logical::WriteTransaction) -> Self {
+                    Self::new(&write)
+                }
+
+                fn tables(
+                    &mut self,
+                ) -> (
+                    &mut #runtime::logical::RecordReader<
+                        #table,
+                        &'write #runtime::logical::WriteTransaction,
+                    >,
+                    impl ::core::convert::AsMut<
+                        [&mut dyn #runtime::__private::IndexWriter<'write, #table>],
+                    >,
+                ) {
+                    (&mut self.records, [#writers])
                 }
             }
         }
@@ -236,8 +272,9 @@ struct TableIndex {
 }
 
 impl TableIndex {
-    /// The functions of `RecordReader`. An index's own function would hide them.
-    const READER_FUNCTIONS: [&str; 4] = ["get", "len", "new", "range"];
+    /// The functions that every table has, in a read or in a write.
+    const TABLE_FUNCTIONS: [&str; 7] =
+        ["get", "insert", "len", "new", "range", "remove", "replace"];
 }
 
 impl Parse for TableIndex {
@@ -254,12 +291,12 @@ impl Parse for TableIndex {
         }
 
         let field = input.parse::<Ident>()?;
-        if Self::READER_FUNCTIONS.iter().any(|name| field == name) {
+        if Self::TABLE_FUNCTIONS.iter().any(|name| field == name) {
             return Err(Error::new(
                 field.span(),
                 format!(
-                    "a field named `{field}` cannot have an index, because it would hide the \
-                     table's own `{field}`; rename the field"
+                    "a field named `{field}` cannot have an index, because the table has its own \
+                     `{field}`; rename the field"
                 ),
             ));
         }

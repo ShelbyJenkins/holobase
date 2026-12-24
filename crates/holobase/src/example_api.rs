@@ -120,6 +120,8 @@ mod indexed_table_example {
             IndexSpec::multi::<TS!(created)>(),
             IndexSpec::unique::<TS!(email)>(),
         ];
+
+        type ReaderInWrite<'write> = HumansIndexedReader<VERSION, &'write WriteTransaction>;
     }
 
     impl<const VERSION: u64> IndexSchemaIdentity<TS!(created)> for HumansIndexed<VERSION> {
@@ -130,36 +132,59 @@ mod indexed_table_example {
         const SCHEMA_ID: &'static str = schema_id!(String);
     }
 
-    /// `HumansIndexed` in a read transaction, with a function for each index.
-    pub struct HumansIndexedReader<const VERSION: u64> {
-        records: RecordReader<HumansIndexed<VERSION>>,
-        created: MultimapIndex<HumansIndexed<VERSION>, TS!(created)>,
-        email: Index<HumansIndexed<VERSION>, TS!(email)>,
+    /// `HumansIndexed` in a transaction, with a function for each index.
+    pub struct HumansIndexedReader<const VERSION: u64, Tx: Transaction = ReadTransaction> {
+        records: RecordReader<HumansIndexed<VERSION>, Tx>,
+        created: MultimapIndex<HumansIndexed<VERSION>, TS!(created), Tx>,
+        email: Index<HumansIndexed<VERSION>, TS!(email), Tx>,
     }
 
-    impl<const VERSION: u64> HumansIndexedReader<VERSION> {
-        pub fn new(read: &ReadTransaction) -> Self {
+    impl<const VERSION: u64, Tx: Transaction> HumansIndexedReader<VERSION, Tx> {
+        pub fn new(transaction: &Tx) -> Self {
             Self {
-                records: RecordReader::new(read),
+                records: RecordReader::new(transaction),
                 created: MultimapIndex::new(),
                 email: Index::new(),
             }
         }
 
-        pub fn created(&self) -> MultimapIndexReader<'_, HumansIndexed<VERSION>, TS!(created)> {
+        pub fn created(&self) -> MultimapIndexReader<'_, HumansIndexed<VERSION>, TS!(created), Tx> {
             MultimapIndexReader::new(&self.created, &self.records)
         }
 
-        pub fn email(&self) -> IndexReader<'_, HumansIndexed<VERSION>, TS!(email)> {
+        pub fn email(&self) -> IndexReader<'_, HumansIndexed<VERSION>, TS!(email), Tx> {
             IndexReader::new(&self.email, &self.records)
         }
     }
 
-    impl<const VERSION: u64> Deref for HumansIndexedReader<VERSION> {
-        type Target = RecordReader<HumansIndexed<VERSION>>;
+    impl<const VERSION: u64, Tx: Transaction> Deref for HumansIndexedReader<VERSION, Tx> {
+        type Target = RecordReader<HumansIndexed<VERSION>, Tx>;
 
         fn deref(&self) -> &Self::Target {
             &self.records
+        }
+    }
+
+    impl<'write, const VERSION: u64> ReaderInWrite<'write, HumansIndexed<VERSION>>
+        for HumansIndexedReader<VERSION, &'write WriteTransaction>
+    {
+        fn new(write: &'write WriteTransaction) -> Self {
+            Self::new(&write)
+        }
+
+        fn tables(
+            &mut self,
+        ) -> (
+            &mut RecordReader<HumansIndexed<VERSION>, &'write WriteTransaction>,
+            impl AsMut<[&mut dyn IndexWriter<'write, HumansIndexed<VERSION>>]>,
+        ) {
+            (
+                &mut self.records,
+                [
+                    &mut self.created as &mut dyn IndexWriter<'write, _>,
+                    &mut self.email,
+                ],
+            )
         }
     }
 
@@ -281,6 +306,19 @@ mod tables_as_fields_example {
         }
 
         Ok(())
+    }
+
+    /// The same lookups inside a write. They see what it has changed so far.
+    fn example_query_in_a_write(database: &AppDatabase, email: &str) -> Result<(), QueryErr> {
+        database.write(|tx| {
+            if let Some((id, human)) = tx.humans_indexed.email().get_owned(email)? {
+                assert!(tx.humans_indexed.remove(&id)?);
+                assert!(tx.humans_indexed.email().get(email)?.is_none());
+                tx.humans_indexed.insert(&id, &human)?;
+            }
+
+            Ok(())
+        })
     }
 }
 

@@ -6,7 +6,7 @@
 
 use super::{
     CodecErr, CodecPhase,
-    database::{CatchDrop, DatabaseErr, ReadTransaction, WriteTransaction},
+    database::{CatchDrop, DatabaseErr, ReadTransaction, Transaction, WriteTransaction},
     orderable::Orderable,
     redb::{KeyAccess, StorableAccess, ValueBytes},
     storable::Storable,
@@ -20,10 +20,13 @@ use crate::{
 use ::redb::{
     MultimapTableHandle, ReadableMultimapTable, ReadableTable, ReadableTableMetadata, TableHandle,
 };
-use core::{cell::OnceCell, marker::PhantomData, ops::RangeBounds};
+use core::{
+    marker::PhantomData,
+    ops::{Deref, RangeBounds},
+};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::{Arc, OnceLock},
+    sync::OnceLock,
 };
 
 type IndexedValue<T, Name> = FieldValue<<T as RecordTable>::Record, Name>;
@@ -88,15 +91,17 @@ pub trait IndexedRecordTable: RecordTable {
     /// This table in the list that a database is opened with.
     const SPEC: TableSpec = TableSpec::indexed::<Self>();
 
+    /// This table's reader in a write transaction.
+    type ReaderInWrite<'write>: ReaderInWrite<'write, Self>;
+
     /// Opens the record table and its indexes for writes, creating those that
     /// are missing.
     fn open_write(
         self,
         write: &WriteTransaction,
     ) -> Result<IndexedRecordWriter<'_, Self>, TableErr> {
-        let mut table = IndexedRecordWriter::new(write);
-        table.records.table()?;
-        table.open_indexes()?;
+        let mut table = IndexedRecordWriter::<Self>::new(write);
+        table.open()?;
 
         Ok(table)
     }
@@ -168,7 +173,7 @@ impl TableSpec {
             open_write: |write| {
                 Self::open_records::<T>(write)?;
                 for index in T::INDEXES {
-                    (index.open_write)(write)?;
+                    drop((index.open_write)(write)?);
                 }
 
                 Ok(())
@@ -176,9 +181,8 @@ impl TableSpec {
             fill_indexes: |write| {
                 let records = Self::open_records::<T>(write).map_err(DatabaseErr::table)?;
                 for index in T::INDEXES {
-                    (index.open_write)(write)
-                        .map_err(DatabaseErr::table)?
-                        .fill(&records)?;
+                    let fill = (index.open_write)(write).map_err(DatabaseErr::table)?;
+                    fill(&records)?;
                 }
 
                 Ok(())
@@ -268,9 +272,14 @@ impl TableSpec {
 pub struct IndexSpec<T: RecordTable> {
     name: Ident<'static>,
     kind: MapKind,
-    open_write:
-        fn(&::redb::WriteTransaction) -> Result<Box<dyn IndexWriter<T> + '_>, ::redb::TableError>,
+    open_write: fn(&::redb::WriteTransaction) -> Result<FillIndex<'_, T>, ::redb::TableError>,
 }
+
+/// Adds an entry for every record to an index, unless it has entries already.
+type FillIndex<'write, T> = Box<
+    dyn FnOnce(&::redb::Table<'_, RecordKey<T>, RecordValue<T>>) -> Result<(), DatabaseErr>
+        + 'write,
+>;
 
 impl<T: RecordTable> IndexSpec<T> {
     /// Declares a unique index over the field named `Name`.
@@ -291,9 +300,11 @@ impl<T: RecordTable> IndexSpec<T> {
             kind: MapKind::Set,
             open_write: |write| {
                 let definition = ::redb::TableDefinition::new(Index::<T, Name>::PHYSICAL_NAME);
-                let table = CatchDrop(Some(write.open_table(definition)?));
+                let mut table = CatchDrop(Some(write.open_table(definition)?));
 
-                Ok(Box::new(IndexTable::<T, Name>::Unique(table)))
+                Ok(Box::new(move |records| {
+                    IndexTable::<T, Name>::Unique(&mut table).fill(records)
+                }))
             },
         }
     }
@@ -315,9 +326,11 @@ impl<T: RecordTable> IndexSpec<T> {
             open_write: |write| {
                 let definition =
                     ::redb::MultimapTableDefinition::new(MultimapIndex::<T, Name>::PHYSICAL_NAME);
-                let table = CatchDrop(Some(write.open_multimap_table(definition)?));
+                let mut table = CatchDrop(Some(write.open_multimap_table(definition)?));
 
-                Ok(Box::new(IndexTable::<T, Name>::Multi(table)))
+                Ok(Box::new(move |records| {
+                    IndexTable::<T, Name>::Multi(&mut table).fill(records)
+                }))
             },
         }
     }
@@ -410,30 +423,34 @@ pub type OwnedRow<T> = (
     <<T as RecordTable>::Record as Storable>::Owned,
 );
 
-/// A primary record table in a read transaction, opened when it is first used.
-pub struct RecordReader<T: RecordTable> {
-    read: Arc<::redb::ReadTransaction>,
-    table: OnceLock<::redb::ReadOnlyTable<RecordKey<T>, RecordValue<T>>>,
+/// A primary record table in a transaction, opened when it is first used.
+pub struct RecordReader<T: RecordTable, Tx: Transaction = ReadTransaction> {
+    transaction: Tx,
+    table: OnceLock<CatchDrop<Tx::Table<RecordKey<T>, RecordValue<T>>>>,
+    sharing: PhantomData<Tx::Sharing>,
 }
 
-impl<T: RecordTable> RecordReader<T> {
-    pub fn new(read: &ReadTransaction) -> Self {
+impl<T: RecordTable, Tx: Transaction> RecordReader<T, Tx> {
+    pub fn new(transaction: &Tx) -> Self {
         Self {
-            read: read.transaction.clone(),
+            transaction: transaction.clone(),
             table: OnceLock::new(),
+            sharing: PhantomData,
         }
     }
 
-    fn table(&self) -> Result<&::redb::ReadOnlyTable<RecordKey<T>, RecordValue<T>>, TableErr> {
+    fn table(&self) -> Result<&Tx::Table<RecordKey<T>, RecordValue<T>>, TableErr> {
         if let Some(table) = self.table.get() {
             return Ok(table);
         }
 
         let definition = ::redb::TableDefinition::new(T::PHYSICAL_NAME);
-        let table = CodecErr::catch(|| self.read.open_table(definition))?
+        let table = self
+            .transaction
+            .open_table(definition)?
             .map_err(|error| TableErr::backend("record open", error))?;
 
-        Ok(self.table.get_or_init(|| table))
+        Ok(self.table.get_or_init(|| CatchDrop(Some(table))))
     }
 
     /// Looks up a record without decoding its stored value.
@@ -455,14 +472,24 @@ impl<T: RecordTable> RecordReader<T> {
         &self,
         keys: impl RangeBounds<<T::Key as Storable>::Input>,
     ) -> Result<impl DoubleEndedIterator<Item = Result<RecordRow<'_, T>, TableErr>>, TableErr> {
-        Self::range_in(self.table()?, keys)
+        let backend = |error| TableErr::backend("record range", error);
+        let table = self.table()?;
+        let rows =
+            ValueBytes::<T::Key, TableKeyIdentity<T>>::with_range(keys, |keys| table.range(keys))?
+                .map_err(backend)?;
+
+        Ok(Steps::new(rows.map(move |row| {
+            let (key, record) = row.map_err(backend)?;
+
+            Ok((KeyAccess::new(key), StorableAccess::new(record)))
+        })))
     }
 
     /// Returns the number of records.
     pub fn len(&self) -> Result<u64, TableErr> {
-        self.table()?
-            .len()
-            .map_err(|error| TableErr::backend("record len", error))
+        let table = self.table()?;
+
+        CodecErr::catch(|| table.len())?.map_err(|error| TableErr::backend("record len", error))
     }
 
     /// Looks up the record of a key that an index lists.
@@ -477,26 +504,15 @@ impl<T: RecordTable> RecordReader<T> {
 
         Ok((key, StorableAccess::new(record)))
     }
+}
 
-    /// Reads a range of a record table that is open for reads or for writes.
-    fn range_in<'table>(
-        table: &'table impl ReadableTable<
-            ValueBytes<T::Key, TableKeyIdentity<T>>,
-            ValueBytes<T::Record, TableRecordIdentity<T>>,
-        >,
-        keys: impl RangeBounds<<T::Key as Storable>::Input>,
-    ) -> Result<impl DoubleEndedIterator<Item = Result<RecordRow<'table, T>, TableErr>>, TableErr>
-    {
-        let backend = |error| TableErr::backend("record range", error);
-        let rows =
-            ValueBytes::<T::Key, TableKeyIdentity<T>>::with_range(keys, |keys| table.range(keys))?
-                .map_err(backend)?;
+impl<'write, T: RecordTable> RecordReader<T, &'write WriteTransaction> {
+    fn table_mut(
+        &mut self,
+    ) -> Result<&mut ::redb::Table<'write, RecordKey<T>, RecordValue<T>>, TableErr> {
+        self.table()?;
 
-        Ok(Steps::new(rows.map(move |row| {
-            let (key, record) = row.map_err(backend)?;
-
-            Ok((KeyAccess::new(key), StorableAccess::new(record)))
-        })))
+        Ok(self.table.get_mut().expect("the table was just opened"))
     }
 }
 
@@ -565,71 +581,17 @@ where
     }
 }
 
-/// A primary record table in a write transaction, opened when it is first used.
-pub struct RecordWriter<'write, T: RecordTable> {
-    write: &'write WriteTransaction,
-    table: OnceCell<CatchDrop<::redb::Table<'write, RecordKey<T>, RecordValue<T>>>>,
+/// A primary record table in a write transaction, opened when it is first used. It
+/// is read like any [`RecordReader`], with the changes this transaction has made.
+pub struct RecordWriter<'write, T: UnindexedRecordTable> {
+    records: RecordReader<T, &'write WriteTransaction>,
 }
 
 impl<'write, T: UnindexedRecordTable> RecordWriter<'write, T> {
     pub fn new(write: &'write WriteTransaction) -> Self {
         Self {
-            write,
-            table: OnceCell::new(),
+            records: RecordReader::new(&write),
         }
-    }
-}
-
-impl<'write, T: RecordTable> RecordWriter<'write, T> {
-    fn table(&self) -> Result<&::redb::Table<'write, RecordKey<T>, RecordValue<T>>, TableErr> {
-        if let Some(table) = self.table.get() {
-            return Ok(table);
-        }
-
-        let definition = ::redb::TableDefinition::new(T::PHYSICAL_NAME);
-        let table = self
-            .write
-            .attempt(|| Ok(self.write.transaction.open_table(definition)))?
-            .map_err(|error| TableErr::backend("record open", error))?;
-
-        Ok(self.table.get_or_init(|| CatchDrop(Some(table))))
-    }
-
-    fn table_mut(
-        &mut self,
-    ) -> Result<&mut ::redb::Table<'write, RecordKey<T>, RecordValue<T>>, TableErr> {
-        self.table()?;
-
-        Ok(self.table.get_mut().expect("the table was just opened"))
-    }
-
-    /// Looks up a record, with the changes this transaction has made.
-    pub fn get(
-        &self,
-        key: &<T::Key as Storable>::Input,
-    ) -> Result<Option<StorableAccess<'_, T::Record, TableRecordIdentity<T>>>, TableErr> {
-        let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
-        let table = self.table()?;
-        let entry = CodecErr::catch(|| table.get(key.as_ref()))?
-            .map_err(|error| TableErr::backend("record get", error))?;
-
-        Ok(entry.map(StorableAccess::new))
-    }
-
-    /// Iterates over the records in a range of keys, in key order. `..` is all of
-    /// them.
-    pub fn range(
-        &self,
-        keys: impl RangeBounds<<T::Key as Storable>::Input>,
-    ) -> Result<impl DoubleEndedIterator<Item = Result<RecordRow<'_, T>, TableErr>>, TableErr> {
-        RecordReader::range_in(self.table()?, keys)
-    }
-
-    /// Returns the number of records.
-    pub fn len(&self) -> Result<u64, TableErr> {
-        let table = self.table()?;
-
-        CodecErr::catch(|| table.len())?.map_err(|error| TableErr::backend("record len", error))
     }
 
     /// Stores a new record. Fails if the key already has one.
@@ -640,8 +602,8 @@ impl<'write, T: RecordTable> RecordWriter<'write, T> {
     ) -> Result<(), TableErr> {
         let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
         let record = ValueBytes::<T::Record, TableRecordIdentity<T>>::encode(record)?;
-        let write = self.write;
-        let table = self.table_mut()?;
+        let write = self.records.transaction;
+        let table = self.records.table_mut()?;
         let stored = write.attempt(|| {
             ValueBytes::insert_new(table, key.as_ref(), record.as_ref())
                 .map_err(|error| TableErr::backend("record insert", error))
@@ -663,8 +625,9 @@ impl<'write, T: RecordTable> RecordWriter<'write, T> {
         let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
         let record = ValueBytes::<T::Record, TableRecordIdentity<T>>::encode(record)?;
 
-        self.write.attempt(|| {
+        self.records.transaction.attempt(|| {
             let Some(mut current) = self
+                .records
                 .table_mut()?
                 .get_mut(key.as_ref())
                 .map_err(|error| TableErr::backend("record replace", error))?
@@ -683,8 +646,8 @@ impl<'write, T: RecordTable> RecordWriter<'write, T> {
     /// Removes a key's record. Returns `false` if it has none.
     pub fn remove(&mut self, key: &<T::Key as Storable>::Input) -> Result<bool, TableErr> {
         let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
-        let write = self.write;
-        let table = self.table_mut()?;
+        let write = self.records.transaction;
+        let table = self.records.table_mut()?;
 
         write.attempt(|| {
             let old = table
@@ -697,63 +660,47 @@ impl<'write, T: RecordTable> RecordWriter<'write, T> {
     }
 }
 
+impl<'write, T: UnindexedRecordTable> Deref for RecordWriter<'write, T> {
+    type Target = RecordReader<T, &'write WriteTransaction>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.records
+    }
+}
+
 /// A record table and its indexes in a write transaction, opened when they are
-/// first used.
+/// first used. They are read like in a read transaction, with the changes this one
+/// has made.
 ///
 /// Every write changes the record and its index entries together, or nothing.
 pub struct IndexedRecordWriter<'write, T: IndexedRecordTable> {
-    records: RecordWriter<'write, T>,
-    /// Empty until the first write.
-    indexes: Vec<Box<dyn IndexWriter<T> + 'write>>,
+    reader: T::ReaderInWrite<'write>,
 }
 
 impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
     pub fn new(write: &'write WriteTransaction) -> Self {
         Self {
-            records: RecordWriter {
-                write,
-                table: OnceCell::new(),
-            },
-            indexes: Vec::new(),
+            reader: T::ReaderInWrite::new(write),
         }
     }
 
-    fn open_indexes(&mut self) -> Result<(), TableErr> {
-        if self.indexes.is_empty() {
-            let write = self.records.write;
-            self.indexes = T::INDEXES
-                .iter()
-                .map(|index| {
-                    write
-                        .attempt(|| Ok((index.open_write)(&write.transaction)))?
-                        .map_err(|error| TableErr::backend("index open", error))
-                })
-                .collect::<Result<_, _>>()?;
+    /// Returns the record table and all of its indexes, opened.
+    fn open(
+        &mut self,
+    ) -> Result<
+        (
+            &mut RecordReader<T, &'write WriteTransaction>,
+            impl AsMut<[&mut dyn IndexWriter<'write, T>]>,
+        ),
+        TableErr,
+    > {
+        let (records, mut indexes) = self.reader.tables();
+        records.table()?;
+        for index in indexes.as_mut() {
+            index.open(records.transaction)?;
         }
 
-        Ok(())
-    }
-
-    /// Looks up a record, with the changes this transaction has made.
-    pub fn get(
-        &self,
-        key: &<T::Key as Storable>::Input,
-    ) -> Result<Option<StorableAccess<'_, T::Record, TableRecordIdentity<T>>>, TableErr> {
-        self.records.get(key)
-    }
-
-    /// Iterates over the records in a range of keys, in key order. `..` is all of
-    /// them.
-    pub fn range(
-        &self,
-        keys: impl RangeBounds<<T::Key as Storable>::Input>,
-    ) -> Result<impl DoubleEndedIterator<Item = Result<RecordRow<'_, T>, TableErr>>, TableErr> {
-        self.records.range(keys)
-    }
-
-    /// Returns the number of records.
-    pub fn len(&self) -> Result<u64, TableErr> {
-        self.records.len()
+        Ok((records, indexes))
     }
 
     /// Stores a new record. Fails if the key already has one, or if another
@@ -766,19 +713,19 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
         let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
         let record = ValueBytes::<T::Record, TableRecordIdentity<T>>::encode(record)?;
         let new = Self::archived(record.as_ref())?;
-        self.open_indexes()?;
+        let (records, mut indexes) = self.open()?;
 
-        self.records.write.attempt(|| {
+        records.transaction.attempt(|| {
             let stored =
-                ValueBytes::insert_new(self.records.table_mut()?, key.as_ref(), record.as_ref())
+                ValueBytes::insert_new(records.table_mut()?, key.as_ref(), record.as_ref())
                     .map_err(|error| TableErr::backend("record insert", error))?;
             if !stored {
                 return Err(TableErr::KeyExists);
             }
             if let Err(error) =
-                Self::update_indexes(&mut self.indexes, key.as_ref(), None, Some(new))
+                Self::update_indexes(indexes.as_mut(), key.as_ref(), None, Some(new))
             {
-                self.records
+                records
                     .table_mut()?
                     .remove(key.as_ref())
                     .map_err(|error| TableErr::backend("record insert", error))?;
@@ -799,11 +746,10 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
         let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
         let record = ValueBytes::<T::Record, TableRecordIdentity<T>>::encode(record)?;
         let new = Self::archived(record.as_ref())?;
-        self.open_indexes()?;
+        let (records, mut indexes) = self.open()?;
 
-        self.records.write.attempt(|| {
-            let Some(mut current) = self
-                .records
+        records.transaction.attempt(|| {
+            let Some(mut current) = records
                 .table_mut()?
                 .get_mut(key.as_ref())
                 .map_err(|error| TableErr::backend("record replace", error))?
@@ -812,7 +758,7 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
             };
 
             let old = Self::archived(current.value())?;
-            Self::update_indexes(&mut self.indexes, key.as_ref(), Some(old), Some(new))?;
+            Self::update_indexes(indexes.as_mut(), key.as_ref(), Some(old), Some(new))?;
             current
                 .insert(record.as_ref())
                 .map_err(|error| TableErr::backend("record replace", error))?;
@@ -824,11 +770,10 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
     /// Removes a key's record. Returns `false` if it has none.
     pub fn remove(&mut self, key: &<T::Key as Storable>::Input) -> Result<bool, TableErr> {
         let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
-        self.open_indexes()?;
+        let (records, mut indexes) = self.open()?;
 
-        self.records.write.attempt(|| {
-            let Some(old) = self
-                .records
+        records.transaction.attempt(|| {
+            let Some(old) = records
                 .table()?
                 .get(key.as_ref())
                 .map_err(|error| TableErr::backend("record remove", error))?
@@ -838,15 +783,14 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
 
             // Read before it is removed, so that a damaged record changes nothing.
             Self::update_indexes(
-                &mut self.indexes,
+                indexes.as_mut(),
                 key.as_ref(),
                 Some(Self::archived(old.value())?),
                 None,
             )?;
             drop(old);
 
-            let old = self
-                .records
+            let old = records
                 .table_mut()?
                 .remove(key.as_ref())
                 .map_err(|error| TableErr::backend("record remove", error))?;
@@ -862,7 +806,7 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
 
     /// Moves a key's entry in every index from its old record to its new one.
     fn update_indexes(
-        indexes: &mut [Box<dyn IndexWriter<T> + 'write>],
+        indexes: &mut [&mut dyn IndexWriter<'write, T>],
         key: &[u8],
         old: Option<&::rkyv::Archived<T::Record>>,
         new: Option<&::rkyv::Archived<T::Record>>,
@@ -881,23 +825,49 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
     }
 }
 
-/// A unique index over `T`'s field named `Name`, opened at its first read.
-pub struct Index<T, Name>
-where
-    T: IndexSchemaIdentity<Name>,
-    Name: tstr::IsTStr + ?Sized,
-    T::Record: FieldSchema<Name>,
-    IndexedValue<T, Name>: Orderable,
-{
-    table: OnceLock<::redb::ReadOnlyTable<IndexKey<T, Name>, RecordKey<T>>>,
+impl<'write, T: IndexedRecordTable> Deref for IndexedRecordWriter<'write, T> {
+    type Target = T::ReaderInWrite<'write>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.reader
+    }
 }
 
-impl<T, Name> Index<T, Name>
+/// What a writer needs of its table's reader.
+#[doc(hidden)]
+pub trait ReaderInWrite<'write, T: RecordTable>:
+    Deref<Target = RecordReader<T, &'write WriteTransaction>>
+{
+    fn new(write: &'write WriteTransaction) -> Self;
+
+    /// Returns the record table and all of its indexes.
+    fn tables(
+        &mut self,
+    ) -> (
+        &mut RecordReader<T, &'write WriteTransaction>,
+        impl AsMut<[&mut dyn IndexWriter<'write, T>]>,
+    );
+}
+
+/// A unique index over `T`'s field named `Name`, opened when it is first used.
+pub struct Index<T, Name, Tx = ReadTransaction>
 where
     T: IndexSchemaIdentity<Name>,
     Name: tstr::IsTStr + ?Sized,
     T::Record: FieldSchema<Name>,
     IndexedValue<T, Name>: Orderable,
+    Tx: Transaction,
+{
+    table: OnceLock<CatchDrop<Tx::Table<IndexKey<T, Name>, RecordKey<T>>>>,
+}
+
+impl<T, Name, Tx> Index<T, Name, Tx>
+where
+    T: IndexSchemaIdentity<Name>,
+    Name: tstr::IsTStr + ?Sized,
+    T::Record: FieldSchema<Name>,
+    IndexedValue<T, Name>: Orderable,
+    Tx: Transaction,
 {
     /// The physical redb table name backing this index.
     pub const PHYSICAL_NAME: &'static str = PhysicalName::index::<T, Name>(MapKind::SET).encode();
@@ -915,42 +885,45 @@ where
 
     fn table(
         &self,
-        read: &::redb::ReadTransaction,
-    ) -> Result<&::redb::ReadOnlyTable<IndexKey<T, Name>, RecordKey<T>>, QueryErr> {
+        transaction: &Tx,
+    ) -> Result<&Tx::Table<IndexKey<T, Name>, RecordKey<T>>, TableErr> {
         if let Some(table) = self.table.get() {
             return Ok(table);
         }
 
         let definition = ::redb::TableDefinition::new(Self::PHYSICAL_NAME);
-        let table = CodecErr::catch(|| read.open_table(definition))?
-            .map_err(|error| QueryErr::backend("index open", error))?;
+        let table = transaction
+            .open_table(definition)?
+            .map_err(|error| TableErr::backend("index open", error))?;
 
-        Ok(self.table.get_or_init(|| table))
+        Ok(self.table.get_or_init(|| CatchDrop(Some(table))))
     }
 }
 
 /// A unique index from field values to records, read through its table.
-pub struct IndexReader<'read, T, Name>
+pub struct IndexReader<'read, T, Name, Tx = ReadTransaction>
 where
     T: IndexSchemaIdentity<Name>,
     Name: tstr::IsTStr + ?Sized,
     T::Record: FieldSchema<Name>,
     IndexedValue<T, Name>: Orderable,
+    Tx: Transaction,
 {
-    index: &'read Index<T, Name>,
-    records: &'read RecordReader<T>,
+    index: &'read Index<T, Name, Tx>,
+    records: &'read RecordReader<T, Tx>,
 }
 
-impl<'read, T, Name> IndexReader<'read, T, Name>
+impl<'read, T, Name, Tx> IndexReader<'read, T, Name, Tx>
 where
     T: IndexSchemaIdentity<Name>,
     Name: tstr::IsTStr + ?Sized,
     T::Record: FieldSchema<Name>,
     IndexedValue<T, Name>: Orderable,
+    Tx: Transaction,
 {
     /// `index` must always be read with the same `records`: once opened, it stays
     /// in their transaction.
-    pub fn new(index: &'read Index<T, Name>, records: &'read RecordReader<T>) -> Self {
+    pub fn new(index: &'read Index<T, Name, Tx>, records: &'read RecordReader<T, Tx>) -> Self {
         Self { index, records }
     }
 
@@ -960,7 +933,7 @@ where
         key: &<IndexedValue<T, Name> as Storable>::Input,
     ) -> Result<Option<KeyAccess<'read, T::Key, TableKeyIdentity<T>>>, QueryErr> {
         let key = ValueBytes::<IndexedValue<T, Name>, TableIndexIdentity<T, Name>>::encode(key)?;
-        let table = self.index.table(&self.records.read)?;
+        let table = self.index.table(&self.records.transaction)?;
         let entry = CodecErr::catch(|| table.get(key.as_ref()))?
             .map_err(|error| QueryErr::backend("index get", error))?;
 
@@ -994,12 +967,12 @@ where
         keys: Keys,
     ) -> Result<
         impl DoubleEndedIterator<Item = Result<RecordRow<'read, T>, QueryErr>>
-        + use<'read, T, Name, Keys>,
+        + use<'read, T, Name, Tx, Keys>,
         QueryErr,
     > {
         let backend = |error| QueryErr::backend("index range", error);
         let records = self.records;
-        let table = self.index.table(&records.read)?;
+        let table = self.index.table(&records.transaction)?;
         let entries =
             IndexKey::<T, Name>::with_range(keys, |keys| table.range(keys))?.map_err(backend)?;
 
@@ -1014,23 +987,25 @@ where
     }
 }
 
-/// A non-unique index over `T`'s field named `Name`, opened at its first read.
-pub struct MultimapIndex<T, Name>
+/// A non-unique index over `T`'s field named `Name`, opened when it is first used.
+pub struct MultimapIndex<T, Name, Tx = ReadTransaction>
 where
     T: IndexSchemaIdentity<Name>,
     Name: tstr::IsTStr + ?Sized,
     T::Record: FieldSchema<Name>,
     IndexedValue<T, Name>: Orderable,
+    Tx: Transaction,
 {
-    table: OnceLock<::redb::ReadOnlyMultimapTable<IndexKey<T, Name>, RecordKey<T>>>,
+    table: OnceLock<CatchDrop<Tx::MultimapTable<IndexKey<T, Name>, RecordKey<T>>>>,
 }
 
-impl<T, Name> MultimapIndex<T, Name>
+impl<T, Name, Tx> MultimapIndex<T, Name, Tx>
 where
     T: IndexSchemaIdentity<Name>,
     Name: tstr::IsTStr + ?Sized,
     T::Record: FieldSchema<Name>,
     IndexedValue<T, Name>: Orderable,
+    Tx: Transaction,
 {
     /// The physical redb multimap name backing this index.
     pub const PHYSICAL_NAME: &'static str = PhysicalName::index::<T, Name>(MapKind::MAP).encode();
@@ -1048,42 +1023,48 @@ where
 
     fn table(
         &self,
-        read: &::redb::ReadTransaction,
-    ) -> Result<&::redb::ReadOnlyMultimapTable<IndexKey<T, Name>, RecordKey<T>>, QueryErr> {
+        transaction: &Tx,
+    ) -> Result<&Tx::MultimapTable<IndexKey<T, Name>, RecordKey<T>>, TableErr> {
         if let Some(table) = self.table.get() {
             return Ok(table);
         }
 
         let definition = ::redb::MultimapTableDefinition::new(Self::PHYSICAL_NAME);
-        let table = CodecErr::catch(|| read.open_multimap_table(definition))?
-            .map_err(|error| QueryErr::backend("index open", error))?;
+        let table = transaction
+            .open_multimap_table(definition)?
+            .map_err(|error| TableErr::backend("index open", error))?;
 
-        Ok(self.table.get_or_init(|| table))
+        Ok(self.table.get_or_init(|| CatchDrop(Some(table))))
     }
 }
 
 /// A multimap index from field values to records, read through its table.
-pub struct MultimapIndexReader<'read, T, Name>
+pub struct MultimapIndexReader<'read, T, Name, Tx = ReadTransaction>
 where
     T: IndexSchemaIdentity<Name>,
     Name: tstr::IsTStr + ?Sized,
     T::Record: FieldSchema<Name>,
     IndexedValue<T, Name>: Orderable,
+    Tx: Transaction,
 {
-    index: &'read MultimapIndex<T, Name>,
-    records: &'read RecordReader<T>,
+    index: &'read MultimapIndex<T, Name, Tx>,
+    records: &'read RecordReader<T, Tx>,
 }
 
-impl<'read, T, Name> MultimapIndexReader<'read, T, Name>
+impl<'read, T, Name, Tx> MultimapIndexReader<'read, T, Name, Tx>
 where
     T: IndexSchemaIdentity<Name>,
     Name: tstr::IsTStr + ?Sized,
     T::Record: FieldSchema<Name>,
     IndexedValue<T, Name>: Orderable,
+    Tx: Transaction,
 {
     /// `index` must always be read with the same `records`: once opened, it stays
     /// in their transaction.
-    pub fn new(index: &'read MultimapIndex<T, Name>, records: &'read RecordReader<T>) -> Self {
+    pub fn new(
+        index: &'read MultimapIndex<T, Name, Tx>,
+        records: &'read RecordReader<T, Tx>,
+    ) -> Self {
         Self { index, records }
     }
 
@@ -1093,7 +1074,7 @@ where
         key: &<IndexedValue<T, Name> as Storable>::Input,
     ) -> Result<MultimapValues<'read, T::Key, TableKeyIdentity<T>>, QueryErr> {
         let key = ValueBytes::<IndexedValue<T, Name>, TableIndexIdentity<T, Name>>::encode(key)?;
-        let table = self.index.table(&self.records.read)?;
+        let table = self.index.table(&self.records.transaction)?;
         let members = CodecErr::catch(|| table.get(key.as_ref()))?
             .map_err(|error| QueryErr::backend("index get", error))?;
 
@@ -1107,7 +1088,7 @@ where
         &self,
         key: &<IndexedValue<T, Name> as Storable>::Input,
     ) -> Result<
-        impl DoubleEndedIterator<Item = Result<RecordRow<'read, T>, QueryErr>> + use<'read, T, Name>,
+        impl DoubleEndedIterator<Item = Result<RecordRow<'read, T>, QueryErr>> + use<'read, T, Name, Tx>,
         QueryErr,
     > {
         let records = self.records;
@@ -1136,12 +1117,12 @@ where
         keys: Keys,
     ) -> Result<
         impl DoubleEndedIterator<Item = Result<RecordRow<'read, T>, QueryErr>>
-        + use<'read, T, Name, Keys>,
+        + use<'read, T, Name, Tx, Keys>,
         QueryErr,
     > {
         let backend = |error| QueryErr::backend("index range", error);
         let records = self.records;
-        let table = self.index.table(&records.read)?;
+        let table = self.index.table(&records.transaction)?;
         let entries =
             IndexKey::<T, Name>::with_range(keys, |keys| table.range(keys))?.map_err(backend)?;
         let entries = Steps::new(entries.map(move |entry| {
@@ -1195,37 +1176,80 @@ impl<S: Orderable, I: SchemaIdentity<S>> DoubleEndedIterator for MultimapValues<
     }
 }
 
-/// One index of `T` opened for writes, with its field type erased.
-trait IndexWriter<T: RecordTable> {
+/// One index of `T` in a write transaction, with its field type erased.
+#[doc(hidden)]
+pub trait IndexWriter<'write, T: RecordTable> {
+    fn open(&self, write: &'write WriteTransaction) -> Result<(), TableErr>;
+
     /// Moves a key's entry from its old record's value to its new one's, or
-    /// fails and changes nothing.
+    /// fails and changes nothing. The index must be open.
     fn change(
         &mut self,
         key: &[u8],
         old: Option<&::rkyv::Archived<T::Record>>,
         new: Option<&::rkyv::Archived<T::Record>>,
     ) -> Result<(), TableErr>;
-
-    /// Adds an entry for every record, unless the index has entries already.
-    fn fill(
-        &mut self,
-        records: &::redb::Table<'_, RecordKey<T>, RecordValue<T>>,
-    ) -> Result<(), DatabaseErr>;
 }
 
-/// The redb table behind one open index.
-enum IndexTable<'write, T, Name>
+impl<'write, T, Name> IndexWriter<'write, T> for Index<T, Name, &'write WriteTransaction>
 where
     T: IndexSchemaIdentity<Name>,
     Name: tstr::IsTStr + ?Sized,
     T::Record: FieldSchema<Name>,
     IndexedValue<T, Name>: Orderable,
 {
-    Unique(CatchDrop<::redb::Table<'write, IndexKey<T, Name>, RecordKey<T>>>),
-    Multi(CatchDrop<::redb::MultimapTable<'write, IndexKey<T, Name>, RecordKey<T>>>),
+    fn open(&self, write: &'write WriteTransaction) -> Result<(), TableErr> {
+        self.table(&write).map(|_| ())
+    }
+
+    fn change(
+        &mut self,
+        key: &[u8],
+        old: Option<&::rkyv::Archived<T::Record>>,
+        new: Option<&::rkyv::Archived<T::Record>>,
+    ) -> Result<(), TableErr> {
+        let table = self.table.get_mut().expect("the index is open");
+
+        IndexTable::<T, Name>::Unique(table).change(key, old, new)
+    }
 }
 
-impl<T, Name> IndexWriter<T> for IndexTable<'_, T, Name>
+impl<'write, T, Name> IndexWriter<'write, T> for MultimapIndex<T, Name, &'write WriteTransaction>
+where
+    T: IndexSchemaIdentity<Name>,
+    Name: tstr::IsTStr + ?Sized,
+    T::Record: FieldSchema<Name>,
+    IndexedValue<T, Name>: Orderable,
+{
+    fn open(&self, write: &'write WriteTransaction) -> Result<(), TableErr> {
+        self.table(&write).map(|_| ())
+    }
+
+    fn change(
+        &mut self,
+        key: &[u8],
+        old: Option<&::rkyv::Archived<T::Record>>,
+        new: Option<&::rkyv::Archived<T::Record>>,
+    ) -> Result<(), TableErr> {
+        let table = self.table.get_mut().expect("the index is open");
+
+        IndexTable::<T, Name>::Multi(table).change(key, old, new)
+    }
+}
+
+/// The redb table behind one open index.
+enum IndexTable<'table, 'write, T, Name>
+where
+    T: IndexSchemaIdentity<Name>,
+    Name: tstr::IsTStr + ?Sized,
+    T::Record: FieldSchema<Name>,
+    IndexedValue<T, Name>: Orderable,
+{
+    Unique(&'table mut ::redb::Table<'write, IndexKey<T, Name>, RecordKey<T>>),
+    Multi(&'table mut ::redb::MultimapTable<'write, IndexKey<T, Name>, RecordKey<T>>),
+}
+
+impl<T, Name> IndexTable<'_, '_, T, Name>
 where
     T: IndexSchemaIdentity<Name>,
     Name: tstr::IsTStr + ?Sized,

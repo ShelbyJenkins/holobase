@@ -4,13 +4,15 @@
 //! Opens and creates database files, and starts the transactions that their
 //! tables are read and written in.
 
-use super::{CodecErr, TableErr, TableSpec};
+use super::{CodecErr, Sealed, TableErr, TableSpec};
 use crate::identity::Ident;
 use ::redb::{
-    DatabaseError, MultimapTableHandle, ReadOnlyDatabase, ReadableDatabase, ReadableTable,
-    StorageError, TableDefinition, TableError, TableHandle, backends::FileBackend,
+    DatabaseError, Key, MultimapTableDefinition, MultimapTableHandle, ReadOnlyDatabase,
+    ReadableDatabase, ReadableMultimapTable, ReadableTable, StorageError, TableDefinition,
+    TableError, TableHandle, Value, backends::FileBackend,
 };
 use core::{
+    cell::Cell,
     ops::{Deref, DerefMut},
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -293,15 +295,64 @@ impl Database {
     }
 }
 
+/// What a table is read in: a read, or a write with the changes it has made.
+pub trait Transaction: Sealed + Clone {
+    #[doc(hidden)]
+    type Table<K: Key + 'static, V: Value + 'static>: ReadableTable<K, V>;
+    #[doc(hidden)]
+    type MultimapTable<K: Key + 'static, V: Key + 'static>: ReadableMultimapTable<K, V>;
+    /// Keeps threads from sharing a table in a write, where only one of them could
+    /// open it.
+    #[doc(hidden)]
+    type Sharing;
+
+    #[doc(hidden)]
+    fn open_table<K: Key + 'static, V: Value + 'static>(
+        &self,
+        definition: TableDefinition<'_, K, V>,
+    ) -> Result<Result<Self::Table<K, V>, TableError>, TableErr>;
+
+    #[doc(hidden)]
+    fn open_multimap_table<K: Key + 'static, V: Key + 'static>(
+        &self,
+        definition: MultimapTableDefinition<'_, K, V>,
+    ) -> Result<Result<Self::MultimapTable<K, V>, TableError>, TableErr>;
+}
+
 /// A database as it was when the transaction started.
+#[derive(Clone)]
 pub struct ReadTransaction {
-    pub(crate) transaction: Arc<::redb::ReadTransaction>,
+    transaction: Arc<::redb::ReadTransaction>,
+}
+
+impl Sealed for ReadTransaction {}
+
+impl Transaction for ReadTransaction {
+    type Table<K: Key + 'static, V: Value + 'static> = ::redb::ReadOnlyTable<K, V>;
+    type MultimapTable<K: Key + 'static, V: Key + 'static> = ::redb::ReadOnlyMultimapTable<K, V>;
+    type Sharing = ();
+
+    fn open_table<K: Key + 'static, V: Value + 'static>(
+        &self,
+        definition: TableDefinition<'_, K, V>,
+    ) -> Result<Result<Self::Table<K, V>, TableError>, TableErr> {
+        Ok(CodecErr::catch(|| self.transaction.open_table(definition))?)
+    }
+
+    fn open_multimap_table<K: Key + 'static, V: Key + 'static>(
+        &self,
+        definition: MultimapTableDefinition<'_, K, V>,
+    ) -> Result<Result<Self::MultimapTable<K, V>, TableError>, TableErr> {
+        Ok(CodecErr::catch(|| {
+            self.transaction.open_multimap_table(definition)
+        })?)
+    }
 }
 
 /// Changes that nobody else sees until they are committed. Dropping it discards
 /// them.
 pub struct WriteTransaction {
-    pub(crate) transaction: CatchDrop<::redb::WriteTransaction>,
+    transaction: CatchDrop<::redb::WriteTransaction>,
     damaged: AtomicBool,
 }
 
@@ -330,6 +381,28 @@ impl WriteTransaction {
 
         CodecErr::catch(|| transaction.commit())?
             .map_err(|error| DatabaseErr::backend("commit", error))
+    }
+}
+
+impl Sealed for &WriteTransaction {}
+
+impl<'write> Transaction for &'write WriteTransaction {
+    type Table<K: Key + 'static, V: Value + 'static> = ::redb::Table<'write, K, V>;
+    type MultimapTable<K: Key + 'static, V: Key + 'static> = ::redb::MultimapTable<'write, K, V>;
+    type Sharing = Cell<()>;
+
+    fn open_table<K: Key + 'static, V: Value + 'static>(
+        &self,
+        definition: TableDefinition<'_, K, V>,
+    ) -> Result<Result<Self::Table<K, V>, TableError>, TableErr> {
+        self.attempt(|| Ok(self.transaction.open_table(definition)))
+    }
+
+    fn open_multimap_table<K: Key + 'static, V: Key + 'static>(
+        &self,
+        definition: MultimapTableDefinition<'_, K, V>,
+    ) -> Result<Result<Self::MultimapTable<K, V>, TableError>, TableErr> {
+        self.attempt(|| Ok(self.transaction.open_multimap_table(definition)))
     }
 }
 
