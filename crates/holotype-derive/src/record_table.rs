@@ -7,11 +7,12 @@
 use super::*;
 use proc_macro2::Span;
 use syn::{
-    LitInt, LitStr, Visibility,
+    Attribute, LitInt, LitStr, Visibility,
     parse::{Parse, ParseStream},
 };
 
 pub struct RecordTable {
+    docs: Vec<Attribute>,
     key: Type,
     record: Type,
     vis: Visibility,
@@ -23,6 +24,7 @@ pub struct RecordTable {
 impl RecordTable {
     pub fn expand(&self) -> Result<TokenStream2, Error> {
         let Self {
+            docs,
             key,
             record,
             vis,
@@ -55,6 +57,7 @@ impl RecordTable {
         };
 
         Ok(quote! {
+            #(#docs)*
             #[derive(::core::clone::Clone, ::core::marker::Copy)]
             #vis struct #name<const VERSION: u64>;
 
@@ -96,7 +99,12 @@ impl RecordTable {
         let mut members = TokenStream2::new();
         let mut values = TokenStream2::new();
         let mut functions = TokenStream2::new();
-        for TableIndex { field, is_unique } in indexes {
+        for TableIndex {
+            docs,
+            field,
+            is_unique,
+        } in indexes
+        {
             // Every token points to the field, and so do the compiler's errors.
             let span = Span::call_site().located_at(field.span());
             let runtime = TokenStream2::from_iter(runtime.clone().into_iter().map(|mut token| {
@@ -130,6 +138,7 @@ impl RecordTable {
                 #member: #runtime::logical::#index::new(),
             });
             functions.extend(quote_spanned! {span=>
+                #(#docs)*
                 pub fn #field(&self) -> #runtime::logical::#index_reader<'_, #table, #field_name> {
                     #runtime::logical::#index_reader::new(&self.#member, &self.records)
                 }
@@ -150,6 +159,7 @@ impl RecordTable {
             }
 
             impl #reader<#version> {
+                /// Reads the table in this transaction.
                 pub fn new(read: &#runtime::logical::ReadTransaction) -> Self {
                     Self {
                         records: #runtime::logical::RecordReader::new(read),
@@ -173,6 +183,7 @@ impl RecordTable {
 
 impl Parse for RecordTable {
     fn parse(input: ParseStream<'_>) -> Result<Self, Error> {
+        let docs = input.call(Attribute::parse_outer)?;
         let key = input.parse()?;
         input.parse::<Token![,]>()?;
         let record = input.parse()?;
@@ -207,6 +218,7 @@ impl Parse for RecordTable {
         }
 
         Ok(Self {
+            docs,
             key,
             record,
             vis,
@@ -218,6 +230,7 @@ impl Parse for RecordTable {
 }
 
 struct TableIndex {
+    docs: Vec<Attribute>,
     field: Ident,
     is_unique: bool,
 }
@@ -229,6 +242,7 @@ impl TableIndex {
 
 impl Parse for TableIndex {
     fn parse(input: ParseStream<'_>) -> Result<Self, Error> {
+        let docs = input.call(Attribute::parse_outer)?;
         let kind = input.parse::<Ident>()?;
         let is_unique = kind == "unique";
         if !is_unique && kind != "many" {
@@ -250,6 +264,10 @@ impl Parse for TableIndex {
             ));
         }
 
-        Ok(Self { field, is_unique })
+        Ok(Self {
+            docs,
+            field,
+            is_unique,
+        })
     }
 }

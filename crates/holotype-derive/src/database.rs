@@ -7,11 +7,12 @@
 use super::*;
 use proc_macro2::Span;
 use syn::{
-    Visibility,
+    Attribute, Visibility,
     parse::{Parse, ParseStream},
 };
 
 pub struct Database {
+    docs: Vec<Attribute>,
     vis: Visibility,
     name: Ident,
     tables: Punctuated<DatabaseTable, Token![,]>,
@@ -34,7 +35,12 @@ impl Database {
     ];
 
     pub fn expand(&self) -> Result<TokenStream2, Error> {
-        let Self { vis, name, tables } = self;
+        let Self {
+            docs,
+            vis,
+            name,
+            tables,
+        } = self;
         let runtime = resolve_runtime_path()?;
         let logical = quote!(#runtime::logical);
         let read = format_ident!("{name}Read");
@@ -59,23 +65,26 @@ impl Database {
         let mut reader_values = TokenStream2::new();
         let mut writers = TokenStream2::new();
         let mut writer_values = TokenStream2::new();
-        for DatabaseTable { field, table } in tables {
+        for DatabaseTable { docs, field, table } in tables {
             // The compiler's errors point to the table.
             let span = Span::call_site().located_at(table.span());
             let record_table = quote_spanned!(span=> <#table as #logical::RecordTable>);
 
             specs.extend(quote_spanned!(span=> <#table>::SPEC,));
-            readers.extend(quote_spanned!(span=> pub #field: #record_table::Reader,));
+            readers.extend(quote_spanned!(span=> #(#docs)* pub #field: #record_table::Reader,));
             reader_values.extend(quote_spanned! {span=>
                 #field: <#record_table::Reader>::new(&transaction),
             });
-            writers.extend(quote_spanned!(span=> pub #field: #record_table::Writer<'write>,));
+            writers.extend(quote_spanned! {span=>
+                #(#docs)* pub #field: #record_table::Writer<'write>,
+            });
             writer_values.extend(quote_spanned! {span=>
                 #field: <#record_table::Writer<'write>>::new(transaction),
             });
         }
 
         Ok(quote! {
+            #(#docs)*
             #vis struct #name(#logical::Database);
 
             impl #name {
@@ -138,6 +147,7 @@ impl Database {
 
 impl Parse for Database {
     fn parse(input: ParseStream<'_>) -> Result<Self, Error> {
+        let docs = input.call(Attribute::parse_outer)?;
         let vis = input.parse()?;
         let name = input.parse()?;
         let list;
@@ -147,21 +157,28 @@ impl Parse for Database {
         }
         let tables = Punctuated::parse_terminated(&list)?;
 
-        Ok(Self { vis, name, tables })
+        Ok(Self {
+            docs,
+            vis,
+            name,
+            tables,
+        })
     }
 }
 
 struct DatabaseTable {
+    docs: Vec<Attribute>,
     field: Ident,
     table: Type,
 }
 
 impl Parse for DatabaseTable {
     fn parse(input: ParseStream<'_>) -> Result<Self, Error> {
+        let docs = input.call(Attribute::parse_outer)?;
         let field = input.parse()?;
         input.parse::<Token![:]>()?;
         let table = input.parse()?;
 
-        Ok(Self { field, table })
+        Ok(Self { docs, field, table })
     }
 }

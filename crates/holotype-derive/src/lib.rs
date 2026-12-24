@@ -70,6 +70,7 @@ pub fn holotype(args: TokenStream, item: TokenStream) -> TokenStream {
 }
 
 /// Declares a table by its key, record, name and version, and its indexes.
+/// Doc comments go in front of the key and of each index.
 ///
 /// ```ignore
 /// record_table!(u64, Human, pub Humans, 1);
