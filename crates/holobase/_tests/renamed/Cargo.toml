@@ -1,0 +1,10 @@
+[package]
+name = "renamed-runtime-fixture"
+edition = "2024"
+publish = false
+version = "0.0.0"
+
+[dependencies]
+my_holobase = { package = "holobase", path = "../.." }
+
+[workspace]

@@ -1,0 +1,17 @@
+[package]
+description="Holobase: Make Redb a DB."
+edition="2024"
+license="MIT OR Apache-2.0"
+name="holobase"
+rust-version="1.92.0"
+version="0.1.0"
+
+[dependencies]
+const_format.workspace=true
+const_panic.workspace=true
+redb.workspace=true
+holobase-derive={path="../holobase-derive", version="0.1.0"}
+rkyv.workspace=true
+thiserror.workspace=true
+tstr.workspace=true
+uuid.workspace=true

@@ -1,0 +1,10 @@
+[package]
+name = "holobase-ui-fixtures"
+edition = "2024"
+publish = false
+version = "0.0.0"
+
+[dependencies]
+holobase = { path = "../.." }
+
+[workspace]

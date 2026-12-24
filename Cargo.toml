@@ -1,6 +1,6 @@
 [workspace]
-# members=["crates/holotype", "crates/holotype-derive"]
-members=["crates/holotype"]
+# members=["crates/holobase", "crates/holobase-derive"]
+members=["crates/holobase"]
 resolver="3"
 
 [workspace.dependencies]
