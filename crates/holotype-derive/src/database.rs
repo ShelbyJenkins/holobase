@@ -71,7 +71,7 @@ impl Database {
             });
             writers.extend(quote_spanned!(span=> pub #field: #record_table::Writer<'write>,));
             writer_values.extend(quote_spanned! {span=>
-                #field: <#record_table::Writer<'_>>::new(&transaction),
+                #field: <#record_table::Writer<'write>>::new(transaction),
             });
         }
 
@@ -106,7 +106,7 @@ impl Database {
                     ) -> ::core::result::Result<R, E>,
                 ) -> ::core::result::Result<R, E> {
                     let transaction = self.0.write().map_err(#logical::TableErr::Database)?;
-                    let result = change(&mut #write { #writer_values })?;
+                    let result = change(&mut #write::new(&transaction))?;
                     transaction.commit().map_err(#logical::TableErr::Database)?;
 
                     ::core::result::Result::Ok(result)
@@ -121,6 +121,13 @@ impl Database {
             #[doc = #write_doc]
             #vis struct #write<'write> {
                 #writers
+            }
+
+            // Not a part of `write`, whose `R` and `E` would hide tables with these names.
+            impl<'write> #write<'write> {
+                fn new(transaction: &'write #logical::WriteTransaction) -> Self {
+                    Self { #writer_values }
+                }
             }
 
             // Lets `cargo check` report a table that is listed twice.
