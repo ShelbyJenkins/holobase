@@ -683,21 +683,20 @@ impl<'write, T: RecordTable> RecordWriter<'write, T> {
         })
     }
 
-    /// Removes a key's record and returns it, or `None` if it has none.
-    pub fn remove(
-        &mut self,
-        key: &<T::Key as Storable>::Input,
-    ) -> Result<Option<StorableAccess<'_, T::Record, TableRecordIdentity<T>>>, TableErr> {
+    /// Removes a key's record. Returns `false` if it has none.
+    pub fn remove(&mut self, key: &<T::Key as Storable>::Input) -> Result<bool, TableErr> {
         let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
         let write = self.write;
         let table = self.table_mut()?;
-        let old = write.attempt(|| {
-            table
-                .remove(key.as_ref())
-                .map_err(|error| TableErr::backend("record remove", error))
-        })?;
 
-        Ok(old.map(StorableAccess::new))
+        write.attempt(|| {
+            let old = table
+                .remove(key.as_ref())
+                .map_err(|error| TableErr::backend("record remove", error))?;
+
+            // redb removes the record when `old` is dropped, and can panic in that too.
+            Ok(old.is_some())
+        })
     }
 }
 
@@ -821,11 +820,8 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
         })
     }
 
-    /// Removes a key's record and returns it, or `None` if it has none.
-    pub fn remove(
-        &mut self,
-        key: &<T::Key as Storable>::Input,
-    ) -> Result<Option<StorableAccess<'_, T::Record, TableRecordIdentity<T>>>, TableErr> {
+    /// Removes a key's record. Returns `false` if it has none.
+    pub fn remove(&mut self, key: &<T::Key as Storable>::Input) -> Result<bool, TableErr> {
         let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
         self.open_indexes()?;
 
@@ -836,7 +832,7 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
                 .get(key.as_ref())
                 .map_err(|error| TableErr::backend("record remove", error))?
             else {
-                return Ok(None);
+                return Ok(false);
             };
 
             // Read before it is removed, so that a damaged record changes nothing.
@@ -854,7 +850,7 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
                 .remove(key.as_ref())
                 .map_err(|error| TableErr::backend("record remove", error))?;
 
-            Ok(old.map(StorableAccess::new))
+            Ok(old.is_some())
         })
     }
 

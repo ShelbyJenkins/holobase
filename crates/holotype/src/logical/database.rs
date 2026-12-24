@@ -10,7 +10,10 @@ use ::redb::{
     DatabaseError, MultimapTableHandle, ReadOnlyDatabase, ReadableDatabase, ReadableTable,
     StorageError, TableDefinition, TableError, TableHandle, backends::FileBackend,
 };
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::{
+    ops::Deref,
+    sync::atomic::{AtomicBool, Ordering},
+};
 use std::{fs::OpenOptions, io::ErrorKind, path::Path, sync::Arc};
 
 /// A database operation failure.
@@ -80,7 +83,7 @@ impl DatabaseErr {
 /// yet are created, and one that is stored with other types or indexes is an error.
 /// Stored tables that are not listed are left alone.
 pub struct Database {
-    database: ::redb::Database,
+    database: CatchDrop<::redb::Database>,
 }
 
 impl Database {
@@ -175,7 +178,9 @@ impl Database {
         tables: &[TableSpec],
     ) -> Result<Self, DatabaseErr> {
         let database = match opened {
-            Ok(database) => Self { database },
+            Ok(database) => Self {
+                database: CatchDrop(Some(database)),
+            },
             Err(DatabaseError::DatabaseAlreadyOpen) => return Err(DatabaseErr::AlreadyOpen),
             Err(error) => return Err(DatabaseErr::backend("open", error)),
         };
@@ -231,7 +236,7 @@ impl Database {
     /// missing.
     fn check_tables(&self, tables: &[TableSpec]) -> Result<(), DatabaseErr> {
         let backend = |error| DatabaseErr::backend("open", error);
-        let stored = Self::stored_tables(&self.database)?;
+        let stored = Self::stored_tables(&*self.database)?;
         let write = self.write()?;
         let transaction = &write.transaction;
         if stored.is_empty() {
@@ -279,13 +284,12 @@ impl Database {
     /// Starts a write transaction. There can be only one, so this waits until any
     /// other has ended.
     pub fn write(&self) -> Result<WriteTransaction, DatabaseErr> {
-        let transaction = self
-            .database
-            .begin_write()
+        // After a commit that panicked, this does too.
+        let transaction = CodecErr::catch(|| self.database.begin_write())?
             .map_err(|error| DatabaseErr::backend("write", error))?;
 
         Ok(WriteTransaction {
-            transaction,
+            transaction: CatchDrop(Some(transaction)),
             damaged: AtomicBool::new(false),
         })
     }
@@ -299,7 +303,7 @@ pub struct ReadTransaction {
 /// Changes that nobody else sees until they are committed. Dropping it discards
 /// them.
 pub struct WriteTransaction {
-    pub(crate) transaction: ::redb::WriteTransaction,
+    pub(crate) transaction: CatchDrop<::redb::WriteTransaction>,
     damaged: AtomicBool,
 }
 
@@ -320,12 +324,32 @@ impl WriteTransaction {
 
     /// Stores all of the changes or none. After an error it can be either, and the
     /// database may have to be opened again before the next write.
-    pub fn commit(self) -> Result<(), DatabaseErr> {
+    pub fn commit(mut self) -> Result<(), DatabaseErr> {
         if self.damaged.into_inner() {
             return Err(DatabaseErr::WriteFailed);
         }
+        let transaction = self.transaction.0.take().expect("only taken here");
 
-        CodecErr::catch(|| self.transaction.commit())?
+        CodecErr::catch(|| transaction.commit())?
             .map_err(|error| DatabaseErr::backend("commit", error))
+    }
+}
+
+/// redb's database or write transaction. Dropping it closes the file or undoes the
+/// writes, where redb can panic at damaged data. The panic ends here, because a drop
+/// cannot return an error.
+pub struct CatchDrop<T>(Option<T>);
+
+impl<T> Deref for CatchDrop<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        self.0.as_ref().expect("only `commit` takes it")
+    }
+}
+
+impl<T> Drop for CatchDrop<T> {
+    fn drop(&mut self) {
+        let _ = CodecErr::catch(|| drop(self.0.take()));
     }
 }

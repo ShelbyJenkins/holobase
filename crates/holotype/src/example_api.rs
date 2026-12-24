@@ -76,9 +76,9 @@ mod table_example {
         // Copied out, because nothing can be written while a record is borrowed.
         let stored = humans.get(id).unwrap().unwrap().to_owned().unwrap();
         assert!(humans.replace(id, &stored).unwrap());
-        assert!(humans.remove(id).unwrap().is_some());
+        assert!(humans.remove(id).unwrap());
         assert!(!humans.replace(id, human).unwrap());
-        assert!(humans.remove(id).unwrap().is_none());
+        assert!(!humans.remove(id).unwrap());
     }
 
     fn example_read_humans(read: &ReadTransaction) {
@@ -172,7 +172,7 @@ mod indexed_table_example {
             Err(TableErr::ValueExists { .. })
         ));
         assert!(humans.replace(&1, human).unwrap());
-        assert!(humans.remove(&1).unwrap().is_some());
+        assert!(humans.remove(&1).unwrap());
         humans.insert(&2, human).unwrap();
     }
 
