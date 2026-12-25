@@ -295,7 +295,7 @@ fn expand_structural(input: &DeriveInput, runtime: &TokenStream2) -> Result<Toke
 
     // The archived type of an enum named `Tag` would be hidden, so it gets another name.
     let archived = format_ident!("Archived{}", name);
-    let other_name = format_ident!("{archived}Enum");
+    let other_name = format_ident!("__HolobaseArchived{name}");
     let is_hidden =
         matches!(&input.data, Data::Enum(data) if hidden_names(data).contains(&archived));
     let rename = is_hidden.then(|| quote!(#[rkyv(archived = #other_name)]));

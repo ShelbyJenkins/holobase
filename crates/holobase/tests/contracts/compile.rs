@@ -159,6 +159,7 @@ enum Tag {
 #[holobase]
 enum VariantA {
     A(self::Tag),
+    AEnum(u64),
 }
 
 fn function_local_types_compile() {
