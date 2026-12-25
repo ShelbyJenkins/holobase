@@ -115,20 +115,20 @@ impl<T: Orderable> Orderable for Option<T>
 where
     Self: ::rkyv::Archive<Archived = ::rkyv::option::ArchivedOption<::rkyv::Archived<T>>>,
 {
+    fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
+        Self::cmp_view(&left, &right)
+    }
+
     fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
-        let (left_is_some, left_payload) =
-            split::<T>(left).unwrap_or_else(|error| panic!("{error}"));
-        let (right_is_some, right_payload) =
-            split::<T>(right).unwrap_or_else(|error| panic!("{error}"));
+        let raise = |error: CodecErr| CodecErr::raise(error.message);
+        let (left_is_some, left_payload) = split::<T>(left).unwrap_or_else(raise);
+        let (right_is_some, right_payload) = split::<T>(right).unwrap_or_else(raise);
 
         match (left_is_some, right_is_some) {
             (false, false) => core::cmp::Ordering::Equal,
             (false, true) => core::cmp::Ordering::Less,
             (true, false) => core::cmp::Ordering::Greater,
-            (true, true) => T::cmp_view(
-                &T::view_or_raise(left_payload),
-                &T::view_or_raise(right_payload),
-            ),
+            (true, true) => T::cmp_key(left_payload, right_payload),
         }
     }
 

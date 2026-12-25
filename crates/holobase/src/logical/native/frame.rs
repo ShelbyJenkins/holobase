@@ -142,10 +142,11 @@ pub(super) fn cmp_next<T: Orderable>(
     left: &mut Frame<'_>,
     right: &mut Frame<'_>,
 ) -> core::cmp::Ordering {
-    let left = T::view_or_raise(left.take::<T>().unwrap_or_else(|error| panic!("{error}")));
-    let right = T::view_or_raise(right.take::<T>().unwrap_or_else(|error| panic!("{error}")));
+    let raise = |error: CodecErr| CodecErr::raise(error.message);
+    let left = left.take::<T>().unwrap_or_else(raise);
+    let right = right.take::<T>().unwrap_or_else(raise);
 
-    T::cmp_view(&left, &right)
+    T::cmp_key(left, right)
 }
 
 /// Rejects an element type that occupies no bytes.
@@ -283,5 +284,16 @@ mod tests {
         assert!(<Vec<String> as Storable>::view(&[9, b'a']).is_err());
         assert!(<u16 as Storable>::view(&[1, 0, 0]).is_err());
         assert!(<core::num::NonZeroU16 as Storable>::view(&[1, 0, 0]).is_err());
+    }
+
+    #[test]
+    fn a_comparison_checks_only_what_it_reads() {
+        // These keys end after their text, without a number.
+        let compare = |left, right| CodecErr::catch(|| <(String, u64)>::cmp_key(left, right));
+        assert!(compare(&[1, b'a'], &[1, b'b']).unwrap().is_lt());
+        assert_eq!(
+            compare(&[1, b'a'], &[1, b'a']).unwrap_err().message,
+            "frame element of 8 bytes runs past its 0 remaining"
+        );
     }
 }

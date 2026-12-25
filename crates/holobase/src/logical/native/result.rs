@@ -109,21 +109,20 @@ where
             Archived = ::rkyv::result::ArchivedResult<::rkyv::Archived<T>, ::rkyv::Archived<E>>,
         >,
 {
+    fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
+        Self::cmp_view(&left, &right)
+    }
+
     fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
-        let (left_is_ok, left_payload) = split(left).unwrap_or_else(|error| panic!("{error}"));
-        let (right_is_ok, right_payload) = split(right).unwrap_or_else(|error| panic!("{error}"));
+        let raise = |error: CodecErr| CodecErr::raise(error.message);
+        let (left_is_ok, left_payload) = split(left).unwrap_or_else(raise);
+        let (right_is_ok, right_payload) = split(right).unwrap_or_else(raise);
 
         match (left_is_ok, right_is_ok) {
-            (true, true) => T::cmp_view(
-                &T::view_or_raise(left_payload),
-                &T::view_or_raise(right_payload),
-            ),
+            (true, true) => T::cmp_key(left_payload, right_payload),
             (true, false) => core::cmp::Ordering::Less,
             (false, true) => core::cmp::Ordering::Greater,
-            (false, false) => E::cmp_view(
-                &E::view_or_raise(left_payload),
-                &E::view_or_raise(right_payload),
-            ),
+            (false, false) => E::cmp_key(left_payload, right_payload),
         }
     }
 
