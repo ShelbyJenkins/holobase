@@ -28,7 +28,6 @@ macro_rules! native_nonzero {
     ($((
         $nonzero:ident,
         $primitive:ident,
-        $token:ty,
         $archived_compare:ident
     )),* $(,)?) => {
         $(
@@ -36,7 +35,7 @@ macro_rules! native_nonzero {
 
             impl Storable for $nonzero {
                 const SCHEMA: &'static Schema =
-                    &Schema::Leaf(<$token as ::tstr::IsTStr>::STR);
+                    &Schema::Leaf(concat!("nonzero_", stringify!($primitive)));
                 type Input = $nonzero;
                 type Owned = $nonzero;
                 type View<'a> = $nonzero;
@@ -121,14 +120,14 @@ macro_rules! native_nonzero {
 }
 
 native_nonzero!(
-    (NonZeroU8, u8, TS!(nonzero_u8), direct),
-    (NonZeroU16, u16, TS!(nonzero_u16), to_native),
-    (NonZeroU32, u32, TS!(nonzero_u32), to_native),
-    (NonZeroU64, u64, TS!(nonzero_u64), to_native),
-    (NonZeroU128, u128, TS!(nonzero_u128), to_native),
-    (NonZeroI8, i8, TS!(nonzero_i8), direct),
-    (NonZeroI16, i16, TS!(nonzero_i16), to_native),
-    (NonZeroI32, i32, TS!(nonzero_i32), to_native),
-    (NonZeroI64, i64, TS!(nonzero_i64), to_native),
-    (NonZeroI128, i128, TS!(nonzero_i128), to_native),
+    (NonZeroU8, u8, direct),
+    (NonZeroU16, u16, to_native),
+    (NonZeroU32, u32, to_native),
+    (NonZeroU64, u64, to_native),
+    (NonZeroU128, u128, to_native),
+    (NonZeroI8, i8, direct),
+    (NonZeroI16, i16, to_native),
+    (NonZeroI32, i32, to_native),
+    (NonZeroI64, i64, to_native),
+    (NonZeroI128, i128, to_native),
 );

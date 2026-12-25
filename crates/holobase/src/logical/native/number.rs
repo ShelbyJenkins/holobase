@@ -21,13 +21,12 @@
 use super::*;
 
 macro_rules! native_scalar_storage {
-    ($(($type:ty, $token:ty, $compare:expr, $archived_compare:expr)),* $(,)?) => {
+    ($(($type:ident, $compare:expr, $archived_compare:expr)),* $(,)?) => {
         $(
             impl Sealed for $type {}
 
             impl Storable for $type {
-                const SCHEMA: &'static Schema =
-                    &Schema::Leaf(<$token as ::tstr::IsTStr>::STR);
+                const SCHEMA: &'static Schema = &Schema::Leaf(stringify!($type));
                 type Input = $type;
                 type Owned = $type;
                 type View<'a> = $type;
@@ -108,11 +107,10 @@ macro_rules! native_scalar_storage {
 }
 
 macro_rules! native_scalar {
-    ($($type:ty => $token:ty),* $(,)?) => {
+    ($($type:ident),* $(,)?) => {
         native_scalar_storage!(
             $((
                 $type,
-                $token,
                 |left: &$type, right: &$type| left.cmp(right),
                 |left: &::rkyv::Archived<$type>, right: &::rkyv::Archived<$type>| {
                     left.cmp(right)
@@ -122,23 +120,11 @@ macro_rules! native_scalar {
     };
 }
 
-native_scalar!(
-    u8 => TS!(u8),
-    u16 => TS!(u16),
-    u32 => TS!(u32),
-    u64 => TS!(u64),
-    u128 => TS!(u128),
-    i8 => TS!(i8),
-    i16 => TS!(i16),
-    i32 => TS!(i32),
-    i64 => TS!(i64),
-    i128 => TS!(i128),
-);
+native_scalar!(u8, u16, u32, u64, u128, i8, i16, i32, i64, i128);
 
 native_scalar_storage!(
     (
         f32,
-        TS!(f32),
         |left: &f32, right: &f32| left.total_cmp(right),
         |left: &::rkyv::Archived<f32>, right: &::rkyv::Archived<f32>| {
             left.to_native().total_cmp(&right.to_native())
@@ -146,7 +132,6 @@ native_scalar_storage!(
     ),
     (
         f64,
-        TS!(f64),
         |left: &f64, right: &f64| left.total_cmp(right),
         |left: &::rkyv::Archived<f64>, right: &::rkyv::Archived<f64>| {
             left.to_native().total_cmp(&right.to_native())

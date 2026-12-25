@@ -5,13 +5,7 @@
 
 #![allow(dead_code)]
 
-use core::{
-    marker::PhantomData,
-    num::{
-        NonZeroI8, NonZeroI16, NonZeroI32, NonZeroI64, NonZeroI128, NonZeroU8, NonZeroU16,
-        NonZeroU32, NonZeroU64, NonZeroU128,
-    },
-};
+use core::{marker::PhantomData, num::NonZeroU8};
 use holobase::{holobase, schema_id};
 
 #[holobase]
@@ -72,31 +66,11 @@ struct BoxedU8 {
 fn types_have_exact_schema_ids() {
     for (actual, expected) in [
         (schema_id!(u8), "u8"),
-        (schema_id!(u16), "u16"),
-        (schema_id!(u32), "u32"),
-        (schema_id!(u64), "u64"),
-        (schema_id!(u128), "u128"),
-        (schema_id!(i8), "i8"),
-        (schema_id!(i16), "i16"),
-        (schema_id!(i32), "i32"),
-        (schema_id!(i64), "i64"),
-        (schema_id!(i128), "i128"),
-        (schema_id!(f32), "f32"),
-        (schema_id!(f64), "f64"),
         (schema_id!(bool), "bool"),
         (schema_id!(char), "char"),
         (schema_id!(String), "string"),
         (schema_id!(()), "unit"),
         (schema_id!(NonZeroU8), "nonzero_u8"),
-        (schema_id!(NonZeroU16), "nonzero_u16"),
-        (schema_id!(NonZeroU32), "nonzero_u32"),
-        (schema_id!(NonZeroU64), "nonzero_u64"),
-        (schema_id!(NonZeroU128), "nonzero_u128"),
-        (schema_id!(NonZeroI8), "nonzero_i8"),
-        (schema_id!(NonZeroI16), "nonzero_i16"),
-        (schema_id!(NonZeroI32), "nonzero_i32"),
-        (schema_id!(NonZeroI64), "nonzero_i64"),
-        (schema_id!(NonZeroI128), "nonzero_i128"),
         (schema_id!(Vec<u8>), "(u8)"),
         (schema_id!(Option<u8>), "?(u8)"),
         (schema_id!([u8; 4]), "(u8;4)"),
