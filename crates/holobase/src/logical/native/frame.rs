@@ -294,6 +294,7 @@ mod tests {
         assert!(<Option<u64> as Storable>::view(&[]).is_err());
         assert!(<Option<u64> as Storable>::view(&[2, 0, 0, 0, 0, 0, 0, 0, 0]).is_err());
         assert!(<Vec<String> as Storable>::view(&[9, b'a']).is_err());
+        assert!(<u16 as Storable>::view(&[1, 0, 0]).is_err());
         assert!(<core::num::NonZeroU16 as Storable>::view(&[1, 0, 0]).is_err());
     }
 }
