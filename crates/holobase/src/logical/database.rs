@@ -23,8 +23,10 @@ use std::{fs::OpenOptions, io::ErrorKind, path::Path, sync::Arc};
 pub enum DatabaseErr {
     #[error("the database file already exists")]
     FileExists,
-    #[error("the database file does not exist")]
+    #[error("the database file or its folder does not exist")]
     FileMissing,
+    #[error("the database file is damaged: {message}")]
+    FileDamaged { message: String },
     #[error("the database file has tables but no holobase marker")]
     FileForeign,
     #[error("the database file has format {found} instead of {}", Database::FORMAT)]
@@ -66,6 +68,21 @@ impl DatabaseErr {
         Self::Backend {
             operation,
             message: error.to_string(),
+        }
+    }
+
+    fn database(error: DatabaseError) -> Self {
+        match error {
+            DatabaseError::DatabaseAlreadyOpen => Self::AlreadyOpen,
+            DatabaseError::Storage(StorageError::Corrupted(message)) => {
+                Self::FileDamaged { message }
+            }
+            DatabaseError::Storage(StorageError::Io(error))
+                if error.kind() == ErrorKind::NotFound =>
+            {
+                Self::FileMissing
+            }
+            error => Self::backend("open", error),
         }
     }
 
@@ -120,14 +137,7 @@ impl Database {
         tables: &[TableSpec],
     ) -> Result<Self, DatabaseErr> {
         Self::check_file(path.as_ref())?;
-        match CodecErr::catch(|| ::redb::Database::open(path))? {
-            Err(DatabaseError::Storage(StorageError::Io(error)))
-                if error.kind() == ErrorKind::NotFound =>
-            {
-                Err(DatabaseErr::FileMissing)
-            }
-            opened => Self::new(opened, tables),
-        }
+        Self::new(CodecErr::catch(|| ::redb::Database::open(path))?, tables)
     }
 
     /// Opens the database in a file, or creates it if the file is missing.
@@ -175,16 +185,29 @@ impl Database {
         })?
     }
 
+    /// Checks the whole file for damage, because opening it trusts what it contains.
+    pub fn check_integrity(path: impl AsRef<Path>) -> Result<(), DatabaseErr> {
+        let mut checked = ::redb::Database::builder();
+        // Filling redb's cache takes longer than reading the file again.
+        checked.set_check_integrity_on_open(true).set_cache_size(0);
+        let stored = CodecErr::catch(|| match checked.open_read_only(&path) {
+            // A crash left it open, and only an opening for writing can repair that.
+            Err(DatabaseError::RepairAborted) => {
+                Self::stored_tables(&checked.open(&path).map_err(DatabaseErr::database)?)
+            }
+            opened => Self::stored_tables(&opened.map_err(DatabaseErr::database)?),
+        })?;
+
+        stored.map(drop)
+    }
+
     fn new(
         opened: Result<::redb::Database, DatabaseError>,
         tables: &[TableSpec],
     ) -> Result<Self, DatabaseErr> {
-        let database = match opened {
-            Ok(database) => Self {
-                database: Arc::new(CatchDrop(Some(database))),
-            },
-            Err(DatabaseError::DatabaseAlreadyOpen) => return Err(DatabaseErr::AlreadyOpen),
-            Err(error) => return Err(DatabaseErr::backend("open", error)),
+        let opened = opened.map_err(DatabaseErr::database)?;
+        let database = Self {
+            database: Arc::new(CatchDrop(Some(opened))),
         };
         TableSpec::assert_distinct(tables);
 

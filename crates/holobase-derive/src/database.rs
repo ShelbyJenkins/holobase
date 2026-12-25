@@ -100,6 +100,14 @@ impl Database {
 
                 #(#openers)*
 
+                /// Checks the whole file for damage. Opening a file trusts it instead,
+                /// because this takes long for a large one.
+                pub fn check_integrity(
+                    path: impl ::core::convert::AsRef<::std::path::Path>,
+                ) -> ::core::result::Result<(), #logical::DatabaseErr> {
+                    #private::Database::check_integrity(path)
+                }
+
                 /// Starts a read transaction. It sees the database as it is now, whatever is
                 /// written later, and keeps the file open until it is dropped.
                 pub fn read(&self) -> ::core::result::Result<#read, #logical::DatabaseErr> {

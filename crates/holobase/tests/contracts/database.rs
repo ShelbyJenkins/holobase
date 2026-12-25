@@ -78,6 +78,13 @@ fn damage(path: &Path, stored: &[u8], damaged: u8) {
     fs::write(path, file).unwrap();
 }
 
+/// Sets redb's flag for a file that a crash left open.
+fn crash(path: &Path) {
+    let mut file = fs::read(path).unwrap();
+    file[9] |= 2;
+    fs::write(path, file).unwrap();
+}
+
 #[test]
 fn a_new_file_has_every_table_and_opens_again() {
     let path = new_path("new.redb");
@@ -214,6 +221,31 @@ fn reconcile_gives_a_file_the_declared_indexes() {
     let refused = indexed::AppDatabase::open_existing(&path);
     assert!(matches!(refused, Err(DatabaseErr::IndexMissing { .. })));
     reconcile("c@x");
+}
+
+#[test]
+fn the_check_finds_damage_that_opening_does_not() {
+    let path = new_path("checked.redb");
+    let check = || plain::AppDatabase::check_integrity(&path);
+    assert!(matches!(check(), Err(DatabaseErr::FileMissing)));
+    let database = plain::AppDatabase::create_new(&path).unwrap();
+    database
+        .write(|tx| tx.humans.insert(&1, &Human::new(1, "damaged@x")))
+        .unwrap();
+    assert!(matches!(check(), Err(DatabaseErr::AlreadyOpen)));
+    drop(database);
+
+    let file = fs::read(&path).unwrap();
+    check().unwrap();
+    assert!(fs::read(&path).unwrap() == file);
+    crash(&path);
+    check().unwrap();
+
+    damage(&path, b"damaged@x", b'x');
+    assert!(plain::AppDatabase::open_existing(&path).is_ok());
+    assert!(matches!(check(), Err(DatabaseErr::FileDamaged { .. })));
+    crash(&path);
+    assert!(matches!(check(), Err(DatabaseErr::FileDamaged { .. })));
 }
 
 #[test]
