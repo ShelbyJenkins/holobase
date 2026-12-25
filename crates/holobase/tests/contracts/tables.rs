@@ -36,7 +36,6 @@ pub struct Human {
     created: u64,
     email: String,
     badge: u64,
-    #[holobase(payload)]
     photo: Vec<u8>,
 }
 
@@ -220,7 +219,6 @@ fn random_writes_and_lookups_match_a_plain_map() {
 #[derive(Debug, PartialEq)]
 pub struct Place {
     id: u64,
-    #[holobase(payload)]
     label: String,
 }
 
@@ -235,23 +233,29 @@ impl Place {
 
 record_table!(Place, Place, pub Places, 1);
 
-/// A payload field does not make it another key.
 #[test]
-fn a_refused_insert_keeps_the_stored_key_and_record() {
-    let database = AppDatabase::create_new(new_path("payload.redb")).unwrap();
+fn all_key_fields_participate_in_inserts_and_replacements() {
+    let database = AppDatabase::create_new(new_path("places.redb")).unwrap();
     let first = Place::new("first");
-    database
-        .write(|tx| tx.places.insert(&first, &first))
-        .unwrap();
-    // redb rewrites the key too when the record has another length.
-    let other = Place::new("a longer label");
-    let refused = database.write(|tx| Ok::<_, TableErr>(tx.places.insert(&other, &other)));
+    let other = Place::new("second with a longer label");
+    let refused = database.write(|tx| {
+        tx.places.insert(&first, &first)?;
+        assert!(!tx.places.replace(&other, &other)?);
+        tx.places.insert(&other, &other)?;
+        Ok::<_, TableErr>(tx.places.insert(&first, &other))
+    });
     assert!(matches!(refused, Ok(Err(TableErr::KeyExists))));
 
     let places = database.read().unwrap().places;
-    let (key, record) = places.range(..).unwrap().next().unwrap().unwrap();
-    assert_eq!(key.to_owned().unwrap(), first);
-    assert_eq!(record.to_owned().unwrap(), first);
+    assert_eq!(places.len().unwrap(), 2);
+    assert_eq!(
+        places.get(&first).unwrap().unwrap().to_owned().unwrap(),
+        first
+    );
+    assert_eq!(
+        places.get(&other).unwrap().unwrap().to_owned().unwrap(),
+        other
+    );
 
     // The random writes only go to a table with indexes.
     database

@@ -18,7 +18,10 @@
 //! does not implement it.
 
 use super::render::Schema;
-use crate::{identity::Ident, logical::Orderable, logical::Sealed, logical::Storable};
+use crate::{
+    identity::Ident,
+    logical::{Orderable, Sealed, Storable},
+};
 
 // ------------------------------------------------------------------------- //
 // Fields
@@ -69,17 +72,11 @@ pub type FieldValue<Owner, Name> = <Owner as FieldSchema<Name>>::Value;
 /// have.
 pub struct FieldDesc {
     name: Ident<'static>,
-    compared: bool,
     value_schema: &'static Schema,
 }
 
 impl FieldDesc {
-    /// Declares that comparison reads this field.
-    ///
-    /// The field's value type must be [`Orderable`]. A compared field whose type
-    /// compares `Equal` for everything would silently contribute nothing to the
-    /// record's order while still making the record look ordered.
-    pub const fn compared<Owner, Name>() -> Self
+    pub const fn of<Owner, Name>() -> Self
     where
         Owner: FieldSchema<Name>,
         Name: tstr::IsTStr + ?Sized,
@@ -87,20 +84,6 @@ impl FieldDesc {
     {
         Self {
             name: Ident::from_type_name::<Name>(),
-            compared: true,
-            value_schema: <FieldValue<Owner, Name> as Storable>::SCHEMA,
-        }
-    }
-
-    /// Declares that comparison skips this field.
-    pub const fn payload<Owner, Name>() -> Self
-    where
-        Owner: FieldSchema<Name>,
-        Name: tstr::IsTStr + ?Sized,
-    {
-        Self {
-            name: Ident::from_type_name::<Name>(),
-            compared: false,
             value_schema: <FieldValue<Owner, Name> as Storable>::SCHEMA,
         }
     }
@@ -110,23 +93,13 @@ impl FieldDesc {
         &self.name
     }
 
-    /// Returns whether comparison reads this field.
-    pub const fn is_compared(&self) -> bool {
-        self.compared
-    }
-
     /// Returns this field's value schema.
     pub const fn value_schema(&self) -> &'static Schema {
         self.value_schema
     }
 }
 
-/// A record's fields, in comparison order.
-///
-/// The slice is the sole ordering. Reordering comparison is reordering these
-/// lines, and whether comparison reads a field is stated here rather than on
-/// the field, because it is a property of the record's order and not of the
-/// field itself.
+/// A record's fields in declaration order.
 pub trait FieldsSchema: Sealed + 'static {
     const FIELDS: &'static [FieldDesc];
 }
@@ -165,43 +138,14 @@ impl FieldDesc {
         }
     }
 
-    /// Rejects an [`Orderable`] record that compares nothing.
-    ///
-    /// A record with no compared field returns `Equal` for every pair of stored
-    /// values, which redb reads as one key. Nothing here rejects the record
-    /// itself, only its claim to an order: as an ordinary table's value it is
-    /// never compared and remains legal.
-    pub const fn assert_any_compared<Owner: FieldsSchema + ?Sized>() {
-        let fields = Owner::FIELDS;
-
-        let mut position = 0;
-        while position < fields.len() {
-            if fields[position].compared {
-                return;
-            }
-            position += 1;
-        }
-
-        ::const_panic::concat_panic!(
-            "\nrecord claims an order but declares no compared field",
-            "\nfield count: ",
-            fields.len(),
+    pub const fn assert_nonempty<Owner: FieldsSchema + ?Sized>() {
+        assert!(
+            !Owner::FIELDS.is_empty(),
+            "an ordered record needs at least one field"
         );
     }
 
-    /// Checks a complete field catalog against the record it was emitted from.
-    ///
-    /// The counts are what [`assert_at`](Self::assert_at) cannot see. That one
-    /// binds a comparator step to the descriptor at its position, so together
-    /// the steps pin every position they mention — but a compared field the
-    /// comparator never mentions has no step to be pinned by, and would drop
-    /// out of the record's order while the descriptor list still claimed it.
-    /// Stating both totals is what closes that gap.
-    pub const fn assert_catalog<
-        Owner: FieldsSchema + ?Sized,
-        const FIELD_COUNT: usize,
-        const COMPARED_COUNT: usize,
-    >() {
+    pub const fn assert_catalog<Owner: FieldsSchema + ?Sized, const FIELD_COUNT: usize>() {
         Self::assert_unique_names::<Owner>();
 
         let fields = Owner::FIELDS;
@@ -213,28 +157,10 @@ impl FieldDesc {
             "\nactual: ",
             fields.len(),
         );
-
-        let mut compared = 0;
-        let mut position = 0;
-        while position < fields.len() {
-            if fields[position].compared {
-                compared += 1;
-            }
-            position += 1;
-        }
-
-        ::const_panic::concat_assert!(
-            compared == COMPARED_COUNT,
-            "\nrecord compared field count does not match its declaration",
-            "\nexpected: ",
-            COMPARED_COUNT,
-            "\nactual: ",
-            compared,
-        );
     }
 
-    /// Checks one descriptor's persistent name, position, and compared role.
-    pub const fn assert_at<Owner, Name, const POSITION: usize, const COMPARED: bool>()
+    /// Checks the field name at this position in the declaration.
+    pub const fn assert_at<Owner, Name, const POSITION: usize>()
     where
         Owner: FieldsSchema + FieldSchema<Name> + ?Sized,
         Name: tstr::IsTStr + ?Sized,
@@ -262,25 +188,6 @@ impl FieldDesc {
             expected_name.encode(),
             "\nactual field: ",
             field.name.encode(),
-        );
-
-        let expected_role = if COMPARED { "compared" } else { "payload" };
-        let actual_role = if field.compared {
-            "compared"
-        } else {
-            "payload"
-        };
-        ::const_panic::concat_assert!(
-            field.compared == COMPARED,
-            "\nrecord field comparison role does not match its declaration",
-            "\nfield: ",
-            expected_name.encode(),
-            "\nposition: ",
-            POSITION,
-            "\nexpected role: ",
-            expected_role,
-            "\nactual role: ",
-            actual_role,
         );
     }
 }

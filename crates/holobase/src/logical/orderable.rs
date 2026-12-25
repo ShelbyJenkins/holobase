@@ -10,43 +10,26 @@
 //! two distinct values makes them one entry. A type with nothing to compare has
 //! no comparator to write here, which is what keeps it out of the positions
 //! that would collapse it.
-//!
-//! This exists only because some values can be 'payload' only.
 
 use super::{__private::KeyPart, *};
 
 /// How one root is compared, standalone and inside an archive.
 ///
-/// Implementing this is the claim that comparison separates distinct values. A
-/// record that declares every field as payload compares `Equal` for every
-/// stored representation, so a table keyed by it holds one entry no matter how
-/// many distinct records are written to it. Such a record is still
-/// [`Storable`]: an ordinary table's value is never compared, so a payload-only
-/// record stands on its own as a value. It has no comparator, so it does not
-/// implement this, and every ordered position bounds on this.
+/// Comparison must separate distinct values and agree for stored bytes and
+/// archived values. Records compare all fields in declaration order. A record
+/// with no fields can still be stored as a value.
 ///
 /// Native roots implement this in [`native`](super::native). Each one either
 /// compares its whole value or, like `()` and `PhantomData`, has a single
 /// logical value. A container implements it only when its elements do, because
-/// its comparator is written in terms of theirs. `#[holobase]` implements it
-/// for a record with at least one compared field, and
-/// [`FieldDesc::compared`](crate::schema::__private::FieldDesc::compared) admits only
-/// ordered field types, so a compared field always contributes an order of its
-/// own.
-///
-/// The trait is unsealed, like [`Storable`]. A manual implementation must keep
-/// its comparators consistent with each other and with its stored bytes.
+/// its comparator is written in terms of theirs.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` has no order",
     label = "this type cannot be compared, so it cannot go here",
-    note = "keys, index keys, and multimap members are ordered; a record whose fields are all `#[holobase(payload)]` has nothing to compare and can only be a value"
+    note = "keys, index keys, and multimap members must implement `Orderable`"
 )]
 pub trait Orderable: Storable {
-    /// Proves the claim this trait makes.
-    ///
-    /// Leaf roots have nothing to prove and use `()`. A record points this at
-    /// [`FieldDesc::assert_any_compared`](super::fields::FieldDesc::assert_any_compared),
-    /// which rejects a comparator with no field to read.
+    /// Checks the ordering requirements of the type's fields or elements.
     #[doc(hidden)]
     const ORDER_CHECK: ();
 
@@ -56,8 +39,7 @@ pub trait Orderable: Storable {
     /// and range step, so anything done here is paid per comparison rather than
     /// per operation. A validating read is affordable per operation and is not
     /// affordable here: for a root whose validation walks its whole archived
-    /// graph, every comparison re-checks fields the comparator never reads,
-    /// including payload fields that exist precisely to be skipped.
+    /// graph, every comparison re-checks fields the comparator never reads.
     ///
     /// The default keeps the validating read. A record or enum overrides this to
     /// check only what the comparison reads. A malformed key leaves it through

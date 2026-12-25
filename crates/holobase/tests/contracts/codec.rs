@@ -23,7 +23,6 @@ struct StoredRecord {
     short: String,
     long: String,
     numbers: Vec<u16>,
-    #[holobase(payload)]
     choice: StoredChoice,
 }
 

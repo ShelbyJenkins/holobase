@@ -335,7 +335,6 @@ mod tables_as_fields_example {
 
 //     status: HumanStatus,
 
-//     #[holobase(payload)]
 //     photo: Vec<u8>,
 // }
 // and record_table!(u64, Human, Humans, 1)
@@ -443,17 +442,17 @@ impl FieldSchema<TS!(photo)> for Human {
 
 impl FieldsSchema for Human {
     const FIELDS: &'static [FieldDesc] = &[
-        FieldDesc::compared::<Self, TS!(created)>(),
-        FieldDesc::compared::<Self, TS!(updated)>(),
-        FieldDesc::compared::<Self, TS!(email)>(),
-        FieldDesc::compared::<Self, TS!(status)>(),
-        FieldDesc::payload::<Self, TS!(photo)>(),
+        FieldDesc::of::<Self, TS!(created)>(),
+        FieldDesc::of::<Self, TS!(updated)>(),
+        FieldDesc::of::<Self, TS!(email)>(),
+        FieldDesc::of::<Self, TS!(status)>(),
+        FieldDesc::of::<Self, TS!(photo)>(),
     ];
 }
 
 // This eager witness validates the complete descriptor catalog at `cargo
-// check`. Each comparator step separately checks its position and role.
-const _: () = FieldDesc::assert_catalog::<Human, 5, 4>();
+// check`. Each comparator step separately checks its position.
+const _: () = FieldDesc::assert_catalog::<Human, 5>();
 
 // The hidden placement proof is emitted from the field types. Every represented
 // child enters the archived graph through its `Storable` contract.
@@ -473,18 +472,12 @@ impl RkyvAdmitted for Human {
     };
 }
 
-// `#[holobase]` emits this impl only for a record with at least one compared
-// field, and the witness restates that from the descriptor list, so the impl
-// cannot outlive the fields that justify it. Making every field a payload
-// removes these two lines and with them every ordered position the record could
-// occupy.
 impl Orderable for Human {
-    const ORDER_CHECK: () = FieldDesc::assert_any_compared::<Self>();
+    const ORDER_CHECK: () = FieldDesc::assert_nonempty::<Self>();
 
     // Validation walks the whole archived record, so leaving it on this path
     // would re-check `email`'s UTF-8 and `photo`'s bounds at every level of
-    // every lookup, for a comparator that stops at `created` most of the time
-    // and never reads `photo` at all. `Storable::view` still validates.
+    // every lookup, even when `created` decides the comparison.
     fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
         Self::cmp_key_part(&KeyPart::root(left), &KeyPart::root(right))
     }
@@ -493,9 +486,6 @@ impl Orderable for Human {
         Self::cmp_archived(*left, *right)
     }
 
-    // The comparator is emitted straight-line in declared order. Each
-    // operation is bound to its descriptor position, role, value type, and
-    // archived projection. `photo` is a payload, so it is absent.
     fn cmp_archived(
         left: &::rkyv::Archived<Self>,
         right: &::rkyv::Archived<Self>,
@@ -516,7 +506,7 @@ impl Orderable for Human {
             core::cmp::Ordering::Equal => {}
             ordering => return ordering,
         }
-        core::cmp::Ordering::Equal
+        cmp_field_at::<Self, TS!(photo), 4>(left, right)
     }
 
     // The same steps inside unchecked keys. Each field is checked when it is
@@ -530,6 +520,7 @@ impl Orderable for Human {
             .then_with(|| cmp_key_field_at::<Self, TS!(updated), 1>(left, right))
             .then_with(|| cmp_key_field_at::<Self, TS!(email), 2>(left, right))
             .then_with(|| cmp_key_field_at::<Self, TS!(status), 3>(left, right))
+            .then_with(|| cmp_key_field_at::<Self, TS!(photo), 4>(left, right))
     }
 }
 

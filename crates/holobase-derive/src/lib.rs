@@ -5,12 +5,6 @@
 //! comparison for a logical root. Fields and enum variants compare ascending in
 //! declaration order.
 //!
-//! `#[holobase(payload)]` keeps a field in storage and admission while omitting
-//! it from comparison. The logical schema retains the field and marks its
-//! occurrence as payload. A payload field does not need to participate in
-//! recursive ordering. The macro consumes the helper before emitting rkyv
-//! derives.
-//!
 //! `#[holobase(newtype)]` goes on a struct with one field and hands everything
 //! on to it. In the database file the struct is that field.
 //!
@@ -52,11 +46,9 @@ pub fn holobase(args: TokenStream, item: TokenStream) -> TokenStream {
         Err(error) => return item_with_error(&input, error).into(),
     };
 
-    let mut expanded_input = input.clone();
     let expansion = match mode {
-        Mode::Structural => ResolvedOrdering::take(&mut expanded_input)
-            .and_then(|ordering| expand_structural(&expanded_input, &ordering, &runtime)),
-        Mode::Newtype => expand_newtype(&expanded_input, &runtime),
+        Mode::Structural => expand_structural(&input, &runtime),
+        Mode::Newtype => expand_newtype(&input, &runtime),
     };
 
     match expansion {
@@ -227,189 +219,6 @@ fn clean_failed_item(input: &mut DeriveInput) {
     }
 }
 
-#[derive(Clone, Copy)]
-enum HelperKind {
-    Payload,
-    Unknown,
-}
-
-fn helper_kind(attribute: &syn::Attribute) -> HelperKind {
-    let Ok(arguments) =
-        attribute.parse_args_with(Punctuated::<syn::Expr, Token![,]>::parse_terminated)
-    else {
-        return HelperKind::Unknown;
-    };
-    if arguments.len() != 1 || arguments.trailing_punct() {
-        return HelperKind::Unknown;
-    }
-
-    match arguments.first() {
-        Some(syn::Expr::Path(path))
-            if path.qself.is_none() && path_is_unraw_ident(&path.path, "payload") =>
-        {
-            HelperKind::Payload
-        }
-        _ => HelperKind::Unknown,
-    }
-}
-
-struct ResolvedChild {
-    declaration_index: usize,
-    payload: Option<proc_macro2::Span>,
-}
-
-impl ResolvedChild {
-    fn take_field(declaration_index: usize, field: &mut syn::Field) -> Result<Self, Error> {
-        let mut child = Self {
-            declaration_index,
-            payload: None,
-        };
-        let mut retained = Vec::with_capacity(field.attrs.len());
-
-        for attribute in core::mem::take(&mut field.attrs) {
-            if !path_is_unraw_ident(attribute.path(), "holobase") {
-                retained.push(attribute);
-                continue;
-            }
-
-            let syntax_message = "field helper must be `#[holobase(payload)]`";
-            if !matches!(&attribute.meta, syn::Meta::List(_)) {
-                return Err(Error::new_spanned(attribute, syntax_message));
-            }
-
-            let arguments = match attribute
-                .parse_args_with(Punctuated::<syn::Expr, Token![,]>::parse_terminated)
-            {
-                Ok(arguments) => arguments,
-                Err(_) => return Err(Error::new_spanned(attribute, syntax_message)),
-            };
-            if arguments.is_empty() || arguments.trailing_punct() {
-                return Err(Error::new_spanned(attribute, syntax_message));
-            }
-
-            for argument in arguments {
-                match &argument {
-                    syn::Expr::Path(path)
-                        if path.qself.is_none() && path_is_unraw_ident(&path.path, "payload") =>
-                    {
-                        if let Some(first_span) = child.payload {
-                            let mut error =
-                                Error::new_spanned(&argument, "duplicate `payload` on this field");
-                            error.combine(Error::new(
-                                first_span,
-                                "the first `payload` was specified here",
-                            ));
-                            return Err(error);
-                        }
-
-                        child.payload = Some(argument.span());
-                    }
-                    syn::Expr::Path(path)
-                        if path_is_unraw_ident(&path.path, "unique")
-                            || path_is_unraw_ident(&path.path, "many") =>
-                    {
-                        return Err(Error::new_spanned(
-                            argument,
-                            "`unique` and `many` belong in the table's `indexes(..)`, not on the \
-                             field",
-                        ));
-                    }
-                    syn::Expr::Lit(_) => {
-                        return Err(Error::new_spanned(
-                            argument,
-                            "fields compare in declaration order; move the field instead of \
-                             numbering it",
-                        ));
-                    }
-                    _ => return Err(Error::new_spanned(argument, syntax_message)),
-                }
-            }
-        }
-
-        field.attrs = retained;
-
-        Ok(child)
-    }
-}
-
-struct ResolvedGroup {
-    children: Vec<ResolvedChild>,
-    comparison_order: Vec<usize>,
-}
-
-impl ResolvedGroup {
-    fn fields(fields: &mut Fields) -> Result<Self, Error> {
-        let children = fields
-            .iter_mut()
-            .enumerate()
-            .map(|(index, field)| ResolvedChild::take_field(index, field))
-            .collect::<Result<Vec<_>, _>>()?;
-        let comparison_order = children
-            .iter()
-            .filter(|child| child.payload.is_none())
-            .map(|child| child.declaration_index)
-            .collect();
-
-        Ok(Self {
-            children,
-            comparison_order,
-        })
-    }
-
-    fn is_payload(&self, declaration_index: usize) -> bool {
-        self.children[declaration_index].payload.is_some()
-    }
-}
-
-enum ResolvedOrdering {
-    Struct(ResolvedGroup),
-    Enum,
-    Union,
-}
-
-impl ResolvedOrdering {
-    fn take(input: &mut DeriveInput) -> Result<Self, Error> {
-        if let Some(attribute) = input
-            .attrs
-            .iter()
-            .find(|attribute| path_is_unraw_ident(attribute.path(), "holobase"))
-        {
-            let message = match helper_kind(attribute) {
-                HelperKind::Payload => "`payload` applies to fields, not the item",
-                HelperKind::Unknown => "helper attributes apply to fields, not the item",
-            };
-            return Err(Error::new_spanned(attribute, message));
-        }
-
-        match &mut input.data {
-            Data::Struct(data) => Ok(Self::Struct(ResolvedGroup::fields(&mut data.fields)?)),
-            Data::Enum(data) => {
-                let hidden = hidden_names(data);
-                // Only names like `ArchivedTag` can hide the enum itself.
-                if input.ident.to_string().starts_with("Archived") {
-                    reject_hidden(&input.ident, &hidden, "rename it")?;
-                }
-                for variant in &data.variants {
-                    reject_helpers(
-                        &variant.attrs,
-                        "variants compare in declaration order and take no helper",
-                    )?;
-                    for field in &variant.fields {
-                        reject_helpers(
-                            &field.attrs,
-                            "a variant's fields take no helper; for a payload, let the variant \
-                             hold a `#[holobase]` struct",
-                        )?;
-                        reject_hidden_types(field.ty.to_token_stream(), &hidden)?;
-                    }
-                }
-                Ok(Self::Enum)
-            }
-            Data::Union(_) => Ok(Self::Union),
-        }
-    }
-}
-
 fn reject_helpers(attributes: &[syn::Attribute], message: &'static str) -> Result<(), Error> {
     if let Some(attribute) = attributes
         .iter()
@@ -467,21 +276,21 @@ fn reject_hidden(name: &Ident, hidden: &[Ident], advice: &str) -> Result<(), Err
 // Top-level expansions
 // ------------------------------------------------------------------------- //
 
-fn expand_structural(
-    input: &DeriveInput,
-    ordering: &ResolvedOrdering,
-    runtime: &TokenStream2,
-) -> Result<TokenStream2, Error> {
+fn expand_structural(input: &DeriveInput, runtime: &TokenStream2) -> Result<TokenStream2, Error> {
     validate_admitted_shape(input)?;
-    reject_undescribed_shape(input)?;
+    validate_structural_shape(input)?;
 
     let name = &input.ident;
     let vis = &input.vis;
     let item = input;
     let rkyv = rkyv_path(runtime);
-    let schema = logical_schema_tokens(input, ordering, runtime)?;
+    let schema = match &input.data {
+        Data::Struct(data) => struct_logical_schema(&data.fields, name, runtime),
+        Data::Enum(data) => enum_logical_schema(data, name, runtime),
+        Data::Union(_) => unreachable!("unions were rejected above"),
+    };
     let admission = expand_admission_items(input, runtime)?;
-    let orderable = expand_orderable_impl(input, ordering, runtime)?;
+    let orderable = expand_orderable_impl(input, runtime)?;
     let storable = expand_storable_impl(input, runtime);
 
     // The archived type of an enum named `Tag` would be hidden, so it gets another name.
@@ -532,13 +341,8 @@ fn expand_newtype(input: &DeriveInput, runtime: &TokenStream2) -> Result<TokenSt
              `#[holobase]` for anything else",
         ));
     };
-    for attributes in [&input.attrs, &field.attrs] {
-        reject_helpers(
-            attributes,
-            "a newtype takes no helper; for a payload, use a `#[holobase]` struct with a named \
-             field",
-        )?;
-    }
+    reject_helpers(&input.attrs, "apply `#[holobase]` only once")?;
+    reject_helpers(&field.attrs, "a newtype field takes no helper")?;
     validate_admitted_shape(input)?;
 
     let name = &input.ident;
@@ -678,33 +482,8 @@ fn structure_check_tokens(member_types: &[Type], runtime: &TokenStream2) -> Toke
 // Logical schema construction
 // ------------------------------------------------------------------------- //
 
-fn logical_schema_tokens(
-    input: &DeriveInput,
-    ordering: &ResolvedOrdering,
-    runtime: &TokenStream2,
-) -> Result<TokenStream2, Error> {
-    let item_name = &input.ident;
-    match (&input.data, ordering) {
-        (Data::Struct(data), ResolvedOrdering::Struct(ordering)) => Ok(struct_logical_schema(
-            &data.fields,
-            ordering,
-            item_name,
-            runtime,
-        )),
-        (Data::Enum(data), ResolvedOrdering::Enum) => {
-            Ok(enum_logical_schema(data, item_name, runtime))
-        }
-        (Data::Union(_), ResolvedOrdering::Union) => Err(Error::new(
-            union_span(&input.data),
-            "holobase does not support unions",
-        )),
-        _ => unreachable!("resolved ordering shape matches the source item"),
-    }
-}
-
 fn struct_logical_schema(
     fields: &Fields,
-    ordering: &ResolvedGroup,
     item_name: &Ident,
     runtime: &TokenStream2,
 ) -> TokenStream2 {
@@ -734,19 +513,13 @@ fn struct_logical_schema(
             }
         }
     });
-    let descriptors = fields.iter().enumerate().map(|(index, field)| {
+    let descriptors = fields.iter().map(|field| {
         let name = field_name(field, runtime);
-        let role = if ordering.is_payload(index) {
-            quote!(payload)
-        } else {
-            quote!(compared)
-        };
         quote_spanned! {field.ty.span()=>
-            #runtime::__private::FieldDesc::#role::<Self, #name>()
+            #runtime::__private::FieldDesc::of::<Self, #name>()
         }
     });
     let field_count = fields.len();
-    let compared_count = ordering.comparison_order.len();
 
     quote! {
         #( #declarations )*
@@ -755,11 +528,7 @@ fn struct_logical_schema(
             const FIELDS: &'static [#runtime::__private::FieldDesc] = &[ #( #descriptors ),* ];
         }
 
-        const _: () = #runtime::__private::FieldDesc::assert_catalog::<
-            #item_name,
-            #field_count,
-            #compared_count,
-        >();
+        const _: () = #runtime::__private::FieldDesc::assert_catalog::<#item_name, #field_count>();
     }
 }
 
@@ -870,24 +639,31 @@ fn expand_storable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenStr
 
 fn expand_orderable_impl(
     input: &DeriveInput,
-    ordering: &ResolvedOrdering,
     runtime: &TokenStream2,
 ) -> Result<TokenStream2, Error> {
     let name = &input.ident;
     let rkyv = rkyv_path(runtime);
-    let (order_check, cmp_archived, cmp_key_part) = match (&input.data, ordering) {
-        (Data::Struct(data), ResolvedOrdering::Struct(ordering)) => {
-            // Payloads only: there is nothing to compare.
-            if ordering.comparison_order.is_empty() {
+    let (order_check, cmp_archived, cmp_key_part) = match &input.data {
+        Data::Struct(data) => {
+            if data.fields.is_empty() {
                 return Ok(TokenStream2::new());
             }
+            let compare = |function: TokenStream2| {
+                comparison_chain(data.fields.iter().enumerate().map(|(position, field)| {
+                    let name = field_name(field, runtime);
+                    let step = quote_spanned! {field.ty.span()=>
+                        #function::<Self, #name, #position>
+                    };
+                    quote!(#step(left, right))
+                }))
+            };
             (
-                quote!(#runtime::__private::FieldDesc::assert_any_compared::<Self>()),
-                archived_member_chain(&data.fields, ordering, runtime),
-                key_member_chain(&data.fields, ordering, runtime),
+                quote!(#runtime::__private::FieldDesc::assert_nonempty::<Self>()),
+                compare(quote!(#runtime::__private::cmp_field_at)),
+                compare(quote!(#runtime::__private::cmp_key_field_at)),
             )
         }
-        (Data::Enum(data), ResolvedOrdering::Enum) => {
+        Data::Enum(data) => {
             let checks = collect_member_types(input)?.into_iter().map(|ty| {
                 quote_spanned! {ty.span()=>
                     #runtime::__private::assert_ordered::<#ty>();
@@ -899,13 +675,7 @@ fn expand_orderable_impl(
                 key_variant_match(data, runtime),
             )
         }
-        (Data::Union(_), ResolvedOrdering::Union) => {
-            return Err(Error::new_spanned(
-                name,
-                "ordering cannot be derived for unions",
-            ));
-        }
-        _ => unreachable!("resolved ordering shape matches the source item"),
+        Data::Union(_) => unreachable!("unions were rejected above"),
     };
 
     Ok(quote! {
@@ -944,56 +714,6 @@ fn expand_orderable_impl(
 
         const _: () = #runtime::__private::assert_ordered::<#name>();
     })
-}
-
-fn archived_member_chain(
-    fields: &Fields,
-    ordering: &ResolvedGroup,
-    runtime: &TokenStream2,
-) -> TokenStream2 {
-    let comparisons = ordering
-        .comparison_order
-        .iter()
-        .copied()
-        .map(|declaration_index| {
-            let field = member(fields, declaration_index);
-            let name = field_name(field, runtime);
-            let compare = quote_spanned! {field.ty.span()=>
-                #runtime::__private::cmp_field_at::<Self, #name, #declaration_index>
-            };
-            quote! {
-                match #compare(left, right) {
-                    ::core::cmp::Ordering::Equal => {}
-                    ordering => return ordering,
-                }
-            }
-        });
-
-    quote! {
-        #( #comparisons )*
-        ::core::cmp::Ordering::Equal
-    }
-}
-
-fn key_member_chain(
-    fields: &Fields,
-    ordering: &ResolvedGroup,
-    runtime: &TokenStream2,
-) -> TokenStream2 {
-    let comparisons = ordering
-        .comparison_order
-        .iter()
-        .copied()
-        .map(|declaration_index| {
-            let field = member(fields, declaration_index);
-            let name = field_name(field, runtime);
-            let compare = quote_spanned! {field.ty.span()=>
-                #runtime::__private::cmp_key_field_at::<Self, #name, #declaration_index>
-            };
-            quote!(#compare(left, right))
-        });
-
-    comparison_chain(comparisons)
 }
 
 fn archived_variant_match(
@@ -1094,13 +814,6 @@ fn comparison_chain(mut comparisons: impl Iterator<Item = TokenStream2>) -> Toke
     quote!(#first #( .then_with(|| #comparisons) )*)
 }
 
-fn member(fields: &Fields, declaration_index: usize) -> &syn::Field {
-    fields
-        .iter()
-        .nth(declaration_index)
-        .expect("declaration index is in range")
-}
-
 // ------------------------------------------------------------------------- //
 // Member collection and validation
 // ------------------------------------------------------------------------- //
@@ -1161,9 +874,17 @@ fn reject_unions(input: &DeriveInput) -> Result<(), Error> {
 }
 
 /// Refuses what `FieldSchema` and `VariantSchema` cannot describe yet.
-fn reject_undescribed_shape(input: &DeriveInput) -> Result<(), Error> {
+fn validate_structural_shape(input: &DeriveInput) -> Result<(), Error> {
+    reject_helpers(&input.attrs, "apply `#[holobase]` only once")?;
     match &input.data {
         Data::Struct(data) => {
+            for field in &data.fields {
+                reject_helpers(
+                    &field.attrs,
+                    "fields compare in declaration order and take no helper; `unique` and \
+                     `many` belong in the table's `indexes(..)`",
+                )?;
+            }
             if matches!(data.fields, Fields::Unnamed(_)) {
                 return Err(Error::new_spanned(
                     &data.fields,
@@ -1179,7 +900,19 @@ fn reject_undescribed_shape(input: &DeriveInput) -> Result<(), Error> {
                     "an enum without variants has no value to store",
                 ));
             }
+            let hidden = hidden_names(data);
+            if input.ident.to_string().starts_with("Archived") {
+                reject_hidden(&input.ident, &hidden, "rename it")?;
+            }
             for variant in &data.variants {
+                reject_helpers(
+                    &variant.attrs,
+                    "variants compare in declaration order and take no helper",
+                )?;
+                for field in &variant.fields {
+                    reject_helpers(&field.attrs, "a variant's fields take no helper")?;
+                    reject_hidden_types(field.ty.to_token_stream(), &hidden)?;
+                }
                 let message = match &variant.fields {
                     Fields::Named(_) => {
                         "variants with named fields are not supported yet; let the variant hold \
@@ -1380,13 +1113,6 @@ fn reject_rkyv_attrs(attrs: &[syn::Attribute]) -> Result<(), Error> {
         }
     }
     Ok(())
-}
-
-fn union_span(data: &Data) -> proc_macro2::Span {
-    match data {
-        Data::Union(data) => data.union_token.span,
-        _ => proc_macro2::Span::call_site(),
-    }
 }
 
 // ------------------------------------------------------------------------- //

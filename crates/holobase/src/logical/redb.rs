@@ -5,11 +5,6 @@ use core::ops::{Bound, RangeBounds};
 /// redb sees every storable column as opaque bytes; the [`Storable`] impl
 /// does the rest.
 ///
-/// Its redb type name contains one [schema id](crate::schema) for every column role. Payload
-/// markers and non-default ordering metadata participate in that identity,
-/// while payload values remain ordinary encoded record data and are skipped
-/// only by generated comparison.
-///
 /// This wrapper exists because a `Storable` type cannot implement
 /// `redb::Value` directly (foreign trait, bare type parameter — orphan rule;
 /// and redb already implements `Value` for the native types). It also keeps
@@ -47,12 +42,6 @@ impl<S: Orderable, I: SchemaIdentity<S>> ValueBytes<S, I> {
         key: &[u8],
         value: &[u8],
     ) -> Result<bool, ::redb::StorageError> {
-        // The write below can also replace the payload fields of a taken key.
-        // Other keys skip this lookup, which makes a new row about a third slower.
-        if S::SCHEMA.has_payload_field() && ::redb::ReadableTable::get(table, key)?.is_some() {
-            return Ok(false);
-        }
-
         let old = table.insert(key, value)?.map(|old| old.value().to_vec());
         let Some(old) = old else {
             return Ok(true);

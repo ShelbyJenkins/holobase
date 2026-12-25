@@ -285,9 +285,7 @@ impl<T: RecordTable> IndexSpec<T> {
     /// Declares a unique index over the field named `Name`.
     ///
     /// The indexed field becomes the index table's key, so its value type must
-    /// be [`Orderable`]. That is a property of the field's type, not of its role
-    /// in the record: a payload field is excluded from the record's own
-    /// comparison but still indexable.
+    /// be [`Orderable`].
     pub const fn unique<Name>() -> Self
     where
         T: IndexSchemaIdentity<Name>,

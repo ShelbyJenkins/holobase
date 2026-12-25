@@ -87,25 +87,6 @@ impl Schema {
         Self::Variants(variants)
     }
 
-    /// Returns whether equal values can still differ, because a field is a payload.
-    pub fn has_payload_field(&self) -> bool {
-        match self {
-            Self::Leaf(_) => false,
-            Self::Boxed(inner)
-            | Self::Sequence(inner)
-            | Self::Optional(inner)
-            | Self::Array { item: inner, .. } => inner.has_payload_field(),
-            Self::Result { ok, err } => ok.has_payload_field() || err.has_payload_field(),
-            Self::Tuple(elements) => elements.iter().any(|element| element.has_payload_field()),
-            Self::Fields(fields) => fields
-                .iter()
-                .any(|field| !field.is_compared() || field.value_schema().has_payload_field()),
-            Self::Variants(variants) => variants
-                .iter()
-                .any(|variant| variant.payload_schema().has_payload_field()),
-        }
-    }
-
     /// Returns the exact byte length of this schema's persistent id.
     pub const fn rendered_len(&self) -> usize {
         match self {
@@ -159,7 +140,7 @@ impl Schema {
                     }
 
                     let field = &fields[position];
-                    // '(', the role separator and ')'.
+                    // '(', ':' and ')'.
                     length += 3 + field.name().len() + field.value_schema().rendered_len();
                     position += 1;
                 }
@@ -253,7 +234,7 @@ impl Schema {
                     let field = &fields[position];
                     at = write_byte(rendered, at, b'(');
                     at = write_str(rendered, at, field.name().encode());
-                    at = write_byte(rendered, at, if field.is_compared() { b':' } else { b'|' });
+                    at = write_byte(rendered, at, b':');
                     at = field.value_schema().render_at(rendered, at);
                     at = write_byte(rendered, at, b')');
                     position += 1;

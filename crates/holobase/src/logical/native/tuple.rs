@@ -11,10 +11,6 @@
 //! Elements are heterogeneous, so the frame rule applies per element rather
 //! than to the tuple: a `u64` sits bare beside a length-prefixed `String`, and
 //! the tuple is fixed-width only when every element is.
-//!
-//! A tuple has no payload marker. Every element participates in comparison, so
-//! every element must be [`Ordered`] for the tuple to be, and a tuple cannot
-//! carry data along that comparison ignores. A record is the type that can.
 
 use super::*;
 
@@ -89,8 +85,6 @@ macro_rules! native_tuple {
                 }
             }
 
-            // A tuple has no payload marker, so every element participates and
-            // every element has to carry its own order.
             impl<$($element: Orderable),+> Orderable for ($($element,)+)
             where
                 Self: ::rkyv::Archive<

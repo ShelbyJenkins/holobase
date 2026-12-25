@@ -10,7 +10,6 @@ use holobase::{holobase, logical::Orderable};
 struct DeclaredFields {
     first: u64,
     second: u64,
-    #[holobase(payload)]
     cache: Vec<u8>,
 }
 
@@ -60,7 +59,7 @@ fn struct_fields_compare_ascending_in_declaration_order() {
         second: 100,
         cache: vec![0],
     };
-    let payload_only_difference = DeclaredFields {
+    let third_field_decides = DeclaredFields {
         first: 1,
         second: 99,
         cache: vec![1, 2, 3],
@@ -72,8 +71,8 @@ fn struct_fields_compare_ascending_in_declaration_order() {
         Ordering::Less
     );
     assert_eq!(
-        compare(&first_field_decides, &payload_only_difference),
-        Ordering::Equal
+        compare(&first_field_decides, &third_field_decides),
+        Ordering::Greater
     );
 }
 

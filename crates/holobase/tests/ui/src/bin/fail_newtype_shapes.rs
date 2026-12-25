@@ -51,11 +51,11 @@ mod lifetime_generic {
     struct Borrowed<'a>(&'a str);
 }
 
-mod payload_helper {
+mod field_helper {
     use holobase::holobase;
 
     #[holobase(newtype)]
-    struct Newtype(#[holobase(payload)] u64);
+    struct Newtype(#[holobase(desc)] u64);
 }
 
 fn main() {}

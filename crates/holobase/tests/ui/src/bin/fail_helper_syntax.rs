@@ -3,8 +3,7 @@
 use holobase::holobase;
 
 #[holobase]
-struct DuplicatePayload {
-    #[holobase(payload)]
+struct RemovedPayload {
     #[holobase(payload)]
     value: f32,
 }
@@ -28,33 +27,20 @@ struct EmptyHelper {
 }
 
 #[holobase]
-struct MalformedPayload {
-    #[holobase(payload = true)]
-    value: u64,
-}
-
-#[rustfmt::skip]
-#[holobase]
-struct TrailingPayloadPunctuation {
-    #[holobase(payload,)]
-    value: u64,
-}
-
-#[holobase]
 struct MalformedMeta {
     #[holobase = 0]
     value: u64,
 }
 
 #[holobase]
-enum PayloadVariant {
-    #[holobase(payload)]
+enum VariantHelper {
+    #[holobase(desc)]
     Variant,
 }
 
 #[holobase]
-#[holobase(payload)]
-struct PayloadItem {
+#[holobase]
+struct RepeatedAttribute {
     value: u64,
 }
 

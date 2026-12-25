@@ -63,12 +63,12 @@ mod conditional_attribute {
     }
 }
 
-mod conditional_synthesized_helper {
+mod active_conditional_attribute {
     use super::holobase;
 
     #[holobase]
     struct Conditional {
-        #[cfg_attr(all(), holobase(payload))]
+        #[cfg_attr(all(), allow(dead_code))]
         value: u64,
     }
 }
@@ -88,7 +88,7 @@ mod raw_conditional_attribute {
 
     #[holobase]
     struct Conditional {
-        #[r#cfg_attr(all(), holobase(payload))]
+        #[r#cfg_attr(all(), allow(dead_code))]
         value: u64,
     }
 }
@@ -160,4 +160,3 @@ mod raw_packed {
     #[r#repr(r#packed)]
     struct Packed(u64);
 }
-

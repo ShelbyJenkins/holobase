@@ -5,7 +5,7 @@ use std::{
 
 /// How many errors each file must give, usually one for each definition.
 const FAIL_CASES: &[(&str, usize)] = &[
-    ("fail_helper_syntax", 10),
+    ("fail_helper_syntax", 7),
     ("fail_macro_modes", 3),
     ("fail_unsupported_shapes", 16),
     ("fail_clean_item", 1),

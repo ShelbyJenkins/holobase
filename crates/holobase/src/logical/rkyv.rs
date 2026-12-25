@@ -12,7 +12,7 @@ pub fn to_bytes<T: RkyvAdmitted>(value: &T) -> Result<::rkyv::util::AlignedVec, 
     })
 }
 
-/// Compares one declared field after checking its persistent position and role.
+/// Compares one declared field after checking its position in the declaration.
 ///
 /// The descriptor list is evaluated only by the compile-time assertion. The
 /// runtime operation remains a statically dispatched archived projection and
@@ -28,7 +28,7 @@ where
     FieldValue<Owner, Name>: Orderable,
 {
     const {
-        FieldDesc::assert_at::<Owner, Name, POSITION, true>();
+        FieldDesc::assert_at::<Owner, Name, POSITION>();
         assert_ordered::<FieldValue<Owner, Name>>();
     }
 
@@ -51,7 +51,7 @@ where
     FieldValue<Owner, Name>: Orderable,
 {
     const {
-        FieldDesc::assert_at::<Owner, Name, POSITION, true>();
+        FieldDesc::assert_at::<Owner, Name, POSITION>();
         assert_ordered::<FieldValue<Owner, Name>>();
     }
 

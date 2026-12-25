@@ -14,7 +14,6 @@ struct EmptyNamed {}
 #[holobase]
 struct Composite {
     id: u64,
-    #[holobase(payload)]
     cached_score: f32,
     path: String,
     pair: (u8,),
@@ -82,13 +81,13 @@ fn types_have_exact_schema_ids() {
         (schema_id!(EmptyNamed), "<>"),
         (
             schema_id!(Composite),
-            "<(id:u64),(cached_score|f32),(path:string),(pair:(u8,))>",
+            "<(id:u64),(cached_score:f32),(path:string),(pair:(u8,))>",
         ),
         (
             schema_id!(Declared),
             concat!(
                 "[Low:unit|Critical:(u64,string)|",
-                "High:(<(id:u64),(cached_score|f32),(path:string),(pair:(u8,))>,)]"
+                "High:(<(id:u64),(cached_score:f32),(path:string),(pair:(u8,))>,)]"
             ),
         ),
         (schema_id!(UserId), "u64"),
