@@ -27,6 +27,7 @@ macro_rules! native_scalar_storage {
 
             impl Storable for $type {
                 const SCHEMA: &'static Schema = &Schema::Leaf(stringify!($type));
+                const FIXED_WIDTH: Option<usize> = Some(::core::mem::size_of::<$type>());
                 type Input = $type;
                 type Owned = $type;
                 type View<'a> = $type;
@@ -34,10 +35,6 @@ macro_rules! native_scalar_storage {
 
                 fn as_input(&self) -> &Self::Input {
                     self
-                }
-
-                fn fixed_width() -> Option<usize> {
-                    Some(::core::mem::size_of::<$type>())
                 }
 
                 fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {

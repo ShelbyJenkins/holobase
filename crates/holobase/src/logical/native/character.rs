@@ -6,7 +6,7 @@
 //! Three bytes at the root, because a scalar value never exceeds `0x10FFFF`,
 //! against four bytes archived, where rkyv keeps a `u32`. This is the type that
 //! proves root and archived encodings are separate: a container's fixed width
-//! is `T::fixed_width() * N` precisely because a frame holds root encodings,
+//! is `T::FIXED_WIDTH * N` precisely because a frame holds root encodings,
 //! and that product would be wrong by a byte per element if it were reasoning
 //! about archived ones.
 //!
@@ -19,6 +19,7 @@ impl Sealed for char {}
 
 impl Storable for char {
     const SCHEMA: &'static Schema = &Schema::Leaf("char");
+    const FIXED_WIDTH: Option<usize> = Some(3);
     type Input = char;
     type Owned = char;
     type View<'a> = char;
@@ -26,10 +27,6 @@ impl Storable for char {
 
     fn as_input(&self) -> &Self::Input {
         self
-    }
-
-    fn fixed_width() -> Option<usize> {
-        Some(3)
     }
 
     fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {

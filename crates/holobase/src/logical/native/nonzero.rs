@@ -36,6 +36,7 @@ macro_rules! native_nonzero {
             impl Storable for $nonzero {
                 const SCHEMA: &'static Schema =
                     &Schema::Leaf(concat!("nonzero_", stringify!($primitive)));
+                const FIXED_WIDTH: Option<usize> = Some(::core::mem::size_of::<$primitive>());
                 type Input = $nonzero;
                 type Owned = $nonzero;
                 type View<'a> = $nonzero;
@@ -43,10 +44,6 @@ macro_rules! native_nonzero {
 
                 fn as_input(&self) -> &Self::Input {
                     self
-                }
-
-                fn fixed_width() -> Option<usize> {
-                    Some(::core::mem::size_of::<$primitive>())
                 }
 
                 fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {

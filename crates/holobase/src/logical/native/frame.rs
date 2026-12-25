@@ -61,7 +61,7 @@ pub(super) fn push<T: Storable>(value: &T::Input, output: &mut Vec<u8>) -> Resul
     let bytes = T::bytes(value)?;
     let bytes = bytes.as_ref();
 
-    match T::fixed_width() {
+    match T::FIXED_WIDTH {
         Some(width) if bytes.len() != width => {
             return Err(CodecErr::new(
                 CodecPhase::Bytes,
@@ -95,7 +95,7 @@ impl<'a> Frame<'a> {
 
     /// Takes the next element's bytes without decoding them.
     pub(super) fn take<T: Storable>(&mut self) -> Result<&'a [u8], CodecErr> {
-        let (offset, width) = match T::fixed_width() {
+        let (offset, width) = match T::FIXED_WIDTH {
             Some(width) => (0, width),
             None => {
                 let (width, consumed) = read_length(self.remaining)?;
@@ -157,21 +157,17 @@ pub(super) fn cmp_next<T: Orderable>(
 /// sequences whose whole value is that their encoding is exactly their content.
 /// Fixed-arity containers know their count without it, so `[(); 4]` and
 /// `((), ())` stay legal; only `Vec<()>` is refused.
-pub(super) fn reject_zero_width<T: Storable>(phase: CodecPhase) -> Result<(), CodecErr> {
-    if T::fixed_width() == Some(0) {
-        return Err(CodecErr::new(
-            phase,
-            "a sequence cannot record its length in zero-width elements".to_owned(),
-        ));
-    }
-
-    Ok(())
+pub(super) const fn assert_nonzero_width<T: Storable>() {
+    assert!(
+        !matches!(T::FIXED_WIDTH, Some(0)),
+        "a sequence cannot record its length in zero-width elements"
+    );
 }
 
 /// Checks that a frame holds exactly the elements a homogeneous container
 /// claims, without decoding any of them.
 pub(super) fn validate_sequence<T: Storable>(bytes: &[u8]) -> Result<(), CodecErr> {
-    reject_zero_width::<T>(CodecPhase::View)?;
+    const { assert_nonzero_width::<T>() };
 
     let mut frame = Frame::new(bytes);
     while !frame.is_empty() {
@@ -183,9 +179,9 @@ pub(super) fn validate_sequence<T: Storable>(bytes: &[u8]) -> Result<(), CodecEr
 
 /// Counts a homogeneous frame's elements.
 pub(super) fn sequence_len<T: Storable>(bytes: &[u8]) -> Result<usize, CodecErr> {
-    reject_zero_width::<T>(CodecPhase::View)?;
+    const { assert_nonzero_width::<T>() };
 
-    if let Some(width) = T::fixed_width() {
+    if let Some(width) = T::FIXED_WIDTH {
         if bytes.len() % width != 0 {
             return Err(CodecErr::new(
                 CodecPhase::View,
@@ -222,7 +218,7 @@ mod tests {
         let view = T::view(bytes.as_ref()).unwrap();
         assert_eq!(T::to_owned(view).unwrap(), value);
 
-        if let Some(width) = T::fixed_width() {
+        if let Some(width) = T::FIXED_WIDTH {
             assert_eq!(
                 bytes.as_ref().len(),
                 width,
@@ -235,6 +231,7 @@ mod tests {
     fn containers_roundtrip_through_their_frame() {
         roundtrip([1u8, 2, 3, 4]);
         roundtrip([1u64, 2]);
+        roundtrip([(), ()]);
         roundtrip(Some(7u64));
         roundtrip(None::<u64>);
         roundtrip(Ok::<u32, u8>(9));
@@ -251,14 +248,14 @@ mod tests {
 
     #[test]
     fn fixed_width_containers_report_their_width() {
-        assert_eq!(<[u8; 32]>::fixed_width(), Some(32));
-        assert_eq!(<[u64; 4]>::fixed_width(), Some(32));
-        assert_eq!(<Option<u64>>::fixed_width(), Some(9));
-        assert_eq!(<(u32, u64)>::fixed_width(), Some(12));
+        assert_eq!(<[u8; 32]>::FIXED_WIDTH, Some(32));
+        assert_eq!(<[u64; 4]>::FIXED_WIDTH, Some(32));
+        assert_eq!(<Option<u64>>::FIXED_WIDTH, Some(9));
+        assert_eq!(<(u32, u64)>::FIXED_WIDTH, Some(12));
 
-        assert_eq!(<Vec<u8>>::fixed_width(), None);
-        assert_eq!(<(u64, String)>::fixed_width(), None);
-        assert_eq!(<Vec<[u8; 4]>>::fixed_width(), None);
+        assert_eq!(<Vec<u8>>::FIXED_WIDTH, None);
+        assert_eq!(<(u64, String)>::FIXED_WIDTH, None);
+        assert_eq!(<Vec<[u8; 4]>>::FIXED_WIDTH, None);
     }
 
     /// A sequence of fixed-width elements is its elements and nothing else.
@@ -273,17 +270,6 @@ mod tests {
             <Vec<u32> as Storable>::bytes(&words).unwrap(),
             [1u32.to_le_bytes(), 2u32.to_le_bytes()].concat(),
         );
-    }
-
-    /// Every length of a zero-width sequence encodes to the same empty frame,
-    /// so the length could not be read back. Both directions refuse it, while
-    /// a fixed arity keeps its count in the type and stays legal.
-    #[test]
-    fn zero_width_sequences_are_refused() {
-        assert!(<Vec<()> as Storable>::bytes(&[(), ()]).is_err());
-        assert!(<Vec<()> as Storable>::view(&[]).is_err());
-
-        roundtrip([(), ()]);
     }
 
     #[test]

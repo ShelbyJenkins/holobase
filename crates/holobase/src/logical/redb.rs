@@ -23,7 +23,7 @@ impl<S: Storable + ?Sized, I: SchemaIdentity<S>> ValueBytes<S, I> {
     pub(crate) fn encode<'a>(value: &'a S::Input) -> Result<S::Bytes<'a>, CodecErr> {
         let bytes = S::bytes(value)?;
 
-        if let Some(expected_width) = S::fixed_width() {
+        if let Some(expected_width) = S::FIXED_WIDTH {
             let actual_width = bytes.as_ref().len();
             if actual_width != expected_width {
                 return Err(CodecErr::new(
@@ -106,7 +106,7 @@ impl<S: Storable + ?Sized, I: SchemaIdentity<S>> ::redb::Value for ValueBytes<S,
         Self: 'a;
 
     fn fixed_width() -> Option<usize> {
-        S::fixed_width()
+        S::FIXED_WIDTH
     }
 
     fn from_bytes<'a>(data: &'a [u8]) -> Self::SelfType<'a>

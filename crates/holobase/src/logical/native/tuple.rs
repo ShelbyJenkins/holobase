@@ -41,6 +41,17 @@ macro_rules! native_tuple {
                 >,
             {
                 const SCHEMA: &'static Schema = &Schema::Tuple(&[$($element::SCHEMA),+]);
+                const FIXED_WIDTH: Option<usize> = {
+                    let mut total = Some(0);
+                    $(
+                        total = match (total, $element::FIXED_WIDTH) {
+                            (Some(total), Some(width)) => Some(total + width),
+                            _ => None,
+                        };
+                    )+
+
+                    total
+                };
                 type Input = Self;
                 type Owned = ($($element::Owned,)+);
                 type View<'a> = &'a [u8];
@@ -48,13 +59,6 @@ macro_rules! native_tuple {
 
                 fn as_input(&self) -> &Self::Input {
                     self
-                }
-
-                fn fixed_width() -> Option<usize> {
-                    let mut total = 0;
-                    $(total += $element::fixed_width()?;)+
-
-                    Some(total)
                 }
 
                 fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {

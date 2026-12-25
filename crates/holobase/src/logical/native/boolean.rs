@@ -15,6 +15,7 @@ impl Sealed for bool {}
 
 impl Storable for bool {
     const SCHEMA: &'static Schema = &Schema::Leaf("bool");
+    const FIXED_WIDTH: Option<usize> = Some(1);
     type Input = bool;
     type Owned = bool;
     type View<'a> = bool;
@@ -22,10 +23,6 @@ impl Storable for bool {
 
     fn as_input(&self) -> &Self::Input {
         self
-    }
-
-    fn fixed_width() -> Option<usize> {
-        Some(1)
     }
 
     fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {

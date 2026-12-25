@@ -743,6 +743,7 @@ const _: () = assert_ordered::<HumanId>();
 
 impl Storable for HumanId {
     const SCHEMA: &'static Schema = u64::SCHEMA;
+    const FIXED_WIDTH: Option<usize> = u64::FIXED_WIDTH;
     type Input = HumanId;
     type Owned = HumanId;
     type View<'a> = <u64 as Storable>::View<'a>;
@@ -750,10 +751,6 @@ impl Storable for HumanId {
 
     fn as_input(&self) -> &Self::Input {
         self
-    }
-
-    fn fixed_width() -> Option<usize> {
-        u64::fixed_width()
     }
 
     fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {

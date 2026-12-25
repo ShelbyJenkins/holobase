@@ -588,6 +588,7 @@ fn expand_newtype(input: &DeriveInput, runtime: &TokenStream2) -> Result<TokenSt
 
         impl #runtime::logical::Storable for #name {
             const SCHEMA: &'static #runtime::__private::Schema = #storable::SCHEMA;
+            const FIXED_WIDTH: ::core::option::Option<usize> = #storable::FIXED_WIDTH;
             type Input = #name;
             type Owned = #name;
             type View<'a> = #storable::View<'a>;
@@ -595,10 +596,6 @@ fn expand_newtype(input: &DeriveInput, runtime: &TokenStream2) -> Result<TokenSt
 
             fn as_input(&self) -> &Self::Input {
                 self
-            }
-
-            fn fixed_width() -> ::core::option::Option<usize> {
-                #storable::fixed_width()
             }
 
             fn bytes(

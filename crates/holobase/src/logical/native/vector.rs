@@ -48,11 +48,10 @@ where
     fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
         const {
             assert_storable::<Self>();
+            frame::assert_nonzero_width::<T>();
         }
 
-        frame::reject_zero_width::<T>(CodecPhase::Bytes)?;
-
-        let mut output = match T::fixed_width() {
+        let mut output = match T::FIXED_WIDTH {
             Some(width) => Vec::with_capacity(value.len() * width),
             None => Vec::with_capacity(value.len() * 2),
         };

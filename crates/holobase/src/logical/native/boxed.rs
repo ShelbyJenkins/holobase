@@ -32,6 +32,7 @@ where
     Self: ::rkyv::Archive<Archived = ::rkyv::boxed::ArchivedBox<::rkyv::Archived<T>>>,
 {
     const SCHEMA: &'static Schema = &Schema::Boxed(T::SCHEMA);
+    const FIXED_WIDTH: Option<usize> = T::FIXED_WIDTH;
     type Input = T::Input;
     type Owned = Box<T::Owned>;
     type View<'a> = T::View<'a>;
@@ -39,10 +40,6 @@ where
 
     fn as_input(&self) -> &Self::Input {
         (**self).as_input()
-    }
-
-    fn fixed_width() -> Option<usize> {
-        T::fixed_width()
     }
 
     fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {

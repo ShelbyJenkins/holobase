@@ -51,6 +51,10 @@ where
     Self: ::rkyv::Archive<Archived = ::rkyv::option::ArchivedOption<::rkyv::Archived<T>>>,
 {
     const SCHEMA: &'static Schema = &Schema::Optional(T::SCHEMA);
+    const FIXED_WIDTH: Option<usize> = match T::FIXED_WIDTH {
+        Some(width) => Some(width + 1),
+        None => None,
+    };
     type Input = Self;
     type Owned = Option<T::Owned>;
     type View<'a> = &'a [u8];
@@ -60,16 +64,12 @@ where
         self
     }
 
-    fn fixed_width() -> Option<usize> {
-        T::fixed_width().map(|width| width + 1)
-    }
-
     fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
         const {
             assert_storable::<Self>();
         }
 
-        let mut output = Vec::with_capacity(T::fixed_width().unwrap_or(0) + 1);
+        let mut output = Vec::with_capacity(T::FIXED_WIDTH.unwrap_or(0) + 1);
 
         match value {
             Some(value) => {
@@ -78,7 +78,7 @@ where
             }
             None => {
                 output.push(NONE);
-                output.resize(T::fixed_width().unwrap_or(0) + 1, 0);
+                output.resize(T::FIXED_WIDTH.unwrap_or(0) + 1, 0);
             }
         }
 

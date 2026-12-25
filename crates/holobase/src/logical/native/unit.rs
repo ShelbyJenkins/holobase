@@ -20,6 +20,7 @@ impl Sealed for () {}
 
 impl Storable for () {
     const SCHEMA: &'static Schema = &Schema::Leaf("unit");
+    const FIXED_WIDTH: Option<usize> = Some(0);
     type Input = ();
     type Owned = ();
     type View<'a> = ();
@@ -27,10 +28,6 @@ impl Storable for () {
 
     fn as_input(&self) -> &Self::Input {
         self
-    }
-
-    fn fixed_width() -> Option<usize> {
-        Some(0)
     }
 
     fn bytes(_: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {

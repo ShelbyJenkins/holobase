@@ -6,7 +6,7 @@
 //! An array knows its element count from its type, so nothing about the count
 //! is stored and elements follow the ordinary frame rule. With a fixed-width
 //! element the encoding is a bare concatenation and the array itself is
-//! fixed-width, `T::fixed_width() * N`. That product is only correct because a
+//! fixed-width, `T::FIXED_WIDTH * N`. That product is only correct because a
 //! frame stores element *root* encodings: the archived form of an element can
 //! be a different size, as `char` is, three bytes at the root and four
 //! archived.
@@ -36,6 +36,10 @@ where
         item: T::SCHEMA,
         length: N,
     };
+    const FIXED_WIDTH: Option<usize> = match T::FIXED_WIDTH {
+        Some(width) => Some(width * N),
+        None => None,
+    };
     type Input = Self;
     type Owned = [T::Owned; N];
     type View<'a> = &'a [u8];
@@ -45,16 +49,12 @@ where
         self
     }
 
-    fn fixed_width() -> Option<usize> {
-        T::fixed_width().map(|width| width * N)
-    }
-
     fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
         const {
             assert_storable::<Self>();
         }
 
-        let mut output = Vec::with_capacity(T::fixed_width().unwrap_or(2) * N);
+        let mut output = Vec::with_capacity(T::FIXED_WIDTH.unwrap_or(2) * N);
         for element in value {
             frame::push::<T>(element.as_input(), &mut output)?;
         }

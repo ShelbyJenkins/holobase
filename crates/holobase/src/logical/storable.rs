@@ -58,6 +58,14 @@ pub trait Storable: crate::__private::RkyvAdmitted + Sealed + 'static {
     /// exact persistent id with [`schema_id!`](crate::schema_id).
     const SCHEMA: &'static Schema;
 
+    /// The encoded byte length, when every value of this type shares one.
+    ///
+    /// redb takes this as a page-layout parameter, not a hint: a fixed-width
+    /// column stores no per-entry offsets. A container also reads it to decide
+    /// whether its elements need length prefixes, so a type that reports a
+    /// width must encode to exactly that many bytes.
+    const FIXED_WIDTH: Option<usize> = None;
+
     /// Borrows a stored value as the payload [`bytes`](Self::bytes) accepts.
     ///
     /// A container holds elements as `Self`, but encodes each one through its
@@ -65,16 +73,6 @@ pub trait Storable: crate::__private::RkyvAdmitted + Sealed + 'static {
     /// type whose `Input` is `Self` this is the identity; `String` hands back
     /// its `str`.
     fn as_input(&self) -> &Self::Input;
-
-    /// The encoded byte length, when every value of this type shares one.
-    ///
-    /// redb takes this as a page-layout parameter, not a hint: a fixed-width
-    /// column stores no per-entry offsets. A container also reads it to decide
-    /// whether its elements need length prefixes, so a type that reports a
-    /// width must encode to exactly that many bytes.
-    fn fixed_width() -> Option<usize> {
-        None
-    }
 
     fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr>;
 

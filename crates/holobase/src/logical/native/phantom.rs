@@ -24,6 +24,7 @@ impl<T: ?Sized> Sealed for PhantomData<T> {}
 
 impl<T: ?Sized + 'static> Storable for PhantomData<T> {
     const SCHEMA: &'static Schema = &Schema::Leaf("phantom");
+    const FIXED_WIDTH: Option<usize> = Some(0);
     type Input = Self;
     type Owned = Self;
     type View<'a> = Self;
@@ -31,10 +32,6 @@ impl<T: ?Sized + 'static> Storable for PhantomData<T> {
 
     fn as_input(&self) -> &Self::Input {
         self
-    }
-
-    fn fixed_width() -> Option<usize> {
-        Some(0)
     }
 
     fn bytes(_: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
