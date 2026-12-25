@@ -154,7 +154,7 @@ impl Database {
 
 impl Parse for Database {
     fn parse(input: ParseStream<'_>) -> Result<Self, Error> {
-        let docs = input.call(Attribute::parse_outer)?;
+        let docs = table_attributes(input)?;
         let vis = input.parse()?;
         let name = input.parse()?;
         let list;
@@ -181,7 +181,7 @@ struct DatabaseTable {
 
 impl Parse for DatabaseTable {
     fn parse(input: ParseStream<'_>) -> Result<Self, Error> {
-        let docs = input.call(Attribute::parse_outer)?;
+        let docs = table_attributes(input)?;
         let field = input.parse()?;
         input.parse::<Token![:]>()?;
         let table = input.parse()?;

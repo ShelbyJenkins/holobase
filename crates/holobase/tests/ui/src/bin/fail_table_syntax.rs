@@ -13,4 +13,11 @@ record_table!(u64, Record, OtherKeyword, 1, index(unique id));
 
 database! { NoTables {} }
 
+// These conditions are true, so nothing but the macros can refuse them.
+record_table!(u64, Record, ConditionalIndex, 1, indexes(#[cfg(all())] unique id));
+record_table!(#[cfg_attr(all(), cfg(all()))] u64, Record, ConditionalTable, 1);
+record_table!(u64, Record, Valid, 1);
+database! { ConditionalField { #[cfg(all())] records: Valid<1> } }
+database! { #[cfg(all())] ConditionalDatabase { records: Valid<1> } }
+
 fn main() {}

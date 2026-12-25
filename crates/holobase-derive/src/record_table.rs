@@ -226,7 +226,7 @@ impl RecordTable {
 
 impl Parse for RecordTable {
     fn parse(input: ParseStream<'_>) -> Result<Self, Error> {
-        let docs = input.call(Attribute::parse_outer)?;
+        let docs = table_attributes(input)?;
         let key = input.parse()?;
         input.parse::<Token![,]>()?;
         let record = input.parse()?;
@@ -286,7 +286,7 @@ impl TableIndex {
 
 impl Parse for TableIndex {
     fn parse(input: ParseStream<'_>) -> Result<Self, Error> {
-        let docs = input.call(Attribute::parse_outer)?;
+        let docs = table_attributes(input)?;
         let kind = input.parse::<Ident>()?;
         let is_unique = kind == "unique";
         if !is_unique && kind != "many" {

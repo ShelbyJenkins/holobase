@@ -1019,6 +1019,22 @@ fn conditional_attribute(attrs: &[syn::Attribute]) -> Option<&syn::Attribute> {
     })
 }
 
+/// Reads the attributes in front of a database, a table or an index. Conditions are
+/// refused, because an index that is switched off would lose its function and still be
+/// stored.
+fn table_attributes(input: syn::parse::ParseStream<'_>) -> Result<Vec<syn::Attribute>, Error> {
+    let attributes = input.call(syn::Attribute::parse_outer)?;
+    if let Some(attribute) = conditional_attribute(&attributes) {
+        return Err(Error::new_spanned(
+            attribute,
+            "conditional attributes are not supported here; put `#[cfg]` in front of the whole \
+             macro",
+        ));
+    }
+
+    Ok(attributes)
+}
+
 fn reject_enum_tag_layout(input: &DeriveInput) -> Result<(), Error> {
     let Data::Enum(data) = &input.data else {
         return Ok(());
