@@ -20,8 +20,18 @@ const NONE: u8 = 0;
 const SOME: u8 = 1;
 
 /// Splits a stored option into its tag and its payload bytes.
-fn split(bytes: &[u8]) -> Result<(bool, &[u8]), CodecErr> {
+fn split<T: Storable>(bytes: &[u8]) -> Result<(bool, &[u8]), CodecErr> {
+    let padding = T::FIXED_WIDTH.unwrap_or(0);
+
     match bytes.split_first() {
+        // The tag of a `Some` can be damaged, and then its value follows.
+        Some((&NONE, rest)) if rest.len() != padding => Err(CodecErr::new(
+            CodecPhase::View,
+            format!(
+                "a `None` is followed by {} bytes instead of {padding}",
+                rest.len(),
+            ),
+        )),
         Some((&NONE, rest)) => Ok((false, rest)),
         Some((&SOME, rest)) => Ok((true, rest)),
         Some((tag, _)) => Err(CodecErr::new(
@@ -86,13 +96,13 @@ where
     }
 
     fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
-        split(bytes)?;
+        split::<T>(bytes)?;
 
         Ok(bytes)
     }
 
     fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
-        let (is_some, payload) = split(view)?;
+        let (is_some, payload) = split::<T>(view)?;
         if !is_some {
             return Ok(None);
         }
@@ -108,8 +118,10 @@ where
     const ORDER_CHECK: () = assert_ordered::<T>();
 
     fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
-        let (left_is_some, left_payload) = split(left).unwrap_or_else(|error| panic!("{error}"));
-        let (right_is_some, right_payload) = split(right).unwrap_or_else(|error| panic!("{error}"));
+        let (left_is_some, left_payload) =
+            split::<T>(left).unwrap_or_else(|error| panic!("{error}"));
+        let (right_is_some, right_payload) =
+            split::<T>(right).unwrap_or_else(|error| panic!("{error}"));
 
         match (left_is_some, right_is_some) {
             (false, false) => core::cmp::Ordering::Equal,
