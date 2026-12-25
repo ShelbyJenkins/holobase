@@ -26,6 +26,11 @@ where
 {
     const STRUCTURE_CHECK: () = {
         assert_storable::<T>();
+        // In a record, such a list could be longer than the 32 bits of rkyv's length.
+        assert!(
+            size_of::<::rkyv::Archived<T>>() != 0,
+            "a list cannot hold values that take no space"
+        );
     };
 }
 
