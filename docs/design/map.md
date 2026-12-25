@@ -1,7 +1,5 @@
 Holobase map design
 
-todo: write documentation for stand-alone multimap record tables - they have no managed indexes.
-
 # redb tables
 
 Although redb calls them 'tables' we will refer to our internal implementation for redb's 'table' as 'map'. 
@@ -66,7 +64,7 @@ Because indexes are managed, the relationship between them must also be encoded 
 
 Record table identity includes the user created name, a user supplied version, the record type, and any indexes.
 ```text
-<{name}:{version}>record:{unindexed_set|indexed_set:[{field}:{set|map},...]|map}
+<{name}:{version}>record:{unindexed_set|indexed_set:[{field}:{set|map},...]}
 ```
 
 A managed index's table identity is derived from and includes everything from the record table, except the indexes. It also encodes the index types.
@@ -129,7 +127,7 @@ Insert, update, and remove maintain the primary row and every registered index i
 
 Applications own migrations between table versions. Holobase can detect an incompatible table definition, but it cannot infer how old data maps to a new logical schema or comparator.
 
-A migration normally opens the old physical version using its old declaration, creates the new physical version using its new declaration, and copies transformed records in application-controlled batches. It commits the new data before removing the old physical table.
+A migration normally opens the old physical version using its old declaration, creates the new physical version using its new declaration, and copies transformed records in application-controlled batches.
 
 The version number itself performs none of these operations. It merely lets both physical tables coexist under stable, explicit names while application code carries out the migration.
 
