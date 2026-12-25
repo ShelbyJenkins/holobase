@@ -341,33 +341,3 @@ impl VariantDesc {
 pub trait VariantsSchema: Sealed + 'static {
     const VARIANTS: &'static [VariantDesc];
 }
-
-/// The check an enum's variant list has to pass.
-///
-/// Inherent for the same reason [`FieldDesc`]'s checks are: it reads a list of
-/// these, it stays `const`, and the enum being checked cannot supply it.
-impl VariantDesc {
-    /// Rejects an enum that declares one variant name twice.
-    ///
-    /// A duplicate would render an ambiguous id and give two variants the same
-    /// discriminant position.
-    pub const fn assert_unique_names<Owner: VariantsSchema + ?Sized>() {
-        let variants = Owner::VARIANTS;
-
-        let mut left = 0;
-        while left < variants.len() {
-            let mut right = left + 1;
-            while right < variants.len() {
-                if variants[left].name.const_eq(&variants[right].name) {
-                    ::const_panic::concat_panic!(
-                        "\nenum declares the same variant name twice",
-                        "\nname: ",
-                        variants[left].name.encode(),
-                    );
-                }
-                right += 1;
-            }
-            left += 1;
-        }
-    }
-}

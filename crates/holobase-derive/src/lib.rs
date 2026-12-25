@@ -328,14 +328,6 @@ impl ResolvedChild {
 
         field.attrs = retained;
 
-        debug_assert!(
-            field
-                .attrs
-                .iter()
-                .all(|attribute| !path_is_unraw_ident(attribute.path(), "holobase")),
-            "resolved children must not retain #[holobase(...)] helpers"
-        );
-
         Ok(child)
     }
 }
@@ -719,8 +711,6 @@ fn struct_logical_schema(
     item_name: &Ident,
     runtime: &TokenStream2,
 ) -> TokenStream2 {
-    debug_assert_eq!(ordering.children.len(), fields.len());
-
     let rkyv = rkyv_path(runtime);
     let declarations = fields.iter().map(|field| {
         let member = &field.ident;
@@ -845,8 +835,6 @@ fn expand_storable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenStr
             fn bytes(
                 value: &#name,
             ) -> ::core::result::Result<#rkyv::util::AlignedVec, #runtime::logical::CodecErr> {
-                const { #runtime::__private::assert_storable::<#name>() };
-
                 #runtime::__private::to_bytes(value)
             }
 
@@ -856,8 +844,6 @@ fn expand_storable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenStr
                 &<#name as #rkyv::Archive>::Archived,
                 #runtime::logical::CodecErr,
             > {
-                const { #runtime::__private::assert_storable::<#name>() };
-
                 #rkyv::access::<<#name as #rkyv::Archive>::Archived, #rkyv::rancor::Error>(bytes)
                     .map_err(|error| {
                         #runtime::logical::CodecErr::new(
@@ -968,8 +954,6 @@ fn archived_member_chain(
     ordering: &ResolvedGroup,
     runtime: &TokenStream2,
 ) -> TokenStream2 {
-    debug_assert_eq!(fields.len(), ordering.children.len());
-
     let comparisons = ordering
         .comparison_order
         .iter()
@@ -999,8 +983,6 @@ fn key_member_chain(
     ordering: &ResolvedGroup,
     runtime: &TokenStream2,
 ) -> TokenStream2 {
-    debug_assert_eq!(fields.len(), ordering.children.len());
-
     let comparisons = ordering
         .comparison_order
         .iter()

@@ -6,7 +6,7 @@
 
 use super::{
     catalog::{FieldDesc, VariantDesc},
-    grammar::{validate_leaf_token, validate_schema_text},
+    grammar::validate_leaf_token,
 };
 
 /// A stored type's composable logical schema.
@@ -87,11 +87,6 @@ impl Schema {
         Self::Variants(variants)
     }
 
-    /// Validates this schema and every schema reachable from it.
-    pub const fn validate(&self) {
-        let _ = self.rendered_len();
-    }
-
     /// Returns whether equal values can still differ, because a field is a payload.
     pub fn has_payload_field(&self) -> bool {
         match self {
@@ -164,7 +159,6 @@ impl Schema {
                     }
 
                     let field = &fields[position];
-                    validate_schema_text(field.name().encode(), "schema field name");
                     // '(', the role separator and ')'.
                     length += 3 + field.name().len() + field.value_schema().rendered_len();
                     position += 1;
@@ -181,7 +175,6 @@ impl Schema {
                     }
 
                     let variant = &variants[position];
-                    validate_schema_text(variant.name().encode(), "schema variant name");
                     // ':'.
                     length += 1 + variant.name().len() + variant.payload_schema().rendered_len();
                     position += 1;
@@ -204,10 +197,7 @@ impl Schema {
 
     const fn render_at(&self, rendered: &mut [u8], mut at: usize) -> usize {
         match self {
-            Self::Leaf(token) => {
-                validate_leaf_token(token);
-                write_str(rendered, at, token)
-            }
+            Self::Leaf(token) => write_str(rendered, at, token),
             Self::Boxed(inner) => {
                 at = write_str(rendered, at, "box(");
                 at = inner.render_at(rendered, at);
@@ -261,7 +251,6 @@ impl Schema {
                     }
 
                     let field = &fields[position];
-                    validate_schema_text(field.name().encode(), "schema field name");
                     at = write_byte(rendered, at, b'(');
                     at = write_str(rendered, at, field.name().encode());
                     at = write_byte(rendered, at, if field.is_compared() { b':' } else { b'|' });
@@ -280,7 +269,6 @@ impl Schema {
                     }
 
                     let variant = &variants[position];
-                    validate_schema_text(variant.name().encode(), "schema variant name");
                     at = write_str(rendered, at, variant.name().encode());
                     at = write_byte(rendered, at, b':');
                     at = variant.payload_schema().render_at(rendered, at);

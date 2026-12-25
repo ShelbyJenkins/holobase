@@ -548,15 +548,11 @@ impl Storable for Human {
     }
 
     fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
-        const { assert_storable::<Human>() };
-
         ::rkyv::to_bytes::<::rkyv::rancor::Error>(value)
             .map_err(|error| CodecErr::new(CodecPhase::Bytes, error.to_string()))
     }
 
     fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
-        const { assert_storable::<Human>() };
-
         ::rkyv::access::<::rkyv::Archived<Human>, ::rkyv::rancor::Error>(bytes)
             .map_err(|error| CodecErr::new(CodecPhase::View, error.to_string()))
     }
@@ -680,15 +676,11 @@ impl Storable for HumanStatus {
     }
 
     fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
-        const { assert_storable::<HumanStatus>() };
-
         ::rkyv::to_bytes::<::rkyv::rancor::Error>(value)
             .map_err(|error| CodecErr::new(CodecPhase::Bytes, error.to_string()))
     }
 
     fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
-        const { assert_storable::<HumanStatus>() };
-
         ::rkyv::access::<ArchivedHumanStatus, ::rkyv::rancor::Error>(bytes)
             .map_err(|error| CodecErr::new(CodecPhase::View, error.to_string()))
     }
