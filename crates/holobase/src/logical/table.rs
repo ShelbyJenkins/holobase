@@ -38,8 +38,7 @@ pub trait RecordTable: Sealed + Copy + 'static {
     /// The primary key.
     ///
     /// A key is compared, so it must be [`Orderable`]. The record is not: an
-    /// ordinary table's value is stored and returned but never compared, so a
-    /// record with nothing to compare is a legal value here.
+    /// ordinary table's value is stored and returned but never compared.
     type Key: Orderable;
     type Record: Storable + FieldsSchema;
     /// This table in a read transaction, with a function for each of its indexes.

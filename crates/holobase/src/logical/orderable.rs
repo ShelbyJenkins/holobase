@@ -3,21 +3,17 @@
 //!
 //! Defines the comparison contract for the types redb orders: ordinary-table
 //! keys, multimap keys, and multimap members. [`storable`](super::storable)
-//! owns storage, and a stored type that is never compared implements only that.
+//! owns storage.
 //!
-//! Comparison is a separate contract because it is a separate capability. redb
-//! reads comparison equality as identity, so a comparator that cannot separate
-//! two distinct values makes them one entry. A type with nothing to compare has
-//! no comparator to write here, which is what keeps it out of the positions
-//! that would collapse it.
+//! redb reads comparison equality as identity, so a comparator that cannot
+//! separate two distinct values makes them one entry.
 
 use super::{__private::KeyPart, *};
 
 /// How one root is compared, standalone and inside an archive.
 ///
 /// Comparison must separate distinct values and agree for stored bytes and
-/// archived values. Records compare all fields in declaration order. A record
-/// with no fields can still be stored as a value.
+/// archived values. Records compare all fields in declaration order.
 ///
 /// Native roots implement this in [`native`](super::native). Each one either
 /// compares its whole value or, like `()` and `PhantomData`, has a single

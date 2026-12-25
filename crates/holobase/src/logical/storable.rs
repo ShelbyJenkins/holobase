@@ -16,8 +16,7 @@ use super::*;
 
 /// How one table-column root is stored, read, and reconstructed.
 ///
-/// Comparison is [`Orderable`](super::orderable::Orderable), which a stored type
-/// implements only when it has something to compare.
+/// Comparison is [`Orderable`](super::orderable::Orderable).
 ///
 /// Native roots are implemented in [`native`](super::native). The
 /// `#[holobase]` attribute emits this impl for archived user roots. Those two

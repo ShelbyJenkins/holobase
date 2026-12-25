@@ -645,9 +645,6 @@ fn expand_orderable_impl(
     let rkyv = rkyv_path(runtime);
     let (order_check, cmp_archived, cmp_key_part) = match &input.data {
         Data::Struct(data) => {
-            if data.fields.is_empty() {
-                return Ok(TokenStream2::new());
-            }
             let compare = |function: TokenStream2| {
                 comparison_chain(data.fields.iter().enumerate().map(|(position, field)| {
                     let name = field_name(field, runtime);
@@ -658,7 +655,7 @@ fn expand_orderable_impl(
                 }))
             };
             (
-                quote!(#runtime::__private::FieldDesc::assert_nonempty::<Self>()),
+                TokenStream2::new(),
                 compare(quote!(#runtime::__private::cmp_field_at)),
                 compare(quote!(#runtime::__private::cmp_key_field_at)),
             )
@@ -809,8 +806,11 @@ fn key_variant_match(data: &DataEnum, runtime: &TokenStream2) -> TokenStream2 {
 }
 
 /// Joins comparisons so that each one runs only while those before it are equal.
+/// A record without fields has none, so its values are all equal.
 fn comparison_chain(mut comparisons: impl Iterator<Item = TokenStream2>) -> TokenStream2 {
-    let first = comparisons.next();
+    let first = comparisons
+        .next()
+        .unwrap_or_else(|| quote!(::core::cmp::Ordering::Equal));
     quote!(#first #( .then_with(|| #comparisons) )*)
 }
 

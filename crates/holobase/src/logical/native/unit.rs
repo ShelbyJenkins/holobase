@@ -7,8 +7,7 @@
 //! rather than collapse: there is one value, so equality separating it from
 //! nothing else loses nothing. A table keyed by unit holds one row because
 //! there is one key, which makes it a usable singleton column rather than a
-//! degenerate one, and is why this is [`Ordered`] while a record with no
-//! compared field is not.
+//! degenerate one.
 //!
 //! Being zero-width, unit cannot be a `Vec` element: no byte length could
 //! record how many are there. Fixed-arity containers know their count from

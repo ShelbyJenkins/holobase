@@ -138,13 +138,6 @@ impl FieldDesc {
         }
     }
 
-    pub const fn assert_nonempty<Owner: FieldsSchema + ?Sized>() {
-        assert!(
-            !Owner::FIELDS.is_empty(),
-            "an ordered record needs at least one field"
-        );
-    }
-
     pub const fn assert_catalog<Owner: FieldsSchema + ?Sized, const FIELD_COUNT: usize>() {
         Self::assert_unique_names::<Owner>();
 

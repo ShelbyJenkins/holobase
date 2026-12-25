@@ -26,6 +26,10 @@ struct FloatFields {
     double: f64,
 }
 
+#[holobase]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct NoFields {}
+
 #[holobase(newtype)]
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Newtype(u16);
@@ -257,6 +261,7 @@ fn types_are_ordered_like_their_rust_values() {
         String: ["", "\0", "a", "aa", "b", "é", "😀"].map(text),
         (): [()],
         PhantomData<u8>: [PhantomData],
+        NoFields: [NoFields {}],
         Newtype: [1, 256].map(Newtype),
         Box<i16>: [-1, 1, 256].map(Box::new),
         Option<i16>: [None, Some(-1), Some(1), Some(256)],

@@ -121,10 +121,8 @@ impl<S: Storable + ?Sized, I: SchemaIdentity<S>> ::redb::Value for ValueBytes<S,
     }
 }
 
-// Only an ordered root reaches a redb key position. redb keys ordinary-table
-// keys, multimap keys, and multimap members through this impl, so restricting
-// it is what makes an unordered column unrepresentable rather than silently
-// collapsed to one entry.
+// redb keys ordinary-table keys, multimap keys, and multimap members through
+// this impl.
 impl<S: Orderable, I: SchemaIdentity<S>> ::redb::Key for ValueBytes<S, I> {
     fn compare(left: &[u8], right: &[u8]) -> ::core::cmp::Ordering {
         const {
