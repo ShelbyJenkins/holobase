@@ -267,6 +267,7 @@ fn types_are_ordered_like_their_rust_values() {
         Option<i16>: [None, Some(-1), Some(1), Some(256)],
         Option<Option<bool>>: [None, Some(None), Some(Some(false)), Some(Some(true))],
         Result<i16, String>: [Ok(-1), Ok(1), Ok(256), Err(text("")), Err(text("a"))],
+        [u8; 2]: [[0, 1], [1, 0], [1, 255]],
         [i16; 2]: [[-1, 1], [1, -1], [1, 256], [256, 1]],
         [String; 2]: [["", "b"], ["aa", "a"], ["b", ""]].map(|texts| texts.map(text)),
         Vec<u8>: [vec![], vec![0], vec![0, 0], vec![1]],

@@ -134,6 +134,11 @@ impl<'a> Frame<'a> {
     }
 }
 
+/// Whether the elements are bytes. A frame of them is ordered as it is stored.
+pub(super) fn holds_bytes<T: Storable>() -> bool {
+    core::any::TypeId::of::<T>() == core::any::TypeId::of::<u8>()
+}
+
 /// Compares the next element of each frame through the element's own order.
 ///
 /// The element is decoded only when it is reached, so a comparison that is

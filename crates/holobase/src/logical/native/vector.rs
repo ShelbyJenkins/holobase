@@ -95,6 +95,10 @@ where
     }
 
     fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
+        if frame::holds_bytes::<T>() {
+            return left.cmp(right);
+        }
+
         let mut left = Frame::new(left);
         let mut right = Frame::new(right);
 
