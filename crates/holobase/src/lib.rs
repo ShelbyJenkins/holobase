@@ -8,15 +8,7 @@ pub mod identity;
 pub mod logical;
 pub mod schema;
 
-pub mod example_api;
-
-/// Implementation support for generated storage contracts.
-///
-/// The only path from outside this crate to anything below the table API. It
-/// exists because a derive macro expands in the caller's crate and has to name
-/// what it emits; it is not an alternative way in. Every trait reachable here
-/// is sealed, so naming one of these paths still does not let a hand-written
-/// impl through.
+/// Implementation details named by macros in downstream crates.
 #[doc(hidden)]
 pub mod __private {
     pub use crate::logical::__private::*;
@@ -26,9 +18,7 @@ pub mod __private {
 
 use core::marker::PhantomData;
 use identity::*;
-use logical::*;
 use schema::*;
-use tstr::TS;
 
 enum RecordKind {}
 

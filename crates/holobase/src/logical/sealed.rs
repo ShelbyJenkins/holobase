@@ -37,3 +37,21 @@
             record or declare a table with `record_table!`"
 )]
 pub trait Sealed {}
+
+/// Macro output lives in the caller's module. Keep the value private here and
+/// tie it to the declaration that created it, even for two identical schemas.
+pub struct PrivateField<Owner, Value>(Value, core::marker::PhantomData<fn() -> Owner>);
+
+impl<Owner, Value> PrivateField<Owner, Value> {
+    pub fn new(value: Value) -> Self {
+        Self(value, core::marker::PhantomData)
+    }
+
+    pub fn get(field: &Self) -> &Value {
+        &field.0
+    }
+
+    pub fn get_mut(field: &mut Self) -> &mut Value {
+        &mut field.0
+    }
+}

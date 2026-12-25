@@ -43,6 +43,7 @@ impl Database {
         } = self;
         let runtime = resolve_runtime_path()?;
         let logical = quote!(#runtime::logical);
+        let private = quote!(#runtime::__private);
         let read = format_ident!("{name}Read");
         let read_doc = format!("`{name}` in a read transaction, with a field for each table.");
         let write = format_ident!("{name}Write");
@@ -55,11 +56,14 @@ impl Database {
                 pub fn #function(
                     path: impl ::core::convert::AsRef<::std::path::Path>,
                 ) -> ::core::result::Result<Self, #logical::DatabaseErr> {
-                    #logical::Database::#function(path, Self::TABLES).map(Self)
+                    #private::Database::#function(path, Self::TABLES)
+                        .map(|database| Self(#private::PrivateField::new(database)))
                 }
             }
         });
 
+        // With a fixed length, a table that is missing in the list is a compile error.
+        let table_count = tables.len();
         let mut specs = TokenStream2::new();
         let mut readers = TokenStream2::new();
         let mut reader_values = TokenStream2::new();
@@ -68,7 +72,7 @@ impl Database {
         for DatabaseTable { docs, field, table } in tables {
             // The compiler's errors point to the table.
             let span = Span::call_site().located_at(table.span());
-            let record_table = quote_spanned!(span=> <#table as #logical::RecordTable>);
+            let record_table = quote_spanned!(span=> <#table as #private::RecordTable>);
 
             specs.extend(quote_spanned!(span=> <#table>::SPEC,));
             readers.extend(quote_spanned!(span=> #(#docs)* pub #field: #record_table::Reader,));
@@ -85,11 +89,11 @@ impl Database {
 
         Ok(quote! {
             #(#docs)*
-            #vis struct #name(#logical::Database);
+            #vis struct #name(#private::PrivateField<Self, #private::Database>);
 
             impl #name {
-                const TABLES: &'static [#logical::TableSpec] = {
-                    use #logical::{IndexedRecordTable as _, UnindexedRecordTable as _};
+                const TABLES: &'static [#private::TableSpec; #table_count] = {
+                    use #private::{IndexedRecordTable as _, UnindexedRecordTable as _};
 
                     &[#specs]
                 };
@@ -99,7 +103,7 @@ impl Database {
                 /// Starts a read transaction. It sees the database as it is now, whatever is
                 /// written later.
                 pub fn read(&self) -> ::core::result::Result<#read, #logical::DatabaseErr> {
-                    let transaction = self.0.read()?;
+                    let transaction = #private::PrivateField::get(&self.0).read()?;
 
                     ::core::result::Result::Ok(#read { #reader_values })
                 }
@@ -114,8 +118,9 @@ impl Database {
                         &mut #write<'_>,
                     ) -> ::core::result::Result<R, E>,
                 ) -> ::core::result::Result<R, E> {
-                    let transaction = self.0.write().map_err(#logical::TableErr::Database)?;
-                    let result = change(&mut #write::new(&transaction))?;
+                    let transaction = #private::PrivateField::get(&self.0)
+                        .write().map_err(#logical::TableErr::Database)?;
+                    let result = change(&mut Self::new_write(&transaction))?;
                     transaction.commit().map_err(#logical::TableErr::Database)?;
 
                     ::core::result::Result::Ok(result)
@@ -133,14 +138,16 @@ impl Database {
             }
 
             // Not a part of `write`, whose `R` and `E` would hide tables with these names.
-            impl<'write> #write<'write> {
-                fn new(transaction: &'write #logical::WriteTransaction) -> Self {
-                    Self { #writer_values }
+            impl #name {
+                fn new_write<'write>(
+                    transaction: &'write #private::WriteTransaction,
+                ) -> #write<'write> {
+                    #write { #writer_values }
                 }
             }
 
             // Lets `cargo check` report a table that is listed twice.
-            const _: () = #logical::TableSpec::assert_distinct(#name::TABLES);
+            const _: () = #private::TableSpec::assert_distinct(#name::TABLES);
         })
     }
 }

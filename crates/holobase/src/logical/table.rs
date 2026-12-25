@@ -53,28 +53,12 @@ pub trait RecordTable: Sealed + Copy + 'static {
 
     /// The physical name of the primary record table.
     const PHYSICAL_NAME: &'static str = PhysicalName::unindexed::<Self>().encode();
-
-    /// Opens the primary record table for guarded reads.
-    fn open(self, read: &ReadTransaction) -> Result<RecordReader<Self>, TableErr> {
-        let records = RecordReader::new(read);
-        records.table()?;
-
-        Ok(records)
-    }
 }
 
 /// A record table without indexes, so its row is all a write has to change.
 pub trait UnindexedRecordTable: RecordTable {
     /// This table in the list that a database is opened with.
     const SPEC: TableSpec = TableSpec::unindexed::<Self>();
-
-    /// Opens the primary record table for writes, creating it if it is missing.
-    fn open_write(self, write: &WriteTransaction) -> Result<RecordWriter<'_, Self>, TableErr> {
-        let records = RecordWriter::new(write);
-        records.table()?;
-
-        Ok(records)
-    }
 }
 
 pub trait IndexedRecordTable: RecordTable {
@@ -93,18 +77,6 @@ pub trait IndexedRecordTable: RecordTable {
 
     /// This table's reader in a write transaction.
     type ReaderInWrite<'write>: ReaderInWrite<'write, Self>;
-
-    /// Opens the record table and its indexes for writes, creating those that
-    /// are missing.
-    fn open_write(
-        self,
-        write: &WriteTransaction,
-    ) -> Result<IndexedRecordWriter<'_, Self>, TableErr> {
-        let mut table = IndexedRecordWriter::<Self>::new(write);
-        table.open()?;
-
-        Ok(table)
-    }
 }
 
 /// Supplies the materialized schema id for one declared index field.
@@ -429,6 +401,7 @@ pub struct RecordReader<T: RecordTable, Tx: Transaction = ReadTransaction> {
 }
 
 impl<T: RecordTable, Tx: Transaction> RecordReader<T, Tx> {
+    #[doc(hidden)]
     pub fn new(transaction: &Tx) -> Self {
         Self {
             transaction: transaction.clone(),
@@ -586,6 +559,7 @@ pub struct RecordWriter<'write, T: UnindexedRecordTable> {
 }
 
 impl<'write, T: UnindexedRecordTable> RecordWriter<'write, T> {
+    #[doc(hidden)]
     pub fn new(write: &'write WriteTransaction) -> Self {
         Self {
             records: RecordReader::new(&write),
@@ -676,6 +650,7 @@ pub struct IndexedRecordWriter<'write, T: IndexedRecordTable> {
 }
 
 impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
+    #[doc(hidden)]
     pub fn new(write: &'write WriteTransaction) -> Self {
         Self {
             reader: T::ReaderInWrite::new(write),
@@ -876,11 +851,6 @@ where
         }
     }
 
-    /// Returns the persistent name of this index's field.
-    pub const fn name(&self) -> Ident<'static> {
-        Ident::from_type_name::<Name>()
-    }
-
     fn table(
         &self,
         transaction: &Tx,
@@ -921,6 +891,7 @@ where
 {
     /// `index` must always be read with the same `records`: once opened, it stays
     /// in their transaction.
+    #[doc(hidden)]
     pub fn new(index: &'read Index<T, Name, Tx>, records: &'read RecordReader<T, Tx>) -> Self {
         Self { index, records }
     }
@@ -1014,11 +985,6 @@ where
         }
     }
 
-    /// Returns the persistent name of this index's field.
-    pub const fn name(&self) -> Ident<'static> {
-        Ident::from_type_name::<Name>()
-    }
-
     fn table(
         &self,
         transaction: &Tx,
@@ -1059,6 +1025,7 @@ where
 {
     /// `index` must always be read with the same `records`: once opened, it stays
     /// in their transaction.
+    #[doc(hidden)]
     pub fn new(
         index: &'read MultimapIndex<T, Name, Tx>,
         records: &'read RecordReader<T, Tx>,

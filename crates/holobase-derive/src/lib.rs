@@ -326,7 +326,7 @@ fn expand_structural(input: &DeriveInput, runtime: &TokenStream2) -> Result<Toke
     })
 }
 
-/// Hands everything on to the one field, as `HumanId` in `example_api.rs` shows.
+/// Delegates storage and comparison to the only field.
 fn expand_newtype(input: &DeriveInput, runtime: &TokenStream2) -> Result<TokenStream2, Error> {
     let only_field = match &input.data {
         Data::Struct(data) if data.fields.len() == 1 => {

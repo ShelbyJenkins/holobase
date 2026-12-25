@@ -28,6 +28,4 @@ pub mod __private {
 
 // Visible to this crate's own modules, which reach each other through
 // `use super::*`. Not a public path.
-pub(crate) use catalog::{
-    FieldDesc, FieldSchema, FieldValue, FieldsSchema, VariantDesc, VariantSchema, VariantsSchema,
-};
+pub(crate) use catalog::{FieldDesc, FieldSchema, FieldValue, FieldsSchema};

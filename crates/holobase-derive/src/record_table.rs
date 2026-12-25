@@ -42,7 +42,7 @@ impl RecordTable {
                 type Reader = #runtime::logical::RecordReader<Self>;
                 type Writer<'write> = #runtime::logical::RecordWriter<'write, Self>;
             };
-            let unindexed = quote!(impl #runtime::logical::UnindexedRecordTable for #table {});
+            let unindexed = quote!(impl #runtime::__private::UnindexedRecordTable for #table {});
             (table_items, unindexed)
         } else {
             let reader = format_ident!("{name}Reader");
@@ -51,7 +51,7 @@ impl RecordTable {
                 type Writer<'write> = #runtime::logical::IndexedRecordWriter<'write, Self>;
 
                 const PHYSICAL_NAME: &'static str =
-                    <Self as #runtime::logical::IndexedRecordTable>::INDEXED_PHYSICAL_NAME;
+                    <Self as #runtime::__private::IndexedRecordTable>::INDEXED_PHYSICAL_NAME;
             };
             (table_items, self.expand_indexes(&runtime, &table))
         };
@@ -63,7 +63,7 @@ impl RecordTable {
 
             impl #runtime::__private::Sealed for #table {}
 
-            impl #runtime::logical::RecordTable for #table {
+            impl #runtime::__private::RecordTable for #table {
                 type Key = #key;
                 type Record = #record;
 
@@ -78,7 +78,7 @@ impl RecordTable {
             #index_items
 
             // Lets `cargo check` report a name or version that is refused.
-            const _: &str = <#table as #runtime::logical::RecordTable>::PHYSICAL_NAME;
+            const _: &str = <#table as #runtime::__private::RecordTable>::PHYSICAL_NAME;
         })
     }
 
@@ -102,12 +102,12 @@ impl RecordTable {
         let mut values = TokenStream2::new();
         let mut writers = TokenStream2::new();
         let mut functions = TokenStream2::new();
-        for TableIndex {
-            docs,
-            field,
-            is_unique,
-        } in indexes
-        {
+        for (position, index) in indexes.iter().enumerate() {
+            let TableIndex {
+                docs,
+                field,
+                is_unique,
+            } = index;
             // Every token points to the field, and so do the compiler's errors.
             let span = Span::call_site().located_at(field.span());
             let runtime = TokenStream2::from_iter(runtime.clone().into_iter().map(|mut token| {
@@ -116,7 +116,8 @@ impl RecordTable {
             }));
             let field_name = LitStr::new(&field.unraw().to_string(), span);
             let field_name = quote_spanned!(span=> #runtime::__private::tstr::TS!(#field_name));
-            let member = format_ident!("{field}_index", span = span);
+            // The records occupy slot zero, followed by the indexes in declaration order.
+            let member = syn::Index::from(position + 1);
             let [spec, index, index_reader] = if *is_unique {
                 ["unique", "Index", "IndexReader"]
             } else {
@@ -125,7 +126,7 @@ impl RecordTable {
             .map(|name| Ident::new(name, span));
 
             specs.extend(quote_spanned! {span=>
-                #runtime::logical::IndexSpec::#spec::<#field_name>(),
+                #runtime::__private::IndexSpec::#spec::<#field_name>(),
             });
             schema_ids.extend(quote_spanned! {span=>
                 impl #runtime::__private::IndexSchemaIdentity<#field_name> for #table {
@@ -135,30 +136,31 @@ impl RecordTable {
                 }
             });
             members.extend(quote_spanned! {span=>
-                #member: #runtime::logical::#index<#table, #field_name, #tx>,
+                #runtime::__private::#index<#table, #field_name, #tx>,
             });
             values.extend(quote_spanned! {span=>
-                #member: #runtime::logical::#index::new(),
+                #runtime::__private::#index::new(),
             });
             writers.extend(quote_spanned! {span=>
-                &mut self.#member as &mut dyn #runtime::__private::IndexWriter<'write, #table>,
+                &mut tables.#member as &mut dyn #runtime::__private::IndexWriter<'write, #table>,
             });
             functions.extend(quote_spanned! {span=>
                 #(#docs)*
                 pub fn #field(
                     &self,
                 ) -> #runtime::logical::#index_reader<'_, #table, #field_name, #tx> {
-                    #runtime::logical::#index_reader::new(&self.#member, &self.records)
+                    let tables = #runtime::__private::PrivateField::get(&self.tables);
+                    #runtime::logical::#index_reader::new(&tables.#member, &tables.0)
                 }
             });
         }
 
         quote! {
-            impl #runtime::logical::IndexedRecordTable for #table {
-                const INDEXES: &'static [#runtime::logical::IndexSpec<Self>] = &[#specs];
+            impl #runtime::__private::IndexedRecordTable for #table {
+                const INDEXES: &'static [#runtime::__private::IndexSpec<Self>] = &[#specs];
 
                 type ReaderInWrite<'write> =
-                    #reader<#version, &'write #runtime::logical::WriteTransaction>;
+                    #reader<#version, &'write #runtime::__private::WriteTransaction>;
             }
 
             #schema_ids
@@ -166,18 +168,22 @@ impl RecordTable {
             #[doc = #reader_doc]
             #vis struct #reader<
                 const VERSION: u64,
-                #tx: #runtime::logical::Transaction = #runtime::logical::ReadTransaction,
+                #tx: #runtime::logical::Transaction = #runtime::__private::ReadTransaction,
             > {
-                records: #runtime::logical::RecordReader<#table, #tx>,
-                #members
+                tables: #runtime::__private::PrivateField<Self, (
+                    #runtime::logical::RecordReader<#table, #tx>,
+                    #members
+                )>,
             }
 
             impl<#tx: #runtime::logical::Transaction> #reader<#version, #tx> {
-                /// Reads the table in this transaction.
+                #[doc(hidden)]
                 pub fn new(transaction: &#tx) -> Self {
                     Self {
-                        records: #runtime::logical::RecordReader::new(transaction),
-                        #values
+                        tables: #runtime::__private::PrivateField::new((
+                            #runtime::logical::RecordReader::new(transaction),
+                            #values
+                        )),
                     }
                 }
 
@@ -188,14 +194,14 @@ impl RecordTable {
                 type Target = #runtime::logical::RecordReader<#table, #tx>;
 
                 fn deref(&self) -> &Self::Target {
-                    &self.records
+                    &#runtime::__private::PrivateField::get(&self.tables).0
                 }
             }
 
             impl<'write> #runtime::__private::ReaderInWrite<'write, #table>
-                for #reader<#version, &'write #runtime::logical::WriteTransaction>
+                for #reader<#version, &'write #runtime::__private::WriteTransaction>
             {
-                fn new(write: &'write #runtime::logical::WriteTransaction) -> Self {
+                fn new(write: &'write #runtime::__private::WriteTransaction) -> Self {
                     Self::new(&write)
                 }
 
@@ -204,13 +210,14 @@ impl RecordTable {
                 ) -> (
                     &mut #runtime::logical::RecordReader<
                         #table,
-                        &'write #runtime::logical::WriteTransaction,
+                        &'write #runtime::__private::WriteTransaction,
                     >,
                     impl ::core::convert::AsMut<
                         [&mut dyn #runtime::__private::IndexWriter<'write, #table>],
                     >,
                 ) {
-                    (&mut self.records, [#writers])
+                    let tables = #runtime::__private::PrivateField::get_mut(&mut self.tables);
+                    (&mut tables.0, [#writers])
                 }
             }
         }

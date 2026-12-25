@@ -4,7 +4,7 @@
 //! Opens and creates database files, and starts the transactions that their
 //! tables are read and written in.
 
-use super::{CodecErr, Sealed, TableErr, TableSpec};
+use super::{CodecErr, Sealed, TableErr, table::TableSpec};
 use crate::identity::Ident;
 use ::redb::{
     DatabaseError, Key, MultimapTableDefinition, MultimapTableHandle, ReadOnlyDatabase,
@@ -443,7 +443,7 @@ mod tests {
     use super::*;
     use crate::{
         holobase,
-        logical::{IndexedRecordTable, QueryErr},
+        logical::{IndexedRecordWriter, QueryErr, table::IndexedRecordTable},
         record_table,
     };
     use ::redb::{BackendError, StorageBackend, backends::InMemoryBackend};
@@ -485,7 +485,7 @@ mod tests {
             };
             let database = disk.open().unwrap();
             let write = database.write().unwrap();
-            let mut humans = Humans::<1>.open_write(&write).unwrap();
+            let mut humans = IndexedRecordWriter::<Humans<1>>::new(&write);
             for id in 0..10 {
                 humans.insert(&id, &Human::new(id)).unwrap();
             }
@@ -560,13 +560,16 @@ mod tests {
     /// Replaces the humans 0 to 9 by 10 to 19, and goes on after an error.
     fn change(database: &Database) -> Result<(), DatabaseErr> {
         let write = database.write()?;
+        let mut humans = IndexedRecordWriter::<Humans<1>>::new(&write);
         let mut has_failed = false;
-        if let Ok(mut humans) = Humans::<1>.open_write(&write) {
+        // Removing a human that does not exist only opens the tables.
+        if humans.remove(&20).is_ok() {
             for id in 0..10 {
                 has_failed |= humans.remove(&id).is_err();
                 has_failed |= humans.insert(&(id + 10), &Human::new(id + 10)).is_err();
             }
         }
+        drop(humans);
         let committed = write.commit();
         if has_failed {
             assert!(matches!(committed, Err(DatabaseErr::WriteFailed)));

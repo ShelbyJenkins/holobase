@@ -5,15 +5,7 @@
 //! implementations, table access, and managed map/index contracts used to adapt
 //! logical values to redb.
 
-// Every module below is private. What leaves this layer is the two lists at the
-// bottom: an API a caller drives tables through, and a `__private` surface the
-// macros expand into. Nothing else has a path out, so a caller cannot reach an
-// implementation detail even by naming its module.
-//
-// The modules stay `#[doc(hidden)] pub` rather than bare `mod` only so the doc
-// links between them keep resolving. Nothing is re-exported from them directly.
-#[doc(hidden)]
-pub mod database;
+mod database;
 #[doc(hidden)]
 pub mod native;
 #[doc(hidden)]
@@ -22,12 +14,10 @@ pub mod orderable;
 pub mod redb;
 #[doc(hidden)]
 pub mod rkyv;
-#[doc(hidden)]
-pub mod sealed;
+mod sealed;
 #[doc(hidden)]
 pub mod storable;
-#[doc(hidden)]
-pub mod table;
+mod table;
 
 use super::*;
 
@@ -48,30 +38,32 @@ pub use orderable::Orderable;
 pub use storable::Storable;
 
 pub use self::redb::{KeyAccess, StorableAccess};
-pub use database::{Database, DatabaseErr, ReadTransaction, Transaction, WriteTransaction};
+pub use database::{DatabaseErr, Transaction};
 pub use table::{
-    Index, IndexReader, IndexSpec, IndexedRecordTable, IndexedRecordWriter, MultimapIndex,
-    MultimapIndexReader, MultimapValues, OwnedRow, QueryErr, RecordReader, RecordRow, RecordTable,
-    RecordWriter, TableErr, TableSpec, UnindexedRecordTable,
+    IndexReader, IndexedRecordWriter, MultimapIndexReader, MultimapValues, OwnedRow, QueryErr,
+    RecordReader, RecordRow, RecordWriter, TableErr,
 };
 
 // ------------------------------------------------------------------------- //
 // Macro surface
 // ------------------------------------------------------------------------- //
 //
-// Reachable so `#[holobase]` can expand into it, hidden so it is not offered.
-// A hand-written impl of anything here is refused by [`Sealed`].
+// Macro expansions must be able to name these types in downstream crates.
 
 #[doc(hidden)]
 pub mod __private {
     pub use super::{
+        database::{Database, ReadTransaction, WriteTransaction},
         orderable::assert_ordered,
         rkyv::{
             KeyPart, RkyvAdmitted, assert_archived_size_sum, assert_storable, cmp_field_at,
             cmp_key_field_at, to_bytes,
         },
-        sealed::Sealed,
-        table::{IndexSchemaIdentity, IndexWriter, ReaderInWrite},
+        sealed::{PrivateField, Sealed},
+        table::{
+            Index, IndexSchemaIdentity, IndexSpec, IndexWriter, IndexedRecordTable, MultimapIndex,
+            ReaderInWrite, RecordTable, TableSpec, UnindexedRecordTable,
+        },
     };
     pub use crate::identity::{Ident, IdentErr};
     pub use crate::schema::__private::*;
