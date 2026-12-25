@@ -291,12 +291,13 @@ impl Parse for TableIndex {
         }
 
         let field = input.parse::<Ident>()?;
-        if Self::TABLE_FUNCTIONS.iter().any(|name| field == name) {
+        let name = field.unraw();
+        if Self::TABLE_FUNCTIONS.iter().any(|taken| name == taken) {
             return Err(Error::new(
                 field.span(),
                 format!(
-                    "a field named `{field}` cannot have an index, because the table has its own \
-                     `{field}`; rename the field"
+                    "a field named `{name}` cannot have an index, because the table has its own \
+                     `{name}`; rename the field"
                 ),
             ));
         }
