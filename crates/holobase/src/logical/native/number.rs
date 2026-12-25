@@ -67,8 +67,6 @@ macro_rules! native_scalar_storage {
             }
 
             impl Orderable for $type {
-                const ORDER_CHECK: () = ();
-
                 #[inline]
                 fn cmp_view(
                     left: &Self::View<'_>,

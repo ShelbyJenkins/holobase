@@ -90,8 +90,6 @@ impl<T: Orderable> Orderable for Vec<T>
 where
     Self: ::rkyv::Archive<Archived = ::rkyv::vec::ArchivedVec<::rkyv::Archived<T>>>,
 {
-    const ORDER_CHECK: () = assert_ordered::<T>();
-
     fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
         let mut left = Frame::new(left);
         let mut right = Frame::new(right);

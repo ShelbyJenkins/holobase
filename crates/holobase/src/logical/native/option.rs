@@ -115,8 +115,6 @@ impl<T: Orderable> Orderable for Option<T>
 where
     Self: ::rkyv::Archive<Archived = ::rkyv::option::ArchivedOption<::rkyv::Archived<T>>>,
 {
-    const ORDER_CHECK: () = assert_ordered::<T>();
-
     fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
         let (left_is_some, left_payload) =
             split::<T>(left).unwrap_or_else(|error| panic!("{error}"));

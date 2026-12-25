@@ -93,10 +93,6 @@ macro_rules! native_tuple {
                     >,
                 >,
             {
-                const ORDER_CHECK: () = {
-                    $(assert_ordered::<$element>();)+
-                };
-
                 fn cmp_view(
                     left: &Self::View<'_>,
                     right: &Self::View<'_>,

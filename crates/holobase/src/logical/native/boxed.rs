@@ -59,8 +59,6 @@ impl<T: Orderable> Orderable for Box<T>
 where
     Self: ::rkyv::Archive<Archived = ::rkyv::boxed::ArchivedBox<::rkyv::Archived<T>>>,
 {
-    const ORDER_CHECK: () = assert_ordered::<T>();
-
     fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
         T::cmp_key(left, right)
     }

@@ -86,8 +86,6 @@ macro_rules! native_nonzero {
             }
 
             impl Orderable for $nonzero {
-                const ORDER_CHECK: () = ();
-
                 fn cmp_view(
                     left: &Self::View<'_>,
                     right: &Self::View<'_>,

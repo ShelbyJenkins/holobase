@@ -109,11 +109,6 @@ where
             Archived = ::rkyv::result::ArchivedResult<::rkyv::Archived<T>, ::rkyv::Archived<E>>,
         >,
 {
-    const ORDER_CHECK: () = {
-        assert_ordered::<T>();
-        assert_ordered::<E>();
-    };
-
     fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
         let (left_is_ok, left_payload) = split(left).unwrap_or_else(|error| panic!("{error}"));
         let (right_is_ok, right_payload) = split(right).unwrap_or_else(|error| panic!("{error}"));

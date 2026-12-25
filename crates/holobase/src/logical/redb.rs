@@ -125,10 +125,6 @@ impl<S: Storable + ?Sized, I: SchemaIdentity<S>> ::redb::Value for ValueBytes<S,
 // this impl.
 impl<S: Orderable, I: SchemaIdentity<S>> ::redb::Key for ValueBytes<S, I> {
     fn compare(left: &[u8], right: &[u8]) -> ::core::cmp::Ordering {
-        const {
-            assert_ordered::<S>();
-        }
-
         S::cmp_key(left, right)
     }
 }

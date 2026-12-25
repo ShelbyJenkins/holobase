@@ -61,8 +61,6 @@ impl RkyvAdmitted for char {
 }
 
 impl Orderable for char {
-    const ORDER_CHECK: () = ();
-
     fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
         left.cmp(right)
     }

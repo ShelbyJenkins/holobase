@@ -25,10 +25,6 @@ use super::{__private::KeyPart, *};
     note = "keys, index keys, and multimap members must implement `Orderable`"
 )]
 pub trait Orderable: Storable {
-    /// Checks the ordering requirements of the type's fields or elements.
-    #[doc(hidden)]
-    const ORDER_CHECK: ();
-
     /// Compares two stored keys.
     ///
     /// Comparison runs once per node visited, for every lookup, insert, removal
@@ -75,12 +71,5 @@ pub trait Orderable: Storable {
         right: &KeyPart<'_, ::rkyv::Archived<Self>>,
     ) -> core::cmp::Ordering {
         Self::cmp_archived(left.check(), right.check())
-    }
-}
-
-/// Checks the ordering proof required of a key, index key, or multimap member.
-pub const fn assert_ordered<T: Orderable>() {
-    const {
-        let () = <T as Orderable>::ORDER_CHECK;
     }
 }

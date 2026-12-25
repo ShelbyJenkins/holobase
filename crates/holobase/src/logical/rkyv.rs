@@ -29,7 +29,6 @@ where
 {
     const {
         FieldDesc::assert_at::<Owner, Name, POSITION>();
-        assert_ordered::<FieldValue<Owner, Name>>();
     }
 
     <FieldValue<Owner, Name> as Orderable>::cmp_archived(
@@ -52,7 +51,6 @@ where
 {
     const {
         FieldDesc::assert_at::<Owner, Name, POSITION>();
-        assert_ordered::<FieldValue<Owner, Name>>();
     }
 
     let offset = <Owner as FieldSchema<Name>>::ARCHIVED_OFFSET;

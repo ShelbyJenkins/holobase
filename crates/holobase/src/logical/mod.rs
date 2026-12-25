@@ -22,8 +22,7 @@ mod table;
 use super::*;
 
 // Visible to this crate's own modules, which reach each other through
-// `use super::*`. None of these globs is `pub`.
-pub(crate) use orderable::*;
+// `use super::*`.
 pub(crate) use sealed::Sealed;
 
 // ------------------------------------------------------------------------- //
@@ -54,7 +53,6 @@ pub use table::{
 pub mod __private {
     pub use super::{
         database::{Database, ReadTransaction, WriteTransaction},
-        orderable::assert_ordered,
         rkyv::{
             KeyPart, RkyvAdmitted, assert_archived_size_sum, assert_storable, cmp_field_at,
             cmp_key_field_at, to_bytes,

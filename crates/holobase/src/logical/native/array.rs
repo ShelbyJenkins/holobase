@@ -93,8 +93,6 @@ impl<T: Orderable, const N: usize> Orderable for [T; N]
 where
     Self: ::rkyv::Archive<Archived = [::rkyv::Archived<T>; N]>,
 {
-    const ORDER_CHECK: () = assert_ordered::<T>();
-
     fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
         let mut left = Frame::new(left);
         let mut right = Frame::new(right);

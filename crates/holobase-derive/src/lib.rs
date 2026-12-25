@@ -290,7 +290,7 @@ fn expand_structural(input: &DeriveInput, runtime: &TokenStream2) -> Result<Toke
         Data::Union(_) => unreachable!("unions were rejected above"),
     };
     let admission = expand_admission_items(input, runtime)?;
-    let orderable = expand_orderable_impl(input, runtime)?;
+    let orderable = expand_orderable_impl(input, runtime);
     let storable = expand_storable_impl(input, runtime);
 
     // The archived type of an enum named `Tag` would be hidden, so it gets another name.
@@ -362,8 +362,6 @@ fn expand_newtype(input: &DeriveInput, runtime: &TokenStream2) -> Result<TokenSt
         #admission
 
         impl #runtime::logical::Orderable for #name {
-            const ORDER_CHECK: () = #runtime::__private::assert_ordered::<#inner>();
-
             fn cmp_key(left: &[u8], right: &[u8]) -> ::core::cmp::Ordering {
                 #orderable::cmp_key(left, right)
             }
@@ -387,8 +385,6 @@ fn expand_newtype(input: &DeriveInput, runtime: &TokenStream2) -> Result<TokenSt
                 #orderable::cmp_key_part(&left.part(0), &right.part(0))
             }
         }
-
-        const _: () = #runtime::__private::assert_ordered::<#name>();
 
         impl #runtime::logical::Storable for #name {
             const SCHEMA: &'static #runtime::__private::Schema = #storable::SCHEMA;
@@ -637,13 +633,10 @@ fn expand_storable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenStr
 // Comparison implementations
 // ------------------------------------------------------------------------- //
 
-fn expand_orderable_impl(
-    input: &DeriveInput,
-    runtime: &TokenStream2,
-) -> Result<TokenStream2, Error> {
+fn expand_orderable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenStream2 {
     let name = &input.ident;
     let rkyv = rkyv_path(runtime);
-    let (order_check, cmp_archived, cmp_key_part) = match &input.data {
+    let (cmp_archived, cmp_key_part) = match &input.data {
         Data::Struct(data) => {
             let compare = |function: TokenStream2| {
                 comparison_chain(data.fields.iter().enumerate().map(|(position, field)| {
@@ -655,30 +648,19 @@ fn expand_orderable_impl(
                 }))
             };
             (
-                TokenStream2::new(),
                 compare(quote!(#runtime::__private::cmp_field_at)),
                 compare(quote!(#runtime::__private::cmp_key_field_at)),
             )
         }
-        Data::Enum(data) => {
-            let checks = collect_member_types(input)?.into_iter().map(|ty| {
-                quote_spanned! {ty.span()=>
-                    #runtime::__private::assert_ordered::<#ty>();
-                }
-            });
-            (
-                quote!(#( #checks )*),
-                archived_variant_match(data, name, runtime),
-                key_variant_match(data, runtime),
-            )
-        }
+        Data::Enum(data) => (
+            archived_variant_match(data, name, runtime),
+            key_variant_match(data, runtime),
+        ),
         Data::Union(_) => unreachable!("unions were rejected above"),
     };
 
-    Ok(quote! {
+    quote! {
         impl #runtime::logical::Orderable for #name {
-            const ORDER_CHECK: () = { #order_check };
-
             fn cmp_key(left: &[u8], right: &[u8]) -> ::core::cmp::Ordering {
                 <Self as #runtime::logical::Orderable>::cmp_key_part(
                     &#runtime::__private::KeyPart::root(left),
@@ -708,9 +690,7 @@ fn expand_orderable_impl(
                 #cmp_key_part
             }
         }
-
-        const _: () = #runtime::__private::assert_ordered::<#name>();
-    })
+    }
 }
 
 fn archived_variant_match(
