@@ -273,6 +273,7 @@ mod tests {
         roundtrip(vec![1u32, 2, 3]);
         roundtrip(Vec::<u32>::new());
         roundtrip(vec!["a".to_owned(), "bb".to_owned()]);
+        roundtrip([253, 254, 65_535, 65_536].map(|length| "a".repeat(length)));
         roundtrip((1u64, "x".to_owned()));
         roundtrip(vec![(1u64, "x".to_owned())]);
         roundtrip(Some(vec![1u8, 2]));

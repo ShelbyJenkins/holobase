@@ -121,6 +121,12 @@ impl<'a> RecordIdentifier<'a> {
             Err(_) => return Err(RecordIdErr::Encode),
         }
 
+        const {
+            assert!(
+                Self::MAX_ENCODED_LEN <= u8::MAX as usize,
+                "the length must fit in a `u8`"
+            )
+        };
         let Some(encoded_len) = core::num::NonZeroU8::new(encoded.len() as u8) else {
             return Err(RecordIdErr::Encode);
         };

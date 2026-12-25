@@ -649,6 +649,11 @@ impl Orderable for HumanStatus {
         left: &KeyPart<'_, ::rkyv::Archived<Self>>,
         right: &KeyPart<'_, ::rkyv::Archived<Self>>,
     ) -> core::cmp::Ordering {
+        const {
+            assert_archived_size_sum::<Self>(
+                1 + ::core::mem::size_of::<::rkyv::Archived<String>>(),
+            );
+        }
         match (left.part::<u8>(0).bytes(), right.part::<u8>(0).bytes()) {
             ([0], [0]) => core::cmp::Ordering::Equal,
             ([0], [1]) => core::cmp::Ordering::Less,

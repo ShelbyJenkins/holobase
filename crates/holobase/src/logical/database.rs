@@ -364,8 +364,12 @@ impl WriteTransaction {
         write: impl FnOnce() -> Result<R, TableErr>,
     ) -> Result<R, TableErr> {
         let written = CodecErr::catch(write);
-        if matches!(written, Err(_) | Ok(Err(TableErr::Backend { .. }))) {
-            self.damaged.store(true, Ordering::Relaxed);
+        match written {
+            Ok(Ok(_)) => {}
+            Ok(Err(TableErr::Codec(_) | TableErr::KeyExists | TableErr::ValueExists { .. })) => {}
+            Err(_) | Ok(Err(TableErr::Backend { .. } | TableErr::Database(_))) => {
+                self.damaged.store(true, Ordering::Relaxed);
+            }
         }
 
         written?
@@ -589,6 +593,7 @@ mod tests {
                 assert!(changed.is_err() && by_email.into_iter().eq(0..10));
             }
             if !has_failed {
+                changed.unwrap();
                 return;
             }
         }

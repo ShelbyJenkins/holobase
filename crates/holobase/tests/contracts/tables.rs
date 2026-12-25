@@ -58,11 +58,6 @@ record_table!(String, Human, pub Humans, 1, indexes(unique email, many created, 
 database! {
     pub AppDatabase {
         humans: Humans<1>,
-    }
-}
-
-database! {
-    pub PlaceDatabase {
         places: Places<1>,
     }
 }
@@ -243,7 +238,7 @@ record_table!(Place, Place, pub Places, 1);
 /// A payload field does not make it another key.
 #[test]
 fn a_refused_insert_keeps_the_stored_key_and_record() {
-    let database = PlaceDatabase::create_new(new_path("payload.redb")).unwrap();
+    let database = AppDatabase::create_new(new_path("payload.redb")).unwrap();
     let first = Place::new("first");
     database
         .write(|tx| tx.places.insert(&first, &first))
@@ -257,4 +252,16 @@ fn a_refused_insert_keeps_the_stored_key_and_record() {
     let (key, record) = places.range(..).unwrap().next().unwrap().unwrap();
     assert_eq!(key.to_owned().unwrap(), first);
     assert_eq!(record.to_owned().unwrap(), first);
+
+    // The random writes only go to a table with indexes.
+    database
+        .write(|tx| {
+            assert!(tx.places.replace(&first, &first)?);
+            assert!(tx.places.remove(&first)?);
+            assert!(!tx.places.replace(&first, &first)?);
+            assert!(!tx.places.remove(&first)?);
+
+            Ok::<_, TableErr>(())
+        })
+        .unwrap();
 }

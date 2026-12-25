@@ -209,14 +209,14 @@ pub const fn assert_storable<T: Storable>() {
 /// The controlled macro passes the sum of the archived field sizes. The check
 /// assumes its generated align-one archived struct has no hidden fields or
 /// padding and fails closed if rustc or rkyv changes that assumption. It is a
-/// canary for inline layout, not proof of the out-of-line archived graph. This
-/// check is for structs, not enums.
+/// canary for inline layout, not proof of the out-of-line archived graph. For an
+/// enum the sum is the tag and the fields of its largest variant.
 #[doc(hidden)]
 pub const fn assert_archived_size_sum<T: Storable>(field_size_sum: usize) {
     let archived_size = ::core::mem::size_of::<::rkyv::Archived<T>>();
     ::const_panic::concat_assert!(
         archived_size == field_size_sum,
-        "\narchived struct layout does not match its declared fields",
+        "\narchived layout does not match its declared fields",
         "\narchived size: ",
         archived_size,
         "\nsum of archived field sizes: ",

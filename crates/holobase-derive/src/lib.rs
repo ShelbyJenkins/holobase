@@ -1068,6 +1068,7 @@ fn archived_variant_match(
 fn key_variant_match(data: &DataEnum, runtime: &TokenStream2) -> TokenStream2 {
     let rkyv = rkyv_path(runtime);
     let last = proc_macro2::Literal::usize_unsuffixed(data.variants.len() - 1);
+    let mut ends = Vec::new();
     let arms = data
         .variants
         .iter()
@@ -1089,10 +1090,17 @@ fn key_variant_match(data: &DataEnum, runtime: &TokenStream2) -> TokenStream2 {
                 offset.extend(quote!(+ ::core::mem::size_of::<#rkyv::Archived<#ty>>()));
                 compare
             }));
+            ends.push(offset);
             quote!(([#number], [#number]) => #comparison)
-        });
+        })
+        .collect::<Vec<_>>();
 
     quote! {
+        const {
+            let mut size = 1;
+            #( if size < #ends { size = #ends; } )*
+            #runtime::__private::assert_archived_size_sum::<Self>(size);
+        }
         match (left.part::<u8>(0).bytes(), right.part::<u8>(0).bytes()) {
             #( #arms, )*
             ([left @ 0..=#last], [right @ 0..=#last]) => ::core::cmp::Ord::cmp(left, right),
