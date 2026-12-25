@@ -1,2 +1,5 @@
 # Local short-term reference snapshots.
 /references/examples/
+
+target
+Cargo.lock
