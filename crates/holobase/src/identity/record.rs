@@ -59,8 +59,8 @@ impl RecordIdErr {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RecordIdentifier<'a> {
-    pub name: RecordName<'a>,
-    pub version: RecordVersion,
+    name: RecordName<'a>,
+    version: RecordVersion,
     encoded: [u8; RecordIdentifier::MAX_ENCODED_LEN],
     encoded_len: core::num::NonZeroU8,
 }
