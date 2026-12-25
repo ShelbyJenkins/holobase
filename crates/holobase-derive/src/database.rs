@@ -101,7 +101,7 @@ impl Database {
                 #(#openers)*
 
                 /// Starts a read transaction. It sees the database as it is now, whatever is
-                /// written later.
+                /// written later, and keeps the file open until it is dropped.
                 pub fn read(&self) -> ::core::result::Result<#read, #logical::DatabaseErr> {
                     let transaction = #private::PrivateField::get(&self.0).read()?;
 

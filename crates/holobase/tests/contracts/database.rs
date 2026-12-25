@@ -87,9 +87,13 @@ fn a_new_file_has_every_table_and_opens_again() {
     let database = indexed::AppDatabase::create_new(&path).unwrap();
     let second = indexed::AppDatabase::create_new(&path);
     assert!(matches!(second, Err(DatabaseErr::FileExists)));
+    // A read keeps the file open.
+    let read = database.read().unwrap();
+    drop(database);
     let second = indexed::AppDatabase::open_or_create(&path);
     assert!(matches!(second, Err(DatabaseErr::AlreadyOpen)));
-    drop(database);
+    assert_eq!(read.humans.len().unwrap(), 0);
+    drop(read);
 
     let database = redb::Database::open(&path).unwrap();
     let read = database.begin_read().unwrap();

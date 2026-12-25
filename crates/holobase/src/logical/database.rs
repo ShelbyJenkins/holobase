@@ -85,7 +85,7 @@ impl DatabaseErr {
 /// yet are created, and one that is stored with other types or indexes is an error.
 /// Stored tables that are not listed are left alone.
 pub struct Database {
-    database: CatchDrop<::redb::Database>,
+    database: Arc<CatchDrop<::redb::Database>>,
 }
 
 impl Database {
@@ -181,7 +181,7 @@ impl Database {
     ) -> Result<Self, DatabaseErr> {
         let database = match opened {
             Ok(database) => Self {
-                database: CatchDrop(Some(database)),
+                database: Arc::new(CatchDrop(Some(database))),
             },
             Err(DatabaseError::DatabaseAlreadyOpen) => return Err(DatabaseErr::AlreadyOpen),
             Err(error) => return Err(DatabaseErr::backend("open", error)),
@@ -238,7 +238,7 @@ impl Database {
     /// missing.
     fn check_tables(&self, tables: &[TableSpec]) -> Result<(), DatabaseErr> {
         let backend = |error| DatabaseErr::backend("open", error);
-        let stored = Self::stored_tables(&*self.database)?;
+        let stored = Self::stored_tables(&**self.database)?;
         let write = self.write()?;
         let transaction = &write.transaction;
         if stored.is_empty() {
@@ -277,7 +277,7 @@ impl Database {
             .map_err(|error| DatabaseErr::backend("read", error))?;
 
         Ok(ReadTransaction {
-            transaction: Arc::new(transaction),
+            transaction: Arc::new((transaction, Arc::clone(&self.database))),
         })
     }
 
@@ -322,7 +322,8 @@ pub trait Transaction: Sealed + Clone {
 /// A database as it was when the transaction started.
 #[derive(Clone)]
 pub struct ReadTransaction {
-    transaction: Arc<::redb::ReadTransaction>,
+    // With the database, because closing it would end the read.
+    transaction: Arc<(::redb::ReadTransaction, Arc<CatchDrop<::redb::Database>>)>,
 }
 
 impl Sealed for ReadTransaction {}
@@ -336,7 +337,9 @@ impl Transaction for ReadTransaction {
         &self,
         definition: TableDefinition<'_, K, V>,
     ) -> Result<Result<Self::Table<K, V>, TableError>, TableErr> {
-        Ok(CodecErr::catch(|| self.transaction.open_table(definition))?)
+        Ok(CodecErr::catch(|| {
+            self.transaction.0.open_table(definition)
+        })?)
     }
 
     fn open_multimap_table<K: Key + 'static, V: Key + 'static>(
@@ -344,7 +347,7 @@ impl Transaction for ReadTransaction {
         definition: MultimapTableDefinition<'_, K, V>,
     ) -> Result<Result<Self::MultimapTable<K, V>, TableError>, TableErr> {
         Ok(CodecErr::catch(|| {
-            self.transaction.open_multimap_table(definition)
+            self.transaction.0.open_multimap_table(definition)
         })?)
     }
 }
