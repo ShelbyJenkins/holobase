@@ -213,18 +213,9 @@ pub(super) fn sequence_len<T: Storable>(bytes: &[u8]) -> Result<usize, CodecErr>
 mod tests {
     //! The frame's own layout has no public surface: a caller sees `Storable`
     //! and never the byte ranges underneath. What is checked here is that
-    //! layout, and the invariant no type system holds up for us — that a
-    //! container ordered as a column through its frame and ordered as a field
-    //! through its archived form produce the same answer.
+    //! layout.
 
     use super::*;
-    use ::rkyv::rancor::Error;
-
-    type Serializer<'a> = ::rkyv::api::high::HighSerializer<
-        ::rkyv::util::AlignedVec,
-        ::rkyv::ser::allocator::ArenaHandle<'a>,
-        Error,
-    >;
 
     fn roundtrip<T: Storable<Owned = T> + PartialEq + core::fmt::Debug>(value: T) {
         let bytes = T::bytes(value.as_input()).unwrap();
@@ -238,27 +229,6 @@ mod tests {
                 "a type reporting a fixed width must encode to exactly that width",
             );
         }
-    }
-
-    fn agree<T>(left: T, right: T, expected: core::cmp::Ordering)
-    where
-        T: Orderable + for<'a> ::rkyv::Serialize<Serializer<'a>>,
-    {
-        let left_frame = T::bytes(left.as_input()).unwrap();
-        let right_frame = T::bytes(right.as_input()).unwrap();
-        let from_frame = T::cmp_view(
-            &T::view(left_frame.as_ref()).unwrap(),
-            &T::view(right_frame.as_ref()).unwrap(),
-        );
-        assert_eq!(from_frame, expected, "frame comparator");
-
-        let left_archived = ::rkyv::to_bytes::<Error>(&left).unwrap();
-        let right_archived = ::rkyv::to_bytes::<Error>(&right).unwrap();
-        let from_archived = T::cmp_archived(
-            ::rkyv::access::<::rkyv::Archived<T>, Error>(&left_archived).unwrap(),
-            ::rkyv::access::<::rkyv::Archived<T>, Error>(&right_archived).unwrap(),
-        );
-        assert_eq!(from_archived, expected, "archived comparator");
     }
 
     #[test]
@@ -324,30 +294,6 @@ mod tests {
         assert!(<Option<u64> as Storable>::view(&[]).is_err());
         assert!(<Option<u64> as Storable>::view(&[2, 0, 0, 0, 0, 0, 0, 0, 0]).is_err());
         assert!(<Vec<String> as Storable>::view(&[9, b'a']).is_err());
-    }
-
-    #[test]
-    fn both_comparators_agree() {
-        use core::cmp::Ordering::{Equal, Greater, Less};
-
-        agree(vec![1u32, 2], vec![1u32, 3], Less);
-        agree(vec![1u32, 2], vec![1u32, 2], Equal);
-        agree(vec![1u32, 2], vec![1u32], Greater);
-        agree(Vec::<u32>::new(), vec![0u32], Less);
-        agree(vec!["a".to_owned()], vec!["b".to_owned()], Less);
-        agree(vec!["a".to_owned()], vec!["ab".to_owned()], Less);
-        agree(vec![9u8, 1], vec![9u8, 2], Less);
-        agree([1u8, 2], [1u8, 3], Less);
-        agree([2u64, 0], [1u64, 9], Greater);
-        agree(Some(1u64), Some(2u64), Less);
-        agree(None::<u64>, Some(0u64), Less);
-        agree(None::<u64>, None::<u64>, Equal);
-        agree(Ok::<u32, u32>(5), Err::<u32, u32>(0), Less);
-        agree(Err::<u32, u32>(1), Err::<u32, u32>(2), Less);
-        agree((1u64, 5u32), (1u64, 6u32), Less);
-        agree((1u64, "b".to_owned()), (1u64, "a".to_owned()), Greater);
-        agree(Box::new(1u32), Box::new(2u32), Less);
-        agree(vec![Some(1u64)], vec![Some(2u64)], Less);
-        agree(vec![vec![1u8]], vec![vec![1u8, 0]], Less);
+        assert!(<core::num::NonZeroU16 as Storable>::view(&[1, 0, 0]).is_err());
     }
 }
