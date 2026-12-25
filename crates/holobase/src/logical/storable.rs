@@ -20,7 +20,7 @@ use super::*;
 ///
 /// Native roots are implemented in [`native`](super::native). The
 /// `#[holobase]` attribute emits this impl for archived user roots. Those two
-/// are the whole population: the trait is [sealed](super::sealed), so a foreign
+/// are the whole population: the trait is sealed, so a foreign
 /// type is stored by wrapping it in a record rather than by implementing this
 /// by hand.
 ///

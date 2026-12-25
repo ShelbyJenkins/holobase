@@ -163,9 +163,6 @@ impl<'guard, S: Storable + ?Sized, I: SchemaIdentity<S>> StorableAccess<'guard, 
 }
 
 /// Guarded access to bytes read from an ordered key or multimap-member position.
-///
-/// These bytes are a persisted representative of values that compare equal,
-/// not necessarily a canonical encoding of that comparison class.
 pub struct KeyAccess<'guard, S: Storable + ?Sized, I: SchemaIdentity<S>> {
     guard: ::redb::AccessGuard<'guard, ValueBytes<S, I>>,
 }

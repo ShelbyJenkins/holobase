@@ -16,7 +16,7 @@ pub use render::Schema;
 ///
 /// Everything a macro expansion has to name, and nothing a caller does. Naming
 /// one of these paths by hand still does not get an implementation through:
-/// every trait here is [sealed](crate::logical::sealed::Sealed).
+/// every trait here is sealed.
 #[doc(hidden)]
 pub mod __private {
     pub use super::catalog::{

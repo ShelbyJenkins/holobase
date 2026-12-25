@@ -9,7 +9,7 @@
 //! Nothing user-written reaches these checks. Every name they see is a Rust
 //! identifier the attribute derived or a literal this crate wrote, and both
 //! pass by construction. What they stand against is a forged
-//! [`Sealed`](crate::logical::sealed::Sealed) impl handing in a `TS!()` that is
+//! `Sealed` impl handing in a `TS!()` that is
 //! neither. A caller's own name for a record is checked by
 //! [`RecordName`](crate::identity::RecordName) instead, against different
 //! rules, and never arrives here.
