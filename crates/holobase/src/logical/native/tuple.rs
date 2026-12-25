@@ -62,7 +62,8 @@ macro_rules! native_tuple {
                         assert_storable::<Self>();
                     }
 
-                    let mut output = Vec::new();
+                    // Enough for most keys, because growing it takes long.
+                    let mut output = Vec::with_capacity(Self::FIXED_WIDTH.unwrap_or(64));
                     $(frame::push::<$element>(value.$field.as_input(), &mut output)?;)+
 
                     Ok(output)
