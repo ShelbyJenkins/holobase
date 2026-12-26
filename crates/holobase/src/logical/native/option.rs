@@ -9,8 +9,7 @@
 //!
 //! `None` is padded out to the contained width when that width is fixed, so
 //! `Option<u64>` stays fixed-width at nine bytes rather than costing the column
-//! its layout for the sake of one byte. The padding is never read: the tag
-//! decides, and a `None` compares equal to every other `None`.
+//! its layout for the sake of one byte. The padding must be zero.
 //!
 //! Ordering puts `None` before `Some`, matching `Ord` for `Option`.
 
@@ -23,8 +22,12 @@ const SOME: u8 = 1;
 fn split<T: Storable>(bytes: &[u8]) -> Option<&[u8]> {
     match bytes.split_first() {
         // The tag of a `Some` can be damaged, and then its value follows.
-        Some((&NONE, rest)) if rest.len() == T::FIXED_WIDTH.unwrap_or(0) => None,
-        Some((&SOME, rest)) => Some(rest),
+        Some((&NONE, rest))
+            if rest.len() == T::FIXED_WIDTH.unwrap_or(0) && rest.iter().all(|&byte| byte == 0) =>
+        {
+            None
+        }
+        Some((&SOME, rest)) if T::FIXED_WIDTH.is_none_or(|width| rest.len() == width) => Some(rest),
         _ => Damaged::panic("invalid option"),
     }
 }

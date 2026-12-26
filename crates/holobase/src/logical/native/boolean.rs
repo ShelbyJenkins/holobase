@@ -69,7 +69,7 @@ impl Orderable for bool {
         left: &StoredPart<'_, ::rkyv::Archived<Self>>,
         right: &StoredPart<'_, ::rkyv::Archived<Self>>,
     ) -> core::cmp::Ordering {
-        u8::cmp_key(left.bytes(), right.bytes())
+        Self::cmp_key(left.bytes(), right.bytes())
     }
 }
 

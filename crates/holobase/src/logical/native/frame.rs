@@ -237,6 +237,8 @@ mod tests {
         assert!(is_rejected::<[u8; 4]>(&[0, 0, 0]));
         assert!(is_rejected::<[u8; 4]>(&[0, 0, 0, 0, 0]));
         assert!(is_rejected::<Option<u64>>(&[]));
+        assert!(is_rejected::<Option<u64>>(&[1]));
+        assert!(is_rejected::<Option<u64>>(&[0, 123, 0, 0, 0, 0, 0, 0, 0]));
         assert!(is_rejected::<Option<u64>>(&[2, 0, 0, 0, 0, 0, 0, 0, 0]));
         assert!(is_rejected::<Option<String>>(&[0, b'a']));
         assert!(is_rejected::<Vec<String>>(&[9, b'a']));
@@ -246,6 +248,19 @@ mod tests {
 
     #[test]
     fn a_comparison_checks_only_what_it_reads() {
+        let one = &[1];
+        assert!(
+            catch_unwind(|| bool::cmp_key_part(&StoredPart::root(&[2]), &StoredPart::root(one)))
+                .is_err()
+        );
+        assert!(
+            catch_unwind(|| core::num::NonZeroU8::cmp_key_part(
+                &StoredPart::root(one),
+                &StoredPart::root(&[0])
+            ))
+            .is_err()
+        );
+
         // These keys end after their text, without a number.
         let compare = |left, right| catch_unwind(|| <(String, u64)>::cmp_key(left, right));
         assert!(compare(&[1, b'a'], &[1, b'b']).unwrap().is_lt());

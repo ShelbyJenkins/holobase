@@ -87,7 +87,7 @@ macro_rules! native_nonzero {
                     left: &StoredPart<'_, ::rkyv::Archived<Self>>,
                     right: &StoredPart<'_, ::rkyv::Archived<Self>>,
                 ) -> ::core::cmp::Ordering {
-                    <$primitive>::cmp_key(left.bytes(), right.bytes())
+                    Self::cmp_key(left.bytes(), right.bytes())
                 }
             }
 
