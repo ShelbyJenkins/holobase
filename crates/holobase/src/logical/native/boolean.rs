@@ -29,19 +29,16 @@ impl Storable for bool {
         Ok([u8::from(*value)])
     }
 
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
+    fn view(bytes: &[u8]) -> Self::View<'_> {
         match bytes {
-            [0] => Ok(false),
-            [1] => Ok(true),
-            _ => Err(CodecErr::new(
-                CodecPhase::View,
-                format!("invalid bool byte pattern: {bytes:?}"),
-            )),
+            [0] => false,
+            [1] => true,
+            _ => Damaged::panic("invalid bool"),
         }
     }
 
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
-        Ok(view)
+    fn to_owned(view: Self::View<'_>) -> Self::Owned {
+        view
     }
 }
 

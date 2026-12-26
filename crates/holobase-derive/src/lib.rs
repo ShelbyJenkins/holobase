@@ -404,16 +404,12 @@ fn expand_newtype(input: &DeriveInput, runtime: &TokenStream2) -> Result<TokenSt
                 #storable::bytes(#storable::as_input(&value.#member))
             }
 
-            fn view(
-                bytes: &[u8],
-            ) -> ::core::result::Result<Self::View<'_>, #runtime::logical::CodecErr> {
+            fn view(bytes: &[u8]) -> Self::View<'_> {
                 #storable::view(bytes)
             }
 
-            fn to_owned(
-                view: Self::View<'_>,
-            ) -> ::core::result::Result<Self::Owned, #runtime::logical::CodecErr> {
-                ::core::result::Result::Ok(Self { #member: #storable::to_owned(view)? })
+            fn to_owned(view: Self::View<'_>) -> Self::Owned {
+                Self { #member: #storable::to_owned(view) }
             }
         }
     })
@@ -600,30 +596,17 @@ fn expand_storable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenStr
                 #runtime::__private::to_bytes(value)
             }
 
-            fn view(
-                bytes: &[u8],
-            ) -> ::core::result::Result<
-                &<#name as #rkyv::Archive>::Archived,
-                #runtime::logical::CodecErr,
-            > {
-                #rkyv::access::<<#name as #rkyv::Archive>::Archived, #rkyv::rancor::Error>(bytes)
-                    .map_err(|error| {
-                        #runtime::logical::CodecErr::new(
-                            #runtime::logical::CodecPhase::View,
-                            ::std::string::ToString::to_string(&error),
-                        )
-                    })
+            fn view(bytes: &[u8]) -> &<#name as #rkyv::Archive>::Archived {
+                let ::core::result::Result::Ok(view) = #rkyv::access::<
+                    <#name as #rkyv::Archive>::Archived,
+                    #runtime::__private::Damaged,
+                >(bytes);
+
+                view
             }
 
-            fn to_owned(
-                view: &<#name as #rkyv::Archive>::Archived,
-            ) -> ::core::result::Result<#name, #runtime::logical::CodecErr> {
-                #rkyv::deserialize::<#name, #rkyv::rancor::Error>(view).map_err(|error| {
-                    #runtime::logical::CodecErr::new(
-                        #runtime::logical::CodecPhase::ToOwned,
-                        ::std::string::ToString::to_string(&error),
-                    )
-                })
+            fn to_owned(view: &<#name as #rkyv::Archive>::Archived) -> #name {
+                <#name as #runtime::logical::Storable>::from_archived(view)
             }
         }
     }
@@ -780,7 +763,7 @@ fn key_variant_match(data: &DataEnum, runtime: &TokenStream2) -> TokenStream2 {
         match (left.part::<u8>(0).bytes(), right.part::<u8>(0).bytes()) {
             #( #arms, )*
             ([left @ 0..=#last], [right @ 0..=#last]) => ::core::cmp::Ord::cmp(left, right),
-            _ => #runtime::logical::CodecErr::raise("no such variant"),
+            _ => #runtime::__private::Damaged::panic("no such variant"),
         }
     }
 }

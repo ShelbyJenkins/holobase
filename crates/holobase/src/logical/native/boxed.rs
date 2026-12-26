@@ -46,12 +46,12 @@ where
         T::bytes(value)
     }
 
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
+    fn view(bytes: &[u8]) -> Self::View<'_> {
         T::view(bytes)
     }
 
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
-        T::to_owned(view).map(Box::new)
+    fn to_owned(view: Self::View<'_>) -> Self::Owned {
+        Box::new(T::to_owned(view))
     }
 }
 

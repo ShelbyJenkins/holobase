@@ -4,7 +4,7 @@
 //! Opens and creates database files, and starts the transactions that their
 //! tables are read and written in.
 
-use super::{CodecErr, Sealed, TableErr, table::TableSpec};
+use super::{Sealed, TableErr, table::TableSpec};
 use crate::identity::Ident;
 use ::redb::{
     DatabaseError, Key, MultimapTableDefinition, MultimapTableHandle, ReadOnlyDatabase,
@@ -13,10 +13,15 @@ use ::redb::{
 };
 use core::{
     cell::Cell,
-    ops::{Deref, DerefMut},
     sync::atomic::{AtomicBool, Ordering},
 };
-use std::{fs::OpenOptions, io::ErrorKind, path::Path, sync::Arc};
+use std::{
+    fs::OpenOptions,
+    io::ErrorKind,
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::Path,
+    sync::Arc,
+};
 
 /// A database operation failure.
 #[derive(Debug, thiserror::Error)]
@@ -54,8 +59,6 @@ pub enum DatabaseErr {
     },
     #[error("nothing was stored: an earlier write of this transaction failed")]
     WriteFailed,
-    #[error(transparent)]
-    Codec(#[from] CodecErr),
     #[error("database operation {operation} failed: {message}")]
     Backend {
         operation: &'static str,
@@ -102,7 +105,7 @@ impl DatabaseErr {
 /// yet are created, and one that is stored with other types or indexes is an error.
 /// Stored tables that are not listed are left alone.
 pub struct Database {
-    database: Arc<CatchDrop<::redb::Database>>,
+    database: Arc<::redb::Database>,
 }
 
 impl Database {
@@ -137,7 +140,7 @@ impl Database {
         tables: &[TableSpec],
     ) -> Result<Self, DatabaseErr> {
         Self::check_file(path.as_ref())?;
-        Self::new(CodecErr::catch(|| ::redb::Database::open(path))?, tables)
+        Self::new(::redb::Database::open(path), tables)
     }
 
     /// Opens the database in a file, or creates it if the file is missing.
@@ -146,7 +149,7 @@ impl Database {
         tables: &[TableSpec],
     ) -> Result<Self, DatabaseErr> {
         Self::check_file(path.as_ref())?;
-        Self::new(CodecErr::catch(|| ::redb::Database::create(path))?, tables)
+        Self::new(::redb::Database::create(path), tables)
     }
 
     /// Opens the database in an existing file, and changes its indexes to the
@@ -165,24 +168,22 @@ impl Database {
         }
 
         // Without the list, because the tables are compared below.
-        let database = Self::new(CodecErr::catch(|| ::redb::Database::open(path))?, &[])?;
-        CodecErr::catch(|| {
-            let write = database.write()?;
-            let transaction = &write.transaction;
-            for table in tables {
-                table
-                    .remove_other_indexes(transaction)
-                    .map_err(DatabaseErr::table)?;
-                (table.open_write)(transaction).map_err(DatabaseErr::table)?;
-            }
-            // No record is read before the types of all tables are compared.
-            for table in tables {
-                (table.fill_indexes)(transaction)?;
-            }
-            write.commit()?;
+        let database = Self::new(::redb::Database::open(path), &[])?;
+        let write = database.write()?;
+        let transaction = &write.transaction;
+        for table in tables {
+            table
+                .remove_other_indexes(transaction)
+                .map_err(DatabaseErr::table)?;
+            (table.open_write)(transaction).map_err(DatabaseErr::table)?;
+        }
+        // No record is read before the types of all tables are compared.
+        for table in tables {
+            (table.fill_indexes)(transaction)?;
+        }
+        write.commit()?;
 
-            Ok(database)
-        })?
+        Ok(database)
     }
 
     /// Checks the whole file for damage, because opening it trusts what it contains.
@@ -190,12 +191,16 @@ impl Database {
         let mut checked = ::redb::Database::builder();
         // Filling redb's cache takes longer than reading the file again.
         checked.set_check_integrity_on_open(true).set_cache_size(0);
-        let stored = CodecErr::catch(|| match checked.open_read_only(&path) {
+        let stored = catch_unwind(AssertUnwindSafe(|| match checked.open_read_only(&path) {
             // A crash left it open, and only an opening for writing can repair that.
             Err(DatabaseError::RepairAborted) => {
                 Self::stored_tables(&checked.open(&path).map_err(DatabaseErr::database)?)
             }
             opened => Self::stored_tables(&opened.map_err(DatabaseErr::database)?),
+        }))
+        // At some damage redb panics instead.
+        .map_err(|_| DatabaseErr::FileDamaged {
+            message: "redb panicked".to_owned(),
         })?;
 
         stored.map(drop)
@@ -207,26 +212,23 @@ impl Database {
     ) -> Result<Self, DatabaseErr> {
         let opened = opened.map_err(DatabaseErr::database)?;
         let database = Self {
-            database: Arc::new(CatchDrop(Some(opened))),
+            database: Arc::new(opened),
         };
         TableSpec::assert_distinct(tables);
+        database.check_tables(tables)?;
 
-        CodecErr::catch(|| {
-            database.check_tables(tables)?;
-
-            Ok(database)
-        })?
+        Ok(database)
     }
 
     /// Refuses a file that is not ours while it is still unchanged, because redb
     /// writes to every file that it opens for writing.
     fn check_file(path: &Path) -> Result<(), DatabaseErr> {
-        CodecErr::catch(|| match ReadOnlyDatabase::open(path) {
+        match ReadOnlyDatabase::open(path) {
             Ok(database) => Self::stored_tables(&database).map(drop),
             // It is missing or empty, needs a repair before it can be read, or fails
             // to open for writing too.
             Err(_) => Ok(()),
-        })?
+        }
     }
 
     /// Returns the names of all stored tables, or fails if they are not ours.
@@ -261,7 +263,7 @@ impl Database {
     /// missing.
     fn check_tables(&self, tables: &[TableSpec]) -> Result<(), DatabaseErr> {
         let backend = |error| DatabaseErr::backend("open", error);
-        let stored = Self::stored_tables(&**self.database)?;
+        let stored = Self::stored_tables(&*self.database)?;
         let write = self.write()?;
         let transaction = &write.transaction;
         if stored.is_empty() {
@@ -296,7 +298,9 @@ impl Database {
     /// Starts a read transaction. It sees the database as it is now, whatever is
     /// written later.
     pub fn read(&self) -> Result<ReadTransaction, DatabaseErr> {
-        let transaction = CodecErr::catch(|| self.database.begin_read())?
+        let transaction = self
+            .database
+            .begin_read()
             .map_err(|error| DatabaseErr::backend("read", error))?;
 
         Ok(ReadTransaction {
@@ -307,13 +311,14 @@ impl Database {
     /// Starts a write transaction. There can be only one, so this waits until any
     /// other has ended.
     pub fn write(&self) -> Result<WriteTransaction, DatabaseErr> {
-        // After a commit that panicked, this does too.
-        let transaction = CodecErr::catch(|| self.database.begin_write())?
+        let transaction = self
+            .database
+            .begin_write()
             .map_err(|error| DatabaseErr::backend("write", error))?;
 
         Ok(WriteTransaction {
-            transaction: CatchDrop(Some(transaction)),
-            damaged: AtomicBool::new(false),
+            transaction,
+            has_failed: AtomicBool::new(false),
         })
     }
 }
@@ -333,20 +338,20 @@ pub trait Transaction: Sealed + Clone {
     fn open_table<K: Key + 'static, V: Value + 'static>(
         &self,
         definition: TableDefinition<'_, K, V>,
-    ) -> Result<Result<Self::Table<K, V>, TableError>, TableErr>;
+    ) -> Result<Self::Table<K, V>, TableError>;
 
     #[doc(hidden)]
     fn open_multimap_table<K: Key + 'static, V: Key + 'static>(
         &self,
         definition: MultimapTableDefinition<'_, K, V>,
-    ) -> Result<Result<Self::MultimapTable<K, V>, TableError>, TableErr>;
+    ) -> Result<Self::MultimapTable<K, V>, TableError>;
 }
 
 /// A database as it was when the transaction started.
 #[derive(Clone)]
 pub struct ReadTransaction {
     // With the database, because closing it would end the read.
-    transaction: Arc<(::redb::ReadTransaction, Arc<CatchDrop<::redb::Database>>)>,
+    transaction: Arc<(::redb::ReadTransaction, Arc<::redb::Database>)>,
 }
 
 impl Sealed for ReadTransaction {}
@@ -359,57 +364,67 @@ impl Transaction for ReadTransaction {
     fn open_table<K: Key + 'static, V: Value + 'static>(
         &self,
         definition: TableDefinition<'_, K, V>,
-    ) -> Result<Result<Self::Table<K, V>, TableError>, TableErr> {
-        Ok(CodecErr::catch(|| {
-            self.transaction.0.open_table(definition)
-        })?)
+    ) -> Result<Self::Table<K, V>, TableError> {
+        self.transaction.0.open_table(definition)
     }
 
     fn open_multimap_table<K: Key + 'static, V: Key + 'static>(
         &self,
         definition: MultimapTableDefinition<'_, K, V>,
-    ) -> Result<Result<Self::MultimapTable<K, V>, TableError>, TableErr> {
-        Ok(CodecErr::catch(|| {
-            self.transaction.0.open_multimap_table(definition)
-        })?)
+    ) -> Result<Self::MultimapTable<K, V>, TableError> {
+        self.transaction.0.open_multimap_table(definition)
     }
 }
 
 /// Changes that nobody else sees until they are committed. Dropping it discards
 /// them.
 pub struct WriteTransaction {
-    transaction: CatchDrop<::redb::WriteTransaction>,
-    damaged: AtomicBool,
+    transaction: ::redb::WriteTransaction,
+    has_failed: AtomicBool,
+}
+
+/// A write that is not done yet. Dropping it fails the transaction.
+struct Unfinished<'write>(&'write AtomicBool);
+
+impl Drop for Unfinished<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
 
 impl WriteTransaction {
-    /// Makes one write. Damaged data or an error of redb can stop it half way, so
-    /// nothing can be committed after that.
+    /// Makes one write. A panic or an error of redb can stop it half way, so nothing
+    /// can be written or committed after that.
     pub(crate) fn attempt<R>(
         &self,
         write: impl FnOnce() -> Result<R, TableErr>,
     ) -> Result<R, TableErr> {
-        let written = CodecErr::catch(write);
-        match written {
-            Ok(Ok(_)) => {}
-            Ok(Err(TableErr::Codec(_) | TableErr::KeyExists | TableErr::ValueExists { .. })) => {}
-            Err(_) | Ok(Err(TableErr::Backend { .. } | TableErr::Database(_))) => {
-                self.damaged.store(true, Ordering::Relaxed);
-            }
+        if self.has_failed.load(Ordering::Relaxed) {
+            return Err(DatabaseErr::WriteFailed.into());
         }
 
-        written?
+        let unfinished = Unfinished(&self.has_failed);
+        let written = write();
+        match written {
+            Ok(_)
+            | Err(TableErr::Codec(_) | TableErr::KeyExists | TableErr::ValueExists { .. }) => {
+                core::mem::forget(unfinished);
+            }
+            Err(TableErr::Backend { .. } | TableErr::Database(_)) => {}
+        }
+
+        written
     }
 
     /// Stores all of the changes or none. After an error it can be either, and the
     /// database may have to be opened again before the next write.
-    pub fn commit(mut self) -> Result<(), DatabaseErr> {
-        if self.damaged.into_inner() {
+    pub fn commit(self) -> Result<(), DatabaseErr> {
+        if self.has_failed.into_inner() {
             return Err(DatabaseErr::WriteFailed);
         }
-        let transaction = self.transaction.0.take().expect("only taken here");
 
-        CodecErr::catch(|| transaction.commit())?
+        self.transaction
+            .commit()
             .map_err(|error| DatabaseErr::backend("commit", error))
     }
 }
@@ -424,40 +439,15 @@ impl<'write> Transaction for &'write WriteTransaction {
     fn open_table<K: Key + 'static, V: Value + 'static>(
         &self,
         definition: TableDefinition<'_, K, V>,
-    ) -> Result<Result<Self::Table<K, V>, TableError>, TableErr> {
-        self.attempt(|| Ok(self.transaction.open_table(definition)))
+    ) -> Result<Self::Table<K, V>, TableError> {
+        self.transaction.open_table(definition)
     }
 
     fn open_multimap_table<K: Key + 'static, V: Key + 'static>(
         &self,
         definition: MultimapTableDefinition<'_, K, V>,
-    ) -> Result<Result<Self::MultimapTable<K, V>, TableError>, TableErr> {
-        self.attempt(|| Ok(self.transaction.open_multimap_table(definition)))
-    }
-}
-
-/// redb's database, write transaction or table. Dropping it closes it or undoes the
-/// writes, where redb can panic at damaged data. The panic ends here, because a drop
-/// cannot return an error.
-pub struct CatchDrop<T>(pub Option<T>);
-
-impl<T> Deref for CatchDrop<T> {
-    type Target = T;
-
-    fn deref(&self) -> &T {
-        self.0.as_ref().expect("only `commit` takes it")
-    }
-}
-
-impl<T> DerefMut for CatchDrop<T> {
-    fn deref_mut(&mut self) -> &mut T {
-        self.0.as_mut().expect("only `commit` takes it")
-    }
-}
-
-impl<T> Drop for CatchDrop<T> {
-    fn drop(&mut self) {
-        let _ = CodecErr::catch(|| drop(self.0.take()));
+    ) -> Result<Self::MultimapTable<K, V>, TableError> {
+        self.transaction.open_multimap_table(definition)
     }
 }
 
@@ -469,7 +459,7 @@ mod tests {
     use super::*;
     use crate::{
         holobase,
-        logical::{IndexedRecordWriter, QueryErr, table::IndexedRecordTable},
+        logical::{IndexedRecordWriter, table::IndexedRecordTable},
         record_table,
     };
     use ::redb::{BackendError, StorageBackend, backends::InMemoryBackend};
@@ -501,8 +491,6 @@ mod tests {
     }
 
     impl Disk {
-        const PAGE: usize = 4096;
-
         /// Makes a disk that has the humans 0 to 9.
         fn new() -> Self {
             let disk = Self {
@@ -523,11 +511,9 @@ mod tests {
 
         /// Opens the database without a cache, so it reads everything from the disk.
         fn open(&self) -> Result<Database, DatabaseErr> {
-            let opened = CodecErr::catch(|| {
-                ::redb::Database::builder()
-                    .set_cache_size(0)
-                    .create_with_backend(self.clone())
-            })?;
+            let opened = ::redb::Database::builder()
+                .set_cache_size(0)
+                .create_with_backend(self.clone());
 
             Database::new(opened, &[Humans::<1>::SPEC])
         }
@@ -572,14 +558,14 @@ mod tests {
 
     /// Reads the ids of all humans by each index and skips errors, so it only ends if
     /// a range does.
-    fn read(database: &Database) -> Result<[Vec<u64>; 2], QueryErr> {
+    fn read(database: &Database) -> Result<[Vec<u64>; 2], TableErr> {
         let humans = HumansReader::<1>::new(&database.read()?);
         let by_email = humans.email().range(..)?.flatten();
         let by_created = humans.created().range(..)?.flatten();
 
         Ok([
-            by_email.flat_map(|(id, _)| id.to_owned()).collect(),
-            by_created.flat_map(|(id, _)| id.to_owned()).collect(),
+            by_email.map(|(id, _)| id.to_owned()).collect(),
+            by_created.map(|(id, _)| id.to_owned()).collect(),
         ])
     }
 
@@ -592,12 +578,19 @@ mod tests {
         if humans.remove(&20).is_ok() {
             for id in 0..10 {
                 has_failed |= humans.remove(&id).is_err();
-                has_failed |= humans.insert(&(id + 10), &Human::new(id + 10)).is_err();
+                has_failed |= humans.insert(&(id + 10), &Human::new(id + 20)).is_err();
+                has_failed |= humans.replace(&(id + 10), &Human::new(id + 10)).is_err();
             }
         }
+        let written = humans.remove(&20);
         drop(humans);
         let committed = write.commit();
         if has_failed {
+            // Both are refused, because redb can panic if it goes on.
+            assert!(matches!(
+                written,
+                Err(TableErr::Database(DatabaseErr::WriteFailed))
+            ));
             assert!(matches!(committed, Err(DatabaseErr::WriteFailed)));
         }
 
@@ -624,31 +617,6 @@ mod tests {
             if !has_failed {
                 changed.unwrap();
                 return;
-            }
-        }
-    }
-
-    /// redb itself panics at many damaged pages, also when it undoes a write or closes.
-    #[test]
-    fn a_damaged_page_never_causes_a_panic() {
-        let use_everything = |database: Database| {
-            let _ = read(&database);
-            let _ = change(&database);
-            // redb panics here after a commit that panicked.
-            let _ = database.write();
-        };
-        // The number 1 also marks a leaf page, so redb goes on reading.
-        let damage = [1; Disk::PAGE];
-        for offset in (0..Disk::new().bytes.len().unwrap()).step_by(Disk::PAGE) {
-            let disk = Disk::new();
-            let database = disk.open().unwrap();
-            disk.bytes.write(offset, &damage).unwrap();
-            use_everything(database);
-
-            let disk = Disk::new();
-            disk.bytes.write(offset, &damage).unwrap();
-            if let Ok(database) = disk.open() {
-                use_everything(database);
             }
         }
     }

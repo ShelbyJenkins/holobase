@@ -34,16 +34,9 @@ pub trait Orderable: Storable {
     /// graph, every comparison re-checks fields the comparator never reads.
     ///
     /// The default keeps the validating read. A type made of others overrides this
-    /// to check only what the comparison reads. A malformed key leaves it through
-    /// `CodecErr::raise`, because redb gives a comparison no way to return an error.
+    /// to check only what the comparison reads.
     fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
-        Self::cmp_view(&Self::view_or_raise(left), &Self::view_or_raise(right))
-    }
-
-    /// Decodes a stored key inside a comparison.
-    #[doc(hidden)]
-    fn view_or_raise(key: &[u8]) -> Self::View<'_> {
-        Self::view(key).unwrap_or_else(|error| CodecErr::raise(error.message))
+        Self::cmp_view(&Self::view(left), &Self::view(right))
     }
 
     /// Compares two decoded standalone roots.

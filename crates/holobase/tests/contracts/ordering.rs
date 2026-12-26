@@ -39,8 +39,8 @@ fn compare<T: Orderable>(left: &T, right: &T) -> Ordering {
     let left_bytes = T::bytes(left.as_input()).unwrap();
     let right_bytes = T::bytes(right.as_input()).unwrap();
     let ordering = T::cmp_key(left_bytes.as_ref(), right_bytes.as_ref());
-    let left = T::view(left_bytes.as_ref()).unwrap();
-    let right = T::view(right_bytes.as_ref()).unwrap();
+    let left = T::view(left_bytes.as_ref());
+    let right = T::view(right_bytes.as_ref());
     assert_eq!(T::cmp_view(&left, &right), ordering);
 
     ordering

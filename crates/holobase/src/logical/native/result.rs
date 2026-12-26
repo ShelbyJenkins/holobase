@@ -17,19 +17,12 @@ use super::*;
 const OK: u8 = 0;
 const ERR: u8 = 1;
 
-/// Splits a stored result into its tag and its payload bytes.
-fn split(bytes: &[u8]) -> Result<(bool, &[u8]), CodecErr> {
+/// Splits the tag off a stored result and returns the bytes of its side.
+fn split(bytes: &[u8]) -> Result<&[u8], &[u8]> {
     match bytes.split_first() {
-        Some((&OK, rest)) => Ok((true, rest)),
-        Some((&ERR, rest)) => Ok((false, rest)),
-        Some((tag, _)) => Err(CodecErr::new(
-            CodecPhase::View,
-            format!("invalid result tag byte: {tag}"),
-        )),
-        None => Err(CodecErr::new(
-            CodecPhase::View,
-            "result is missing its tag byte".to_owned(),
-        )),
+        Some((&OK, rest)) => Ok(rest),
+        Some((&ERR, rest)) => Err(rest),
+        _ => Damaged::panic("invalid result"),
     }
 }
 
@@ -86,19 +79,16 @@ where
         Ok(output)
     }
 
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
-        split(bytes)?;
+    fn view(bytes: &[u8]) -> Self::View<'_> {
+        let _ = split(bytes);
 
-        Ok(bytes)
+        bytes
     }
 
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
-        let (is_ok, payload) = split(view)?;
-
-        if is_ok {
-            T::to_owned(T::view(payload)?).map(Ok)
-        } else {
-            E::to_owned(E::view(payload)?).map(Err)
+    fn to_owned(view: Self::View<'_>) -> Self::Owned {
+        match split(view) {
+            Ok(value) => Ok(T::to_owned(T::view(value))),
+            Err(value) => Err(E::to_owned(E::view(value))),
         }
     }
 }
@@ -114,15 +104,11 @@ where
     }
 
     fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
-        let raise = |error: CodecErr| CodecErr::raise(error.message);
-        let (left_is_ok, left_payload) = split(left).unwrap_or_else(raise);
-        let (right_is_ok, right_payload) = split(right).unwrap_or_else(raise);
-
-        match (left_is_ok, right_is_ok) {
-            (true, true) => T::cmp_key(left_payload, right_payload),
-            (true, false) => core::cmp::Ordering::Less,
-            (false, true) => core::cmp::Ordering::Greater,
-            (false, false) => E::cmp_key(left_payload, right_payload),
+        match (split(left), split(right)) {
+            (Ok(left), Ok(right)) => T::cmp_key(left, right),
+            (Ok(_), Err(_)) => core::cmp::Ordering::Less,
+            (Err(_), Ok(_)) => core::cmp::Ordering::Greater,
+            (Err(left), Err(right)) => E::cmp_key(left, right),
         }
     }
 

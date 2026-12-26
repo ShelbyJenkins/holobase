@@ -34,25 +34,17 @@ impl Storable for char {
         Ok([first, second, third])
     }
 
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
-        let array: [u8; 3] = bytes.try_into().map_err(|_| {
-            CodecErr::new(
-                CodecPhase::View,
-                format!("expected 3 bytes, got {}", bytes.len()),
-            )
-        })?;
-        let code = u32::from_le_bytes([array[0], array[1], array[2], 0]);
+    fn view(bytes: &[u8]) -> Self::View<'_> {
+        let code = match *bytes {
+            [first, second, third] => u32::from_le_bytes([first, second, third, 0]),
+            _ => Damaged::panic("a char has the wrong length"),
+        };
 
-        char::from_u32(code).ok_or_else(|| {
-            CodecErr::new(
-                CodecPhase::View,
-                format!("invalid Unicode scalar value: {code:#x}"),
-            )
-        })
+        char::from_u32(code).unwrap_or_else(|| Damaged::panic("invalid char"))
     }
 
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
-        Ok(view)
+    fn to_owned(view: Self::View<'_>) -> Self::Owned {
+        view
     }
 }
 

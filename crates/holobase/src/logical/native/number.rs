@@ -42,23 +42,16 @@ macro_rules! native_scalar_storage {
                 }
 
                 #[inline]
-                fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
-                    let array: Self::Bytes<'_> = bytes.try_into().map_err(|_| {
-                        CodecErr::new(
-                            CodecPhase::View,
-                            format!(
-                                "expected {} bytes, got {}",
-                                ::core::mem::size_of::<$type>(),
-                                bytes.len(),
-                            ),
-                        )
-                    })?;
+                fn view(bytes: &[u8]) -> Self::View<'_> {
+                    let array = bytes
+                        .try_into()
+                        .unwrap_or_else(|_| Damaged::panic("a number has the wrong length"));
 
-                    Ok(<$type>::from_le_bytes(array))
+                    <$type>::from_le_bytes(array)
                 }
 
-                fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
-                    Ok(view)
+                fn to_owned(view: Self::View<'_>) -> Self::Owned {
+                    view
                 }
             }
 

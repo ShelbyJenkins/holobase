@@ -69,20 +69,18 @@ macro_rules! native_tuple {
                     Ok(output)
                 }
 
-                fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
+                fn view(bytes: &[u8]) -> Self::View<'_> {
                     let mut frame = Frame::new(bytes);
-                    $(frame.take::<$element>()?;)+
-                    frame.finish()?;
+                    $(frame.take::<$element>();)+
+                    frame.finish();
 
-                    Ok(bytes)
+                    bytes
                 }
 
-                fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
+                fn to_owned(view: Self::View<'_>) -> Self::Owned {
                     let mut frame = Frame::new(view);
 
-                    Ok(($(
-                        $element::to_owned($element::view(frame.take::<$element>()?)?)?,
-                    )+))
+                    ($($element::to_owned($element::view(frame.take::<$element>())),)+)
                 }
             }
 

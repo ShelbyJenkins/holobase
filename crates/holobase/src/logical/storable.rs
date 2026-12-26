@@ -12,7 +12,7 @@
 //! Structural roots omit their Rust type name from their [schema id](crate::schema). Newtype roots
 //! have the schema id and the bytes of the inner root.
 
-use super::*;
+use super::{__private::Damaged, *};
 
 /// How one table-column root is stored, read, and reconstructed.
 ///
@@ -75,31 +75,16 @@ pub trait Storable: crate::__private::RkyvAdmitted + Sealed + 'static {
 
     fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr>;
 
-    #[track_caller]
-    fn bytes_or_panic(value: &Self::Input) -> Self::Bytes<'_> {
-        match Self::bytes(value) {
-            Ok(bytes) => bytes,
-            Err(error) => panic!("{error}"),
-        }
-    }
+    /// Panics on malformed bytes, like everything that reads them.
+    fn view(bytes: &[u8]) -> Self::View<'_>;
 
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr>;
+    fn to_owned(view: Self::View<'_>) -> Self::Owned;
 
-    #[track_caller]
-    fn view_or_panic(bytes: &[u8]) -> Self::View<'_> {
-        match Self::view(bytes) {
-            Ok(view) => view,
-            Err(error) => panic!("{error}"),
-        }
-    }
+    /// Rebuilds a value that was read inside a record, such as a list in it or an
+    /// element of the list.
+    fn from_archived(archived: &::rkyv::Archived<Self>) -> Self {
+        let Ok(value) = ::rkyv::deserialize::<Self, Damaged>(archived);
 
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr>;
-
-    #[track_caller]
-    fn to_owned_or_panic(view: Self::View<'_>) -> Self::Owned {
-        match Self::to_owned(view) {
-            Ok(owned) => owned,
-            Err(error) => panic!("{error}"),
-        }
+        value
     }
 }

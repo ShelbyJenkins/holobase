@@ -38,19 +38,16 @@ impl<T: ?Sized + 'static> Storable for PhantomData<T> {
         Ok(&[])
     }
 
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
-        if bytes.is_empty() {
-            Ok(PhantomData)
-        } else {
-            Err(CodecErr::new(
-                CodecPhase::View,
-                format!("expected 0 bytes, got {}", bytes.len()),
-            ))
+    fn view(bytes: &[u8]) -> Self::View<'_> {
+        if !bytes.is_empty() {
+            Damaged::panic("a phantom has bytes");
         }
+
+        PhantomData
     }
 
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
-        Ok(view)
+    fn to_owned(view: Self::View<'_>) -> Self::Owned {
+        view
     }
 }
 

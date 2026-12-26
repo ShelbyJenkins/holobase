@@ -50,34 +50,13 @@ macro_rules! native_nonzero {
                     Ok(value.get().to_le_bytes())
                 }
 
-                fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
-                    let array: Self::Bytes<'_> = bytes.try_into().map_err(|_| {
-                        CodecErr::new(
-                            CodecPhase::View,
-                            format!(
-                                "expected {} bytes, got {}",
-                                ::core::mem::size_of::<$primitive>(),
-                                bytes.len(),
-                            ),
-                        )
-                    })?;
-                    let value = <$primitive>::from_le_bytes(array);
-
-                    <$nonzero>::new(value).ok_or_else(|| {
-                        CodecErr::new(
-                            CodecPhase::View,
-                            concat!(
-                                "expected a non-zero ",
-                                stringify!($primitive),
-                                " value",
-                            )
-                            .to_owned(),
-                        )
-                    })
+                fn view(bytes: &[u8]) -> Self::View<'_> {
+                    <$nonzero>::new(<$primitive>::view(bytes))
+                        .unwrap_or_else(|| Damaged::panic("a nonzero number is zero"))
                 }
 
-                fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
-                    Ok(view)
+                fn to_owned(view: Self::View<'_>) -> Self::Owned {
+                    view
                 }
             }
 

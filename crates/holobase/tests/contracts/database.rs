@@ -12,7 +12,11 @@ use holobase::{
     logical::{DatabaseErr, TableErr},
 };
 use redb::{MultimapTableHandle, ReadableDatabase, TableDefinition, TableHandle};
-use std::{fs, path::Path};
+use std::{
+    fs,
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::Path,
+};
 
 #[holobase]
 #[derive(Debug, PartialEq)]
@@ -76,6 +80,10 @@ fn damage(path: &Path, stored: &[u8], damaged: u8) {
         file[at..at + stored.len()].fill(damaged);
     }
     fs::write(path, file).unwrap();
+}
+
+fn panics<R>(call: impl FnOnce() -> R) -> bool {
+    catch_unwind(AssertUnwindSafe(call)).is_err()
 }
 
 /// Sets redb's flag for a file that a crash left open.
@@ -249,7 +257,7 @@ fn the_check_finds_damage_that_opening_does_not() {
 }
 
 #[test]
-fn damaged_values_are_errors_and_stop_the_commit() {
+fn damage_panics_and_never_stores_half_a_write() {
     let path = new_path("damaged.redb");
     let [first, second] = [1, 0x1122_3344_5566_7788].map(|key| NonZeroU64::new(key).unwrap());
     let database = nonzero_key::AppDatabase::create_new(&path).unwrap();
@@ -261,21 +269,18 @@ fn damaged_values_are_errors_and_stop_the_commit() {
     damage(&path, b"damaged@x", 0xFF);
     let database = nonzero_key::AppDatabase::open_existing(&path).unwrap();
     let humans = database.read().unwrap().humans;
-    assert!(humans.get(&first).unwrap().unwrap().view().is_err());
-    drop(humans);
+    assert!(panics(|| humans.get(&first).unwrap().unwrap().to_owned()));
     database
         .write(|tx| tx.humans.insert(&second, &Human::new(2, "b@x")))
         .unwrap();
-    drop(database);
+    drop((humans, database));
 
     // A key that is zero cannot be compared.
     damage(&path, &second.get().to_le_bytes(), 0);
     let database = nonzero_key::AppDatabase::open_existing(&path).unwrap();
-    let humans = database.read().unwrap().humans;
-    assert!(matches!(humans.get(&first), Err(TableErr::Codec(_))));
+    assert!(panics(|| database.write(|tx| tx.humans.remove(&first))));
     let written = database.write(|tx| {
-        let removed = tx.humans.remove(&first);
-        assert!(matches!(removed, Err(TableErr::Codec(_))));
+        assert!(panics(|| tx.humans.remove(&first)));
 
         Ok::<_, TableErr>(())
     });
@@ -283,4 +288,5 @@ fn damaged_values_are_errors_and_stop_the_commit() {
         written,
         Err(TableErr::Database(DatabaseErr::WriteFailed))
     ));
+    assert_eq!(database.read().unwrap().humans.len().unwrap(), 2);
 }

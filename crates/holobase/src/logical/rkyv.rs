@@ -1,15 +1,36 @@
 use super::*;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
-/// Encodes a record. rkyv panics if it takes 2 GiB or more, which is an error here.
+/// The error of rkyv's checks. It has no values, because damaged data panics.
+#[derive(Debug, thiserror::Error)]
+pub enum Damaged {}
+
+impl Damaged {
+    #[cold]
+    pub fn panic(reason: impl core::fmt::Display) -> ! {
+        panic!("stored data is damaged: {reason}")
+    }
+}
+
+impl ::rkyv::rancor::Source for Damaged {
+    fn new<E: core::fmt::Display>(error: E) -> Self {
+        Self::panic(error)
+    }
+}
+
+impl ::rkyv::rancor::Trace for Damaged {
+    fn trace<R>(self, _: R) -> Self {
+        self
+    }
+}
+
+/// Encodes a record. rkyv panics if it is too large, which is an error here.
 pub fn to_bytes<T: RkyvAdmitted>(value: &T) -> Result<::rkyv::util::AlignedVec, CodecErr> {
-    CodecErr::catch(|| {
-        ::rkyv::to_bytes::<::rkyv::rancor::Error>(value)
-            .map_err(|error| CodecErr::new(CodecPhase::Bytes, error.to_string()))
-    })
-    .unwrap_or_else(|_| {
-        let message = "the value takes 2 GiB or more".to_owned();
-        Err(CodecErr::new(CodecPhase::Bytes, message))
-    })
+    catch_unwind(AssertUnwindSafe(|| {
+        ::rkyv::to_bytes::<::rkyv::rancor::Panic>(value)
+    }))
+    .map(|Ok(bytes)| bytes)
+    .map_err(|_| CodecErr)
 }
 
 /// Compares one declared field after checking its position in the declaration.
@@ -70,7 +91,7 @@ impl<'key, T> KeyPart<'key, T> {
         let at = key
             .len()
             .checked_sub(::core::mem::size_of::<T>())
-            .unwrap_or_else(|| CodecErr::raise("the key is shorter than its type"));
+            .unwrap_or_else(|| Damaged::panic("the key is shorter than its type"));
 
         Self {
             key,
@@ -97,12 +118,11 @@ impl<'key, T> KeyPart<'key, T> {
     pub fn check(&self) -> &'key T
     where
         T: ::rkyv::Portable
-            + for<'a> ::rkyv::bytecheck::CheckBytes<
-                ::rkyv::api::high::HighValidator<'a, ::rkyv::rancor::Error>,
-            >,
+            + for<'a> ::rkyv::bytecheck::CheckBytes<::rkyv::api::high::HighValidator<'a, Damaged>>,
     {
-        ::rkyv::api::high::access_pos::<T, ::rkyv::rancor::Error>(self.key, self.at)
-            .unwrap_or_else(|error| CodecErr::raise(error))
+        let Ok(part) = ::rkyv::api::high::access_pos::<T, Damaged>(self.key, self.at);
+
+        part
     }
 }
 
@@ -111,11 +131,9 @@ impl<'key> KeyPart<'key, ::rkyv::string::ArchivedString> {
     /// inside the key.
     #[inline(always)]
     pub fn text(&self) -> &'key [u8] {
-        let repr = ::rkyv::api::low::access::<
-            ::rkyv::string::repr::ArchivedStringRepr,
-            ::rkyv::rancor::Failure,
-        >(self.bytes())
-        .unwrap_or_else(|_| CodecErr::raise("invalid text length"));
+        let Ok(repr) = ::rkyv::api::low::access::<::rkyv::string::repr::ArchivedStringRepr, Damaged>(
+            self.bytes(),
+        );
         if repr.is_inline() {
             return repr.as_bytes();
         }
@@ -126,7 +144,7 @@ impl<'key> KeyPart<'key, ::rkyv::string::ArchivedString> {
         start
             .checked_add(repr.len())
             .and_then(|end| self.key.get(start..end))
-            .unwrap_or_else(|| CodecErr::raise("a text lies outside the key"))
+            .unwrap_or_else(|| Damaged::panic("a text lies outside the key"))
     }
 }
 
@@ -158,16 +176,14 @@ impl<'key> KeyPart<'key, ::rkyv::string::ArchivedString> {
 pub trait RkyvAdmitted:
     ::rkyv::Archive<
         Archived: for<'a> ::rkyv::bytecheck::CheckBytes<
-            ::rkyv::api::high::HighValidator<'a, ::rkyv::rancor::Error>,
-        > + ::rkyv::Deserialize<
-            Self,
-            ::rkyv::api::high::HighDeserializer<::rkyv::rancor::Error>,
-        > + Sized,
+            ::rkyv::api::high::HighValidator<'a, Damaged>,
+        > + ::rkyv::Deserialize<Self, ::rkyv::api::high::HighDeserializer<Damaged>>
+                      + Sized,
     > + for<'a> ::rkyv::Serialize<
         ::rkyv::api::high::HighSerializer<
             ::rkyv::util::AlignedVec,
             ::rkyv::ser::allocator::ArenaHandle<'a>,
-            ::rkyv::rancor::Error,
+            ::rkyv::rancor::Panic,
         >,
     > + Sized
 {

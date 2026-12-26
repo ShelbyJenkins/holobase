@@ -101,7 +101,8 @@ impl Database {
                 #(#openers)*
 
                 /// Checks the whole file for damage. Opening a file trusts it instead,
-                /// because this takes long for a large one.
+                /// because this takes long for a large one. Damage that a later write
+                /// has copied is not found.
                 pub fn check_integrity(
                     path: impl ::core::convert::AsRef<::std::path::Path>,
                 ) -> ::core::result::Result<(), #logical::DatabaseErr> {
