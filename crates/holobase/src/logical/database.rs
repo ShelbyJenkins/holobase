@@ -174,22 +174,47 @@ impl Database {
         Ok(database)
     }
 
-    /// Checks the whole file for damage, because opening it trusts what it contains.
-    pub fn check_integrity(path: impl AsRef<Path>) -> Result<(), DatabaseErr> {
+    /// Checks the whole file and the indexes of the listed tables.
+    pub fn check_integrity(
+        path: impl AsRef<Path>,
+        tables: &[TableSpec],
+    ) -> Result<(), DatabaseErr> {
         let mut checked = ::redb::Database::builder();
         // Filling redb's cache takes longer than reading the file again.
         checked.set_check_integrity_on_open(true).set_cache_size(0);
         catch_unwind(AssertUnwindSafe(|| match checked.open_read_only(&path) {
             // A crash left it open, and only an opening for writing can repair that.
             Err(DatabaseError::RepairAborted) => {
-                OpeningFile::open(path.as_ref(), OpenMode::Existing, &checked).map(drop)
+                let (database, stored) =
+                    OpeningFile::open(path.as_ref(), OpenMode::Existing, &checked)?;
+                Self::check_indexes(&database, tables, &stored)
             }
-            opened => Self::stored_tables(&opened.map_err(DatabaseErr::database)?).map(drop),
+            opened => {
+                let database = opened.map_err(DatabaseErr::database)?;
+                let stored = Self::stored_tables(&database)?;
+                Self::check_indexes(&database, tables, &stored)
+            }
         }))
-        // At some damage redb panics instead.
+        // Either redb or a field decoder can panic on damaged data.
         .map_err(|_| DatabaseErr::FileDamaged {
-            message: "redb panicked".to_owned(),
+            message: "reading stored data panicked".to_owned(),
         })?
+    }
+
+    fn check_indexes(
+        database: &impl ReadableDatabase,
+        tables: &[TableSpec],
+        stored: &[String],
+    ) -> Result<(), DatabaseErr> {
+        let read = database
+            .begin_read()
+            .map_err(|error| DatabaseErr::backend("check", error))?;
+        for table in tables {
+            if table.is_stored(stored)? {
+                (table.check)(&read)?;
+            }
+        }
+        Ok(())
     }
 
     fn open(path: &Path, mode: OpenMode, tables: &[TableSpec]) -> Result<Self, DatabaseErr> {
@@ -275,15 +300,7 @@ impl Database {
             marker.insert((), Self::FORMAT).map_err(backend)?;
         }
         for table in tables {
-            if let Some(name) = stored.iter().find(|name| table.has_other_indexes(name)) {
-                return Err(DatabaseErr::IndexesChanged {
-                    stored: name.clone(),
-                    declared: table.physical_name,
-                });
-            }
-            if let Some(index) = table.missing_index(stored) {
-                return Err(DatabaseErr::IndexMissing { index });
-            }
+            table.is_stored(stored)?;
             (table.open_write)(transaction).map_err(DatabaseErr::table)?;
         }
 

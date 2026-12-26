@@ -99,6 +99,8 @@ fn a_new_file_has_every_table_and_opens_again() {
     let path = new_path("new.redb");
     let missing = indexed::AppDatabase::open_existing(&path);
     assert!(matches!(missing, Err(DatabaseErr::FileMissing)));
+    let missing_parent = indexed::AppDatabase::create_new(path.join("child.redb"));
+    assert!(matches!(missing_parent, Err(DatabaseErr::FileMissing)));
 
     let database = indexed::AppDatabase::create_new(&path).unwrap();
     let second = indexed::AppDatabase::create_new(&path);
@@ -181,6 +183,7 @@ fn a_table_with_other_types_is_refused() {
     drop(plain::AppDatabase::open_or_create(&path).unwrap());
 
     for refused in [
+        nonzero_key::AppDatabase::check_integrity(&path).err(),
         nonzero_key::AppDatabase::open_existing(&path).err(),
         nonzero_key::AppDatabase::reconcile(&path).err(),
         with_name::AppDatabase::open_existing(&path).err(),
@@ -219,6 +222,8 @@ fn reconcile_gives_a_file_the_declared_indexes() {
         assert_eq!(humans.email().range(..).unwrap().count(), 2);
         assert_eq!(humans.created().get_owned(&7).unwrap().len(), 2);
     };
+    let check = || indexed::AppDatabase::check_integrity(&path);
+    assert!(matches!(check(), Err(DatabaseErr::IndexesChanged { .. })));
     let refused = indexed::AppDatabase::open_existing(&path);
     assert!(matches!(refused, Err(DatabaseErr::IndexesChanged { .. })));
     reconcile("b@x");
@@ -231,14 +236,37 @@ fn reconcile_gives_a_file_the_declared_indexes() {
     drop(database);
     reconcile("c@x");
 
-    change(&path, |write| {
-        let mut tables = write.list_tables().unwrap();
-        let email = tables.find(|table| table.name().contains("index:email"));
-        write.delete_table(email.unwrap()).unwrap();
-    });
+    check().unwrap();
+    let email = TableDefinition::<(), ()>::new("<Humans:1>index:email:set");
+    let backup = TableDefinition::<(), ()>::new("backup");
+    change(&path, |write| write.rename_table(email, backup).unwrap());
     let refused = indexed::AppDatabase::open_existing(&path);
     assert!(matches!(refused, Err(DatabaseErr::IndexMissing { .. })));
+    assert!(matches!(check(), Err(DatabaseErr::IndexMissing { .. })));
     reconcile("c@x");
+
+    // Restoring only the old index keeps its count but changes a mapping.
+    let database = indexed::AppDatabase::open_existing(&path).unwrap();
+    database
+        .write(|tx| tx.humans.replace(&2, &Human::new(7, "d@x")))
+        .unwrap();
+    drop(database);
+    change(&path, |write| {
+        write.delete_table(email).unwrap();
+        write.rename_table(backup, email).unwrap();
+    });
+    let before = fs::read(&path).unwrap();
+    assert!(
+        matches!(check(), Err(DatabaseErr::FileDamaged { message }) if message.contains("email"))
+    );
+    assert!(fs::read(&path).unwrap() == before);
+    crash(&path);
+    assert!(matches!(check(), Err(DatabaseErr::FileDamaged { .. })));
+    change(&path, |write| {
+        write.delete_table(email).unwrap();
+    });
+    reconcile("d@x");
+    check().unwrap();
 
     // A primary that stopped maintaining the indexes can leave them stale.
     let plain = TableDefinition::<(), ()>::new("<Humans:1>record:unindexed_set");

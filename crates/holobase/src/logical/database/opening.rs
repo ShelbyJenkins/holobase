@@ -47,6 +47,7 @@ impl OpeningFile {
             .create(matches!(mode, OpenMode::OpenOrCreate))
             .open(path)
             .map_err(|error| match (mode, error.kind()) {
+                (_, ErrorKind::NotFound) => DatabaseErr::FileMissing,
                 (OpenMode::New, ErrorKind::AlreadyExists) => DatabaseErr::FileExists,
                 (OpenMode::New, _) => DatabaseErr::backend("create", error),
                 _ => DatabaseErr::database(error.into()),

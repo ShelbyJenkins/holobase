@@ -100,13 +100,12 @@ impl Database {
 
                 #(#openers)*
 
-                /// Checks the whole file for damage. Opening a file trusts it instead,
-                /// because this takes long for a large one. Damage that a later write
-                /// has copied is not found.
+                /// Checks the file for damage and verifies the declared indexes against
+                /// their records. Opening a file skips this scan.
                 pub fn check_integrity(
                     path: impl ::core::convert::AsRef<::std::path::Path>,
                 ) -> ::core::result::Result<(), #logical::DatabaseErr> {
-                    #private::Database::check_integrity(path)
+                    #private::Database::check_integrity(path, Self::TABLES)
                 }
 
                 /// Starts a read transaction. It sees the database as it is now, whatever is

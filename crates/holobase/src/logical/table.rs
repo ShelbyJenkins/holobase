@@ -31,6 +31,7 @@ type IndexedValue<T, Name> = FieldValue<<T as RecordTable>::Record, Name>;
 type IndexKey<T, Name> = ValueBytes<IndexedValue<T, Name>, TableIndexIdentity<T, Name>>;
 type RecordKey<T> = ValueBytes<<T as RecordTable>::Key, TableKeyIdentity<T>>;
 type RecordValue<T> = ValueBytes<<T as RecordTable>::Record, TableRecordIdentity<T>>;
+type ReadRecords<T> = ::redb::ReadOnlyTable<RecordKey<T>, RecordValue<T>>;
 
 pub trait RecordTable: Sealed + Copy + 'static {
     /// The primary key.
@@ -117,8 +118,9 @@ where
 
 /// One declared table and its indexes, with their types erased.
 pub struct TableSpec {
-    pub(crate) id: RecordIdentifier<'static>,
-    pub(crate) physical_name: &'static str,
+    id: RecordIdentifier<'static>,
+    physical_name: &'static str,
+    pub(crate) check: fn(&::redb::ReadTransaction) -> Result<(), DatabaseErr>,
     /// Creates the tables that are missing and compares the types of the others.
     pub(crate) open_write: fn(&::redb::WriteTransaction) -> Result<(), ::redb::TableError>,
     /// Adds the records to the indexes that have no entries yet.
@@ -130,6 +132,7 @@ impl TableSpec {
         Self {
             id: T::ID,
             physical_name: T::PHYSICAL_NAME,
+            check: |read| Self::check::<T>(read, &[]),
             open_write: |write| Self::open_records::<T>(write).map(drop),
             fill_indexes: |_| Ok(()),
         }
@@ -139,6 +142,7 @@ impl TableSpec {
         Self {
             id: T::ID,
             physical_name: T::PHYSICAL_NAME,
+            check: |read| Self::check::<T>(read, T::INDEXES),
             open_write: |write| {
                 Self::open_records::<T>(write)?;
                 for index in T::INDEXES {
@@ -176,6 +180,19 @@ impl TableSpec {
         }
     }
 
+    fn check<T: RecordTable>(
+        read: &::redb::ReadTransaction,
+        indexes: &[IndexSpec<T>],
+    ) -> Result<(), DatabaseErr> {
+        let records = read
+            .open_table(::redb::TableDefinition::new(T::PHYSICAL_NAME))
+            .map_err(DatabaseErr::table)?;
+        for index in indexes {
+            (index.check)(index, read, &records)?;
+        }
+        Ok(())
+    }
+
     fn open_records<T: RecordTable>(
         write: &::redb::WriteTransaction,
     ) -> Result<::redb::Table<'_, RecordKey<T>, RecordValue<T>>, ::redb::TableError> {
@@ -184,24 +201,36 @@ impl TableSpec {
 
     /// Whether a stored table is this record table with other indexes, which are
     /// part of its name.
-    pub(crate) fn has_other_indexes(&self, stored: &str) -> bool {
+    fn has_other_indexes(&self, stored: &str) -> bool {
         let record = format!("<{}>record:", self.id.encode());
 
         stored.starts_with(&record) && stored != self.physical_name
     }
 
-    /// Returns a declared index whose table is missing beside the stored record table.
-    pub(crate) fn missing_index(&self, stored: &[String]) -> Option<String> {
+    /// A new table can be absent. A stored table must have all its declared indexes.
+    pub(crate) fn is_stored(&self, stored: &[String]) -> Result<bool, DatabaseErr> {
+        if let Some(name) = stored.iter().find(|name| self.has_other_indexes(name)) {
+            return Err(DatabaseErr::IndexesChanged {
+                stored: name.clone(),
+                declared: self.physical_name,
+            });
+        }
         if !stored.iter().any(|name| name == self.physical_name) {
-            return None;
+            return Ok(false);
         }
 
         // The record table's name lists the declared ones: `[created:map,email:set]`.
-        let (_, declared) = self.physical_name.strip_suffix(']')?.split_once('[')?;
-        declared
-            .split_terminator(',')
-            .map(|index| format!("<{}>index:{index}", self.id.encode()))
-            .find(|index| !stored.contains(index))
+        if let Some(name) = self.physical_name.strip_suffix(']')
+            && let Some((_, declared)) = name.split_once('[')
+        {
+            for field in declared.split_terminator(',') {
+                let index = format!("<{}>index:{field}", self.id.encode());
+                if !stored.contains(&index) {
+                    return Err(DatabaseErr::IndexMissing { index });
+                }
+            }
+        }
+        Ok(true)
     }
 
     /// Gives the stored record table its declared name and deletes the indexes that
@@ -241,6 +270,7 @@ impl TableSpec {
 pub struct IndexSpec<T: RecordTable> {
     name: Ident<'static>,
     kind: MapKind,
+    check: fn(&Self, &::redb::ReadTransaction, &ReadRecords<T>) -> Result<(), DatabaseErr>,
     open_write: fn(&::redb::WriteTransaction) -> Result<FillIndex<'_, T>, ::redb::TableError>,
 }
 
@@ -265,9 +295,9 @@ impl<T: RecordTable> IndexSpec<T> {
         Self {
             name: Ident::from_type_name::<Name>(),
             kind: MapKind::Set,
+            check: Self::check::<Name>,
             open_write: |write| {
-                let definition = ::redb::TableDefinition::new(Index::<T, Name>::PHYSICAL_NAME);
-                let mut table = write.open_table(definition)?;
+                let mut table = write.open_table(Index::<T, Name>::DEFINITION)?;
 
                 Ok(Box::new(move |records| {
                     IndexTable::<T, Name>::Unique(&mut table).fill(records)
@@ -290,16 +320,80 @@ impl<T: RecordTable> IndexSpec<T> {
         Self {
             name: Ident::from_type_name::<Name>(),
             kind: MapKind::Map,
+            check: Self::check::<Name>,
             open_write: |write| {
-                let definition =
-                    ::redb::MultimapTableDefinition::new(MultimapIndex::<T, Name>::PHYSICAL_NAME);
-                let mut table = write.open_multimap_table(definition)?;
+                let mut table = write.open_multimap_table(MultimapIndex::<T, Name>::DEFINITION)?;
 
                 Ok(Box::new(move |records| {
                     IndexTable::<T, Name>::Multi(&mut table).fill(records)
                 }))
             },
         }
+    }
+
+    fn check<Name>(
+        &self,
+        read: &::redb::ReadTransaction,
+        records: &ReadRecords<T>,
+    ) -> Result<(), DatabaseErr>
+    where
+        T: IndexSchemaIdentity<Name>,
+        Name: tstr::IsTStr,
+        T::Record: FieldSchema<Name>,
+        IndexedValue<T, Name>: Orderable,
+    {
+        let backend = |error| DatabaseErr::backend("index check", error);
+        let damaged = |reason: &str| DatabaseErr::FileDamaged {
+            message: format!(
+                "index {} of {} {reason}",
+                self.name.encode(),
+                T::ID.encode()
+            ),
+        };
+        let mut entries = 0_u64;
+        let mut check_entry = |field: &[u8], key: &[u8]| {
+            let Some(record) = records.get(key).map_err(backend)? else {
+                return Err(damaged("lists a key with no record"));
+            };
+            let value = <T::Record as FieldSchema<Name>>::read(record.value());
+            let value = IndexedValue::<T, Name>::from_archived(value);
+            let expected = IndexKey::<T, Name>::encode(value.as_input())
+                .map_err(|_| damaged("has a record with an oversized field"))?;
+            if !IndexedValue::<T, Name>::cmp_key(field, expected.as_ref()).is_eq() {
+                return Err(damaged("disagrees with its record"));
+            }
+            entries += 1;
+            Ok(())
+        };
+
+        match self.kind {
+            MapKind::Set => {
+                let index = read
+                    .open_table(Index::<T, Name>::DEFINITION)
+                    .map_err(DatabaseErr::table)?;
+                for entry in index.iter().map_err(backend)? {
+                    let (field, key) = entry.map_err(backend)?;
+                    check_entry(field.value(), key.value())?;
+                }
+            }
+            MapKind::Map => {
+                let index = read
+                    .open_multimap_table(MultimapIndex::<T, Name>::DEFINITION)
+                    .map_err(DatabaseErr::table)?;
+                for entry in index.iter().map_err(backend)? {
+                    let (field, keys) = entry.map_err(backend)?;
+                    for key in keys {
+                        check_entry(field.value(), key.map_err(backend)?.value())?;
+                    }
+                }
+            }
+        }
+
+        // Each record matches just one field value and redb stores each pair once.
+        if entries != records.len().map_err(backend)? {
+            return Err(damaged("does not list every record"));
+        }
+        Ok(())
     }
 
     /// Returns the index with the first name after `last`.
@@ -791,6 +885,8 @@ where
 {
     /// The physical redb table name backing this index.
     pub const PHYSICAL_NAME: &'static str = PhysicalName::index::<T, Name>(MapKind::SET).encode();
+    const DEFINITION: ::redb::TableDefinition<'static, IndexKey<T, Name>, RecordKey<T>> =
+        ::redb::TableDefinition::new(Self::PHYSICAL_NAME);
 
     pub fn new() -> Self {
         Self {
@@ -806,9 +902,8 @@ where
             return Ok(table);
         }
 
-        let definition = ::redb::TableDefinition::new(Self::PHYSICAL_NAME);
         let table = transaction
-            .open_table(definition)
+            .open_table(Self::DEFINITION)
             .map_err(|error| TableErr::backend("index open", error))?;
 
         Ok(self.table.get_or_init(|| table))
@@ -927,6 +1022,8 @@ where
 {
     /// The physical redb multimap name backing this index.
     pub const PHYSICAL_NAME: &'static str = PhysicalName::index::<T, Name>(MapKind::MAP).encode();
+    const DEFINITION: ::redb::MultimapTableDefinition<'static, IndexKey<T, Name>, RecordKey<T>> =
+        ::redb::MultimapTableDefinition::new(Self::PHYSICAL_NAME);
 
     pub fn new() -> Self {
         Self {
@@ -942,9 +1039,8 @@ where
             return Ok(table);
         }
 
-        let definition = ::redb::MultimapTableDefinition::new(Self::PHYSICAL_NAME);
         let table = transaction
-            .open_multimap_table(definition)
+            .open_multimap_table(Self::DEFINITION)
             .map_err(|error| TableErr::backend("index open", error))?;
 
         Ok(self.table.get_or_init(|| table))

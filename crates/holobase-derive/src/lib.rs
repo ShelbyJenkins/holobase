@@ -263,7 +263,7 @@ fn reject_hidden_types(tokens: TokenStream2, hidden: &[Ident]) -> Result<(), Err
 }
 
 fn reject_hidden(name: &Ident, hidden: &[Ident], advice: &str) -> Result<(), Error> {
-    if hidden.contains(name) {
+    if hidden.contains(&name.unraw()) {
         return Err(Error::new_spanned(
             name,
             format!("rkyv's code for an enum has its own `{name}`, which hides this one; {advice}"),
@@ -297,7 +297,7 @@ fn expand_structural(input: &DeriveInput, runtime: &TokenStream2) -> Result<Toke
 
     // The archived type of an enum named `Tag` would be hidden, so it gets another name.
     let archived = format_ident!("Archived{}", name);
-    let other_name = format_ident!("__HolobaseArchived{name}");
+    let other_name = format_ident!("__HolobaseArchived{}", name);
     let is_hidden =
         matches!(&input.data, Data::Enum(data) if hidden_names(data).contains(&archived));
     let rename = is_hidden.then(|| quote!(#[rkyv(archived = #other_name)]));
@@ -639,7 +639,7 @@ fn expand_storable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenStr
 }
 
 fn view_name(record: &Ident) -> Ident {
-    format_ident!("{record}View")
+    format_ident!("{}View", record)
 }
 
 /// Writes the view of a record, which has a function for each field.
@@ -927,7 +927,7 @@ fn validate_structural_shape(input: &DeriveInput) -> Result<(), Error> {
                 ));
             }
             let hidden = hidden_names(data);
-            if input.ident.to_string().starts_with("Archived") {
+            if input.ident.unraw().to_string().starts_with("Archived") {
                 reject_hidden(&input.ident, &hidden, "rename it")?;
             }
             for variant in &data.variants {
