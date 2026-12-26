@@ -29,8 +29,11 @@ pub fn to_bytes<T: RkyvAdmitted>(value: &T) -> Result<::rkyv::util::AlignedVec, 
     catch_unwind(AssertUnwindSafe(|| {
         ::rkyv::to_bytes::<::rkyv::rancor::Panic>(value)
     }))
+    .ok()
     .map(|Ok(bytes)| bytes)
-    .map_err(|_| CodecErr)
+    // rkyv does not notice that several long texts are too large together.
+    .filter(|bytes| bytes.len() <= i32::MAX as usize)
+    .ok_or(CodecErr)
 }
 
 /// Compares one declared field after checking its position in the declaration.
