@@ -52,21 +52,17 @@ where
     }
 
     fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
+        Ok(Self::input_bytes(value)?.into())
+    }
+
+    fn input_bytes(
+        value: &Self::Input,
+    ) -> Result<impl AsRef<[u8]> + Into<Self::Bytes<'_>> + '_, CodecErr> {
         const {
             assert_storable::<Self>();
             frame::assert_nonzero_width::<T>();
         }
-
-        let mut output = match T::FIXED_WIDTH {
-            Some(width) => Vec::with_capacity(value.len() * width),
-            None => Vec::with_capacity(value.len() * 2),
-        };
-
-        for element in value {
-            frame::push::<T>(element.as_input(), &mut output)?;
-        }
-
-        Ok(output)
+        frame::encode_slice(value)
     }
 
     fn view(bytes: &[u8]) -> Self::View<'_> {
@@ -96,7 +92,7 @@ where
     Self: ::rkyv::Archive<Archived = ::rkyv::vec::ArchivedVec<::rkyv::Archived<T>>>,
 {
     fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
-        if frame::holds_bytes::<T>() {
+        if T::BYTE_SLICE.is_some() {
             return left.cmp(right);
         }
 

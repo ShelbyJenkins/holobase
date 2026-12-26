@@ -22,6 +22,7 @@
 //! keeps both comparators, and why the two must agree.
 
 use super::*;
+use std::borrow::Cow;
 
 /// Writes a length that is read back by [`read_length`].
 ///
@@ -51,7 +52,7 @@ fn read_length(bytes: &[u8]) -> (usize, usize) {
 
 /// Appends one element's root encoding, prefixed when its type needs it.
 pub(super) fn push<T: Storable>(value: &T::Input, output: &mut Vec<u8>) -> Result<(), CodecErr> {
-    let bytes = T::bytes(value)?;
+    let bytes = T::input_bytes(value)?;
     let bytes = bytes.as_ref();
 
     match T::FIXED_WIDTH {
@@ -105,9 +106,16 @@ impl<'a> Frame<'a> {
     }
 }
 
-/// Whether the elements are bytes. A frame of them is ordered as it is stored.
-pub(super) fn holds_bytes<T: Storable>() -> bool {
-    core::any::TypeId::of::<T>() == core::any::TypeId::of::<u8>()
+pub fn encode_slice<T: Storable>(values: &[T]) -> Result<Cow<'_, [u8]>, CodecErr> {
+    if let Some(as_bytes) = T::BYTE_SLICE {
+        return Ok(Cow::Borrowed(as_bytes(values)));
+    }
+
+    let mut output = Vec::with_capacity(T::FIXED_WIDTH.unwrap_or(2) * values.len());
+    for element in values {
+        push::<T>(element.as_input(), &mut output)?;
+    }
+    Ok(Cow::Owned(output))
 }
 
 /// Compares the next element of each frame through the element's own order.
@@ -216,7 +224,11 @@ mod tests {
     /// A sequence of fixed-width elements is its elements and nothing else.
     #[test]
     fn byte_sequences_encode_to_exactly_their_bytes() {
-        let value = vec![9u8, 8, 7, 0, 255];
+        let value = [9u8, 8, 7, 0, 255];
+        let array = <[u8; 5]>::input_bytes(&value).unwrap();
+        let vector = Vec::<u8>::input_bytes(&value).unwrap();
+        assert!(core::ptr::eq(array.as_ref(), value.as_slice()));
+        assert!(core::ptr::eq(vector.as_ref(), value.as_slice()));
         assert_eq!(<Vec<u8> as Storable>::bytes(&value).unwrap(), value);
         assert!(<Vec<u8> as Storable>::bytes(&[]).unwrap().is_empty());
 

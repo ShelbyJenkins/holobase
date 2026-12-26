@@ -21,11 +21,16 @@
 use super::*;
 
 macro_rules! native_scalar_storage {
+    (@byte_slice u8) => {
+        const BYTE_SLICE: Option<fn(&[Self]) -> &[u8]> = Some(|bytes| bytes);
+    };
+    (@byte_slice $other:ident) => {};
     ($(($type:ident, $compare:expr, $archived_compare:expr)),* $(,)?) => {
         $(
             impl Sealed for $type {}
 
             impl Storable for $type {
+                native_scalar_storage!(@byte_slice $type);
                 const SCHEMA: &'static Schema = &Schema::Leaf(stringify!($type));
                 const FIXED_WIDTH: Option<usize> = Some(::core::mem::size_of::<$type>());
                 type Input = $type;

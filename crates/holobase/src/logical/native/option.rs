@@ -72,7 +72,7 @@ where
         match value {
             Some(value) => {
                 output.push(SOME);
-                output.extend_from_slice(T::bytes(value.as_input())?.as_ref());
+                output.extend_from_slice(T::input_bytes(value.as_input())?.as_ref());
             }
             None => {
                 output.push(NONE);

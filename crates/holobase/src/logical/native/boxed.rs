@@ -47,6 +47,12 @@ where
         T::bytes(value)
     }
 
+    fn input_bytes(
+        value: &Self::Input,
+    ) -> Result<impl AsRef<[u8]> + Into<Self::Bytes<'_>> + '_, CodecErr> {
+        T::input_bytes(value)
+    }
+
     fn view(bytes: &[u8]) -> Self::View<'_> {
         T::view(bytes)
     }

@@ -81,6 +81,18 @@ pub trait Storable: crate::__private::RkyvAdmitted + Sealed + 'static {
 
     fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr>;
 
+    /// The same encoding as `bytes`, borrowing the input when ownership is unnecessary.
+    #[doc(hidden)]
+    fn input_bytes(
+        value: &Self::Input,
+    ) -> Result<impl AsRef<[u8]> + Into<Self::Bytes<'_>> + '_, CodecErr> {
+        Self::bytes(value)
+    }
+
+    /// Only `u8` can lend a slice as the complete frame in bytewise key order.
+    #[doc(hidden)]
+    const BYTE_SLICE: Option<AsByteSlice<Self>> = None;
+
     /// Panics on malformed bytes, like everything that reads them. The view of a record
     /// checks a field only when it is read.
     fn view(bytes: &[u8]) -> Self::View<'_>;
@@ -97,3 +109,5 @@ pub trait Storable: crate::__private::RkyvAdmitted + Sealed + 'static {
         value
     }
 }
+
+type AsByteSlice<T> = fn(&[T]) -> &[u8];

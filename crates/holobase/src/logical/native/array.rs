@@ -51,16 +51,16 @@ where
     }
 
     fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
+        Ok(Self::input_bytes(value)?.into())
+    }
+
+    fn input_bytes(
+        value: &Self::Input,
+    ) -> Result<impl AsRef<[u8]> + Into<Self::Bytes<'_>> + '_, CodecErr> {
         const {
             assert_storable::<Self>();
         }
-
-        let mut output = Vec::with_capacity(T::FIXED_WIDTH.unwrap_or(2) * N);
-        for element in value {
-            frame::push::<T>(element.as_input(), &mut output)?;
-        }
-
-        Ok(output)
+        frame::encode_slice(value)
     }
 
     fn view(bytes: &[u8]) -> Self::View<'_> {
@@ -89,7 +89,7 @@ where
     Self: ::rkyv::Archive<Archived = [::rkyv::Archived<T>; N]>,
 {
     fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
-        if frame::holds_bytes::<T>() {
+        if T::BYTE_SLICE.is_some() {
             return left.cmp(right);
         }
 

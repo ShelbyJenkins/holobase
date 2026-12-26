@@ -405,6 +405,15 @@ fn expand_newtype(input: &DeriveInput, runtime: &TokenStream2) -> Result<TokenSt
                 #storable::bytes(#storable::as_input(&value.#member))
             }
 
+            fn input_bytes(
+                value: &Self::Input,
+            ) -> ::core::result::Result<
+                impl ::core::convert::AsRef<[u8]> + ::core::convert::Into<Self::Bytes<'_>> + '_,
+                #runtime::logical::CodecErr,
+            > {
+                #storable::input_bytes(#storable::as_input(&value.#member))
+            }
+
             fn view(bytes: &[u8]) -> Self {
                 Self { #member: #storable::to_owned(#storable::view(bytes)) }
             }

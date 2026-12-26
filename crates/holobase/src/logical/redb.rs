@@ -15,8 +15,8 @@ pub(crate) struct ValueBytes<S: Storable + ?Sized, I: SchemaIdentity<S>>(
 );
 
 impl<S: Storable + ?Sized, I: SchemaIdentity<S>> ValueBytes<S, I> {
-    pub(crate) fn encode<'a>(value: &'a S::Input) -> Result<S::Bytes<'a>, CodecErr> {
-        let bytes = S::bytes(value)?;
+    pub(crate) fn encode(value: &S::Input) -> Result<impl AsRef<[u8]> + '_, CodecErr> {
+        let bytes = S::input_bytes(value)?;
         if let Some(width) = S::FIXED_WIDTH {
             assert_eq!(
                 bytes.as_ref().len(),

@@ -69,11 +69,11 @@ where
         match value {
             Ok(value) => {
                 output.push(OK);
-                output.extend_from_slice(T::bytes(value.as_input())?.as_ref());
+                output.extend_from_slice(T::input_bytes(value.as_input())?.as_ref());
             }
             Err(value) => {
                 output.push(ERR);
-                output.extend_from_slice(E::bytes(value.as_input())?.as_ref());
+                output.extend_from_slice(E::input_bytes(value.as_input())?.as_ref());
             }
         }
 
