@@ -61,6 +61,20 @@ h3 {
     text-wrap: balance;
 }
 
+.hook {
+    font-size: clamp(23px, 2.2cqi, 28px);
+    line-height: 1.2;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+}
+
+.hook code {
+    font-size: 0.86em;
+    line-height: 1;
+    font-weight: 500;
+}
+
 ul {
     padding: 0;
     list-style: none;
@@ -490,13 +504,6 @@ td:last-child {
     padding: 20px clamp(12px, 2cqi, 24px);
     columns: 2 420px;
     column-gap: 48px;
-}
-
-.prompt span {
-    display: inline-block;
-    margin: 4px 0;
-    padding: 2px 6px;
-    border: 2px dashed var(--ink);
 }
 
 /* The guide */

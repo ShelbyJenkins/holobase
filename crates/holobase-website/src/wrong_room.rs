@@ -13,10 +13,21 @@ pub fn WrongRoom() -> Element {
     rsx! {
         section { class: "part first-part grid",
             h1 { class: "all", "Make Redb a DB." }
-            p { class: "right",
-                "holobase is a typed database layer for Rust. Your structs and their indexes live in one file, on top of redb, a key-value store. No server and "
-                a { href: "#not-here", "no SQL" }
-                "."
+            div { class: "right stack",
+                p { class: "hook",
+                    "Gets a record "
+                    a { href: "#inspection", "1.4 to 20 times faster" }
+                    " than SQLite."
+                    br {}
+                    "No C dependency."
+                    br {}
+                    code { "cargo add holobase" }
+                }
+                p {
+                    "holobase is a typed database layer for Rust. Your structs and their indexes live in one file, on top of redb, a key-value store. No server and "
+                    a { href: "#not-here", "no SQL" }
+                    "."
+                }
             }
             div { class: "left tall",
                 Picture { scene }

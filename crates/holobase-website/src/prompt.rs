@@ -2,15 +2,11 @@ use dioxus::prelude::*;
 
 #[component]
 pub fn Prompt() -> Element {
-    // The prompt before and after the line that is still missing.
-    const BEFORE: &str = r#"Add holobase, a typed database layer on top of redb, to this Rust project.
+    const PROMPT: &str = r#"Add holobase, a typed database layer on top of redb, to this Rust project.
 
 1. Find out what the project stores and how. If it already has a database, stop and ask me.
 2. Show me the structs, keys and indexes you plan. Wait for my yes.
-3. Add the dependency. It needs Rust 1.92 or newer:
-"#;
-    const MISSING: &str = "[THIS LINE FOLLOWS WHEN THE REPOSITORY IS PUBLIC]";
-    const AFTER: &str = r#"
+3. Run `cargo add holobase`. It needs Rust 1.92 or newer.
 4. Declare everything like this:
 
 use holobase::{
@@ -95,11 +91,7 @@ if let Some((id, book)) = found {
                     button { r#type: "button", onclick: copy, "{button}" }
                 }
             }
-            pre { class: "prompt",
-                "{BEFORE}"
-                span { "{MISSING}" }
-                "{AFTER}"
-            }
+            pre { class: "prompt", "{PROMPT}" }
         }
     }
 }
