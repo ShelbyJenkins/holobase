@@ -6,10 +6,7 @@
 #![allow(dead_code)]
 
 use super::new_path;
-use core::{
-    fmt::Debug,
-    ops::{Bound, RangeBounds},
-};
+use core::ops::{Bound, RangeBounds};
 use holobase::{
     database, holobase,
     logical::{RecordRow, TableErr, Transaction},
@@ -105,7 +102,7 @@ fn check<Tx: Transaction>(humans: &HumansReader<1, Tx>, model: &Model) {
     for number in 0..60 {
         let key = number.to_string();
         let human = humans.get(&key).unwrap();
-        assert!(human.map(|human| human.to_owned().unwrap()) == model.get(&key).cloned());
+        assert!(human.map(|human| human.to_owned()) == model.get(&key).cloned());
 
         let email = format!("{number}@x");
         let found = humans.email().get_owned(&email).unwrap();
@@ -157,15 +154,15 @@ fn ordered_by<V: Ord + ?Sized>(
 }
 
 /// Reads the same rows forward and backward.
-fn check_rows<'t, E: Debug, Rows: DoubleEndedIterator<Item = Result<Row<'t>, E>>>(
+fn check_rows<'t, Rows: DoubleEndedIterator<Item = Result<Row<'t>, TableErr>>>(
     read: impl Fn() -> Rows,
     mut expected: Vec<String>,
     model: &Model,
 ) {
-    let key = |row: Result<Row<'t>, E>| {
+    let key = |row: Result<Row<'t>, TableErr>| {
         let (key, human) = row.unwrap();
-        let key = key.to_owned().unwrap();
-        assert!(human.to_owned().unwrap() == model[&key]);
+        let key = key.to_owned();
+        assert!(human.to_owned() == model[&key]);
 
         key
     };
@@ -248,14 +245,8 @@ fn all_key_fields_participate_in_inserts_and_replacements() {
 
     let places = database.read().unwrap().places;
     assert_eq!(places.len().unwrap(), 2);
-    assert_eq!(
-        places.get(&first).unwrap().unwrap().to_owned().unwrap(),
-        first
-    );
-    assert_eq!(
-        places.get(&other).unwrap().unwrap().to_owned().unwrap(),
-        other
-    );
+    assert_eq!(places.get(&first).unwrap().unwrap().to_owned(), first);
+    assert_eq!(places.get(&other).unwrap().unwrap().to_owned(), other);
 
     // The random writes only go to a table with indexes.
     database

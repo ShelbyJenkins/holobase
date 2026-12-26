@@ -25,6 +25,7 @@ impl Storable for String {
     type Owned = String;
     type View<'a> = &'a str;
     type Bytes<'a> = &'a str;
+    type FieldView<'a> = &'a str;
 
     fn as_input(&self) -> &Self::Input {
         self.as_str()
@@ -34,13 +35,16 @@ impl Storable for String {
         Ok(value)
     }
 
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
-        ::core::str::from_utf8(bytes)
-            .map_err(|error| CodecErr::new(CodecPhase::View, error.to_string()))
+    fn view(bytes: &[u8]) -> Self::View<'_> {
+        ::core::str::from_utf8(bytes).unwrap_or_else(|error| Damaged::panic(error))
     }
 
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
-        Ok(view.to_owned())
+    fn to_owned(view: Self::View<'_>) -> Self::Owned {
+        view.to_owned()
+    }
+
+    fn view_field(field: &::rkyv::Archived<Self>) -> Self::FieldView<'_> {
+        field.as_str()
     }
 }
 
@@ -66,8 +70,8 @@ impl Orderable for String {
 
     #[inline(always)]
     fn cmp_key_part(
-        left: &KeyPart<'_, ::rkyv::Archived<Self>>,
-        right: &KeyPart<'_, ::rkyv::Archived<Self>>,
+        left: &StoredPart<'_, ::rkyv::Archived<Self>>,
+        right: &StoredPart<'_, ::rkyv::Archived<Self>>,
     ) -> core::cmp::Ordering {
         left.text().cmp(right.text())
     }

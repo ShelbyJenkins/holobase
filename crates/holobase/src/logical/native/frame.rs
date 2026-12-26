@@ -14,8 +14,8 @@
 //! This is what keeps rkyv off the container root path. A framed container is
 //! read by walking byte ranges with checked slicing and handing each range to
 //! the element's own codec, so comparison touches only the elements it reaches
-//! before the order is decided, and malformed bytes surface as a codec error
-//! rather than as unchecked archived access.
+//! before the order is decided, and malformed bytes panic rather than surface
+//! as unchecked archived access.
 //!
 //! Elements remain rkyv-archived when a container is a *field* rather than a
 //! column: the frame is the root encoding only. That is why every container
@@ -40,19 +40,12 @@ fn write_length(value: usize, output: &mut Vec<u8>) {
 }
 
 /// Reads a length, returning it with the bytes it consumed.
-fn read_length(bytes: &[u8]) -> Result<(usize, usize), CodecErr> {
-    let malformed = || CodecErr::new(CodecPhase::View, "frame length is truncated".to_owned());
-
-    match *bytes.first().ok_or_else(malformed)? {
-        marker @ 0..=253 => Ok((marker as usize, 1)),
-        254 => {
-            let field = bytes.get(1..3).ok_or_else(malformed)?;
-            Ok((u16::from_le_bytes(field.try_into().unwrap()) as usize, 3))
-        }
-        _ => {
-            let field = bytes.get(1..5).ok_or_else(malformed)?;
-            Ok((u32::from_le_bytes(field.try_into().unwrap()) as usize, 5))
-        }
+fn read_length(bytes: &[u8]) -> (usize, usize) {
+    match *bytes {
+        [length @ 0..=253, ..] => (length as usize, 1),
+        [254, a, b, ..] => (u16::from_le_bytes([a, b]) as usize, 3),
+        [255, a, b, c, d, ..] => (u32::from_le_bytes([a, b, c, d]) as usize, 5),
+        _ => Damaged::panic("a length is cut off"),
     }
 }
 
@@ -62,16 +55,7 @@ pub(super) fn push<T: Storable>(value: &T::Input, output: &mut Vec<u8>) -> Resul
     let bytes = bytes.as_ref();
 
     match T::FIXED_WIDTH {
-        Some(width) if bytes.len() != width => {
-            return Err(CodecErr::new(
-                CodecPhase::Bytes,
-                format!(
-                    "element encoded {} bytes against its fixed width {width}",
-                    bytes.len(),
-                ),
-            ));
-        }
-        Some(_) => {}
+        Some(width) => assert_eq!(bytes.len(), width, "an element must have its type's width"),
         None => write_length(bytes.len(), output),
     }
 
@@ -94,42 +78,29 @@ impl<'a> Frame<'a> {
     }
 
     /// Takes the next element's bytes without decoding them.
-    pub(super) fn take<T: Storable>(&mut self) -> Result<&'a [u8], CodecErr> {
+    pub(super) fn take<T: Storable>(&mut self) -> &'a [u8] {
         let (offset, width) = match T::FIXED_WIDTH {
             Some(width) => (0, width),
             None => {
-                let (width, consumed) = read_length(self.remaining)?;
+                let (width, consumed) = read_length(self.remaining);
                 (consumed, width)
             }
         };
 
         let end = offset + width;
-        let element = self.remaining.get(offset..end).ok_or_else(|| {
-            CodecErr::new(
-                CodecPhase::View,
-                format!(
-                    "frame element of {width} bytes runs past its {} remaining",
-                    self.remaining.len().saturating_sub(offset),
-                ),
-            )
-        })?;
+        let element = self
+            .remaining
+            .get(offset..end)
+            .unwrap_or_else(|| Damaged::panic("an element is cut off"));
 
         self.remaining = &self.remaining[end..];
-        Ok(element)
+        element
     }
 
     /// Rejects trailing bytes no element claimed.
-    pub(super) fn finish(self) -> Result<(), CodecErr> {
-        if self.remaining.is_empty() {
-            Ok(())
-        } else {
-            Err(CodecErr::new(
-                CodecPhase::View,
-                format!(
-                    "frame has {} unclaimed trailing bytes",
-                    self.remaining.len()
-                ),
-            ))
+    pub(super) fn finish(self) {
+        if !self.is_empty() {
+            Damaged::panic("bytes follow the last element");
         }
     }
 }
@@ -147,11 +118,7 @@ pub(super) fn cmp_next<T: Orderable>(
     left: &mut Frame<'_>,
     right: &mut Frame<'_>,
 ) -> core::cmp::Ordering {
-    let raise = |error: CodecErr| CodecErr::raise(error.message);
-    let left = left.take::<T>().unwrap_or_else(raise);
-    let right = right.take::<T>().unwrap_or_else(raise);
-
-    T::cmp_key(left, right)
+    T::cmp_key(left.take::<T>(), right.take::<T>())
 }
 
 /// Rejects an element type that occupies no bytes.
@@ -170,45 +137,27 @@ pub(super) const fn assert_nonzero_width<T: Storable>() {
     );
 }
 
-/// Checks that a frame holds exactly the elements a homogeneous container
-/// claims, without decoding any of them.
-pub(super) fn validate_sequence<T: Storable>(bytes: &[u8]) -> Result<(), CodecErr> {
-    const { assert_nonzero_width::<T>() };
-
-    let mut frame = Frame::new(bytes);
-    while !frame.is_empty() {
-        frame.take::<T>()?;
-    }
-
-    Ok(())
-}
-
-/// Counts a homogeneous frame's elements.
-pub(super) fn sequence_len<T: Storable>(bytes: &[u8]) -> Result<usize, CodecErr> {
+/// Counts a homogeneous frame's elements without decoding any of them. Panics if
+/// the last one is cut off.
+pub(super) fn sequence_len<T: Storable>(bytes: &[u8]) -> usize {
     const { assert_nonzero_width::<T>() };
 
     if let Some(width) = T::FIXED_WIDTH {
-        if bytes.len() % width != 0 {
-            return Err(CodecErr::new(
-                CodecPhase::View,
-                format!(
-                    "sequence of {} bytes is not a whole number of {width}-byte elements",
-                    bytes.len(),
-                ),
-            ));
+        if !bytes.len().is_multiple_of(width) {
+            Damaged::panic("an element is cut off");
         }
 
-        return Ok(bytes.len() / width);
+        return bytes.len() / width;
     }
 
     let mut frame = Frame::new(bytes);
     let mut count = 0;
     while !frame.is_empty() {
-        frame.take::<T>()?;
+        frame.take::<T>();
         count += 1;
     }
 
-    Ok(count)
+    count
 }
 
 #[cfg(test)]
@@ -218,11 +167,11 @@ mod tests {
     //! layout.
 
     use super::*;
+    use std::panic::catch_unwind;
 
     fn roundtrip<T: Storable<Owned = T> + PartialEq + core::fmt::Debug>(value: T) {
         let bytes = T::bytes(value.as_input()).unwrap();
-        let view = T::view(bytes.as_ref()).unwrap();
-        assert_eq!(T::to_owned(view).unwrap(), value);
+        assert_eq!(T::to_owned(T::view(bytes.as_ref())), value);
 
         if let Some(width) = T::FIXED_WIDTH {
             assert_eq!(
@@ -280,25 +229,26 @@ mod tests {
 
     #[test]
     fn malformed_frames_are_rejected_rather_than_read() {
-        assert!(<Vec<u32> as Storable>::view(&[0, 0, 0]).is_err());
-        assert!(<[u8; 4] as Storable>::view(&[0, 0, 0]).is_err());
-        assert!(<[u8; 4] as Storable>::view(&[0, 0, 0, 0, 0]).is_err());
-        assert!(<Option<u64> as Storable>::view(&[]).is_err());
-        assert!(<Option<u64> as Storable>::view(&[2, 0, 0, 0, 0, 0, 0, 0, 0]).is_err());
-        assert!(<Option<String> as Storable>::view(&[0, b'a']).is_err());
-        assert!(<Vec<String> as Storable>::view(&[9, b'a']).is_err());
-        assert!(<u16 as Storable>::view(&[1, 0, 0]).is_err());
-        assert!(<core::num::NonZeroU16 as Storable>::view(&[1, 0, 0]).is_err());
+        fn is_rejected<T: Storable>(bytes: &[u8]) -> bool {
+            catch_unwind(|| T::view(bytes)).is_err()
+        }
+
+        assert!(is_rejected::<Vec<u32>>(&[0, 0, 0]));
+        assert!(is_rejected::<[u8; 4]>(&[0, 0, 0]));
+        assert!(is_rejected::<[u8; 4]>(&[0, 0, 0, 0, 0]));
+        assert!(is_rejected::<Option<u64>>(&[]));
+        assert!(is_rejected::<Option<u64>>(&[2, 0, 0, 0, 0, 0, 0, 0, 0]));
+        assert!(is_rejected::<Option<String>>(&[0, b'a']));
+        assert!(is_rejected::<Vec<String>>(&[9, b'a']));
+        assert!(is_rejected::<u16>(&[1, 0, 0]));
+        assert!(is_rejected::<core::num::NonZeroU16>(&[1, 0, 0]));
     }
 
     #[test]
     fn a_comparison_checks_only_what_it_reads() {
         // These keys end after their text, without a number.
-        let compare = |left, right| CodecErr::catch(|| <(String, u64)>::cmp_key(left, right));
+        let compare = |left, right| catch_unwind(|| <(String, u64)>::cmp_key(left, right));
         assert!(compare(&[1, b'a'], &[1, b'b']).unwrap().is_lt());
-        assert_eq!(
-            compare(&[1, b'a'], &[1, b'a']).unwrap_err().message,
-            "frame element of 8 bytes runs past its 0 remaining"
-        );
+        assert!(compare(&[1, b'a'], &[1, b'a']).is_err());
     }
 }

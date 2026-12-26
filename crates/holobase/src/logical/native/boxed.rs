@@ -37,6 +37,7 @@ where
     type Owned = Box<T::Owned>;
     type View<'a> = T::View<'a>;
     type Bytes<'a> = T::Bytes<'a>;
+    type FieldView<'a> = T::FieldView<'a>;
 
     fn as_input(&self) -> &Self::Input {
         (**self).as_input()
@@ -46,12 +47,16 @@ where
         T::bytes(value)
     }
 
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
+    fn view(bytes: &[u8]) -> Self::View<'_> {
         T::view(bytes)
     }
 
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
-        T::to_owned(view).map(Box::new)
+    fn to_owned(view: Self::View<'_>) -> Self::Owned {
+        Box::new(T::to_owned(view))
+    }
+
+    fn view_field(field: &::rkyv::Archived<Self>) -> Self::FieldView<'_> {
+        T::view_field(field.as_ref())
     }
 }
 

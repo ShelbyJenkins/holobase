@@ -19,29 +19,13 @@ use super::*;
 const NONE: u8 = 0;
 const SOME: u8 = 1;
 
-/// Splits a stored option into its tag and its payload bytes.
-fn split<T: Storable>(bytes: &[u8]) -> Result<(bool, &[u8]), CodecErr> {
-    let padding = T::FIXED_WIDTH.unwrap_or(0);
-
+/// Splits the tag off a stored option and returns the bytes of its value.
+fn split<T: Storable>(bytes: &[u8]) -> Option<&[u8]> {
     match bytes.split_first() {
         // The tag of a `Some` can be damaged, and then its value follows.
-        Some((&NONE, rest)) if rest.len() != padding => Err(CodecErr::new(
-            CodecPhase::View,
-            format!(
-                "a `None` is followed by {} bytes instead of {padding}",
-                rest.len(),
-            ),
-        )),
-        Some((&NONE, rest)) => Ok((false, rest)),
-        Some((&SOME, rest)) => Ok((true, rest)),
-        Some((tag, _)) => Err(CodecErr::new(
-            CodecPhase::View,
-            format!("invalid option tag byte: {tag}"),
-        )),
-        None => Err(CodecErr::new(
-            CodecPhase::View,
-            "option is missing its tag byte".to_owned(),
-        )),
+        Some((&NONE, rest)) if rest.len() == T::FIXED_WIDTH.unwrap_or(0) => None,
+        Some((&SOME, rest)) => Some(rest),
+        _ => Damaged::panic("invalid option"),
     }
 }
 
@@ -69,6 +53,7 @@ where
     type Owned = Option<T::Owned>;
     type View<'a> = &'a [u8];
     type Bytes<'a> = Vec<u8>;
+    type FieldView<'a> = Option<T::FieldView<'a>>;
 
     fn as_input(&self) -> &Self::Input {
         self
@@ -95,19 +80,18 @@ where
         Ok(output)
     }
 
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
-        split::<T>(bytes)?;
+    fn view(bytes: &[u8]) -> Self::View<'_> {
+        split::<T>(bytes);
 
-        Ok(bytes)
+        bytes
     }
 
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
-        let (is_some, payload) = split::<T>(view)?;
-        if !is_some {
-            return Ok(None);
-        }
+    fn to_owned(view: Self::View<'_>) -> Self::Owned {
+        split::<T>(view).map(|value| T::to_owned(T::view(value)))
+    }
 
-        T::to_owned(T::view(payload)?).map(Some)
+    fn view_field(field: &::rkyv::Archived<Self>) -> Self::FieldView<'_> {
+        field.as_ref().map(T::view_field)
     }
 }
 
@@ -120,15 +104,11 @@ where
     }
 
     fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
-        let raise = |error: CodecErr| CodecErr::raise(error.message);
-        let (left_is_some, left_payload) = split::<T>(left).unwrap_or_else(raise);
-        let (right_is_some, right_payload) = split::<T>(right).unwrap_or_else(raise);
-
-        match (left_is_some, right_is_some) {
-            (false, false) => core::cmp::Ordering::Equal,
-            (false, true) => core::cmp::Ordering::Less,
-            (true, false) => core::cmp::Ordering::Greater,
-            (true, true) => T::cmp_key(left_payload, right_payload),
+        match (split::<T>(left), split::<T>(right)) {
+            (None, None) => core::cmp::Ordering::Equal,
+            (None, Some(_)) => core::cmp::Ordering::Less,
+            (Some(_), None) => core::cmp::Ordering::Greater,
+            (Some(left), Some(right)) => T::cmp_key(left, right),
         }
     }
 
@@ -146,8 +126,8 @@ where
 
     #[inline(always)]
     fn cmp_key_part(
-        left: &KeyPart<'_, ::rkyv::Archived<Self>>,
-        right: &KeyPart<'_, ::rkyv::Archived<Self>>,
+        left: &StoredPart<'_, ::rkyv::Archived<Self>>,
+        right: &StoredPart<'_, ::rkyv::Archived<Self>>,
     ) -> core::cmp::Ordering {
         // rkyv writes the same tag byte, then the value.
         match (left.part::<u8>(0).bytes(), right.part::<u8>(0).bytes()) {
@@ -155,7 +135,7 @@ where
             ([NONE], [SOME]) => core::cmp::Ordering::Less,
             ([SOME], [NONE]) => core::cmp::Ordering::Greater,
             ([SOME], [SOME]) => T::cmp_key_part(&left.part(1), &right.part(1)),
-            _ => CodecErr::raise("invalid option tag"),
+            _ => Damaged::panic("invalid option"),
         }
     }
 }

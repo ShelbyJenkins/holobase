@@ -12,7 +12,7 @@
 //! Structural roots omit their Rust type name from their [schema id](crate::schema). Newtype roots
 //! have the schema id and the bytes of the inner root.
 
-use super::*;
+use super::{__private::Damaged, *};
 
 /// How one table-column root is stored, read, and reconstructed.
 ///
@@ -49,6 +49,10 @@ pub trait Storable: crate::__private::RkyvAdmitted + Sealed + 'static {
     type Bytes<'a>: AsRef<[u8]> + 'a
     where
         Self: 'a;
+    /// What the view of a record returns for a field of this type: a plain value such as
+    /// `u64` or `&str`, or a reference to rkyv's type for a list, array, record or enum.
+    /// A `Box` returns what is inside it. A newtype is returned as itself, which copies it.
+    type FieldView<'a>;
 
     /// This type's composable logical schema.
     ///
@@ -75,31 +79,19 @@ pub trait Storable: crate::__private::RkyvAdmitted + Sealed + 'static {
 
     fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr>;
 
-    #[track_caller]
-    fn bytes_or_panic(value: &Self::Input) -> Self::Bytes<'_> {
-        match Self::bytes(value) {
-            Ok(bytes) => bytes,
-            Err(error) => panic!("{error}"),
-        }
-    }
+    /// Panics on malformed bytes, like everything that reads them. The view of a record
+    /// checks a field only when it is read.
+    fn view(bytes: &[u8]) -> Self::View<'_>;
 
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr>;
+    fn to_owned(view: Self::View<'_>) -> Self::Owned;
 
-    #[track_caller]
-    fn view_or_panic(bytes: &[u8]) -> Self::View<'_> {
-        match Self::view(bytes) {
-            Ok(view) => view,
-            Err(error) => panic!("{error}"),
-        }
-    }
+    fn view_field(field: &::rkyv::Archived<Self>) -> Self::FieldView<'_>;
 
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr>;
+    /// Rebuilds a value from a reference to rkyv's type, such as a list in a record or
+    /// an element of the list.
+    fn from_archived(archived: &::rkyv::Archived<Self>) -> Self {
+        let Ok(value) = ::rkyv::deserialize::<Self, Damaged>(archived);
 
-    #[track_caller]
-    fn to_owned_or_panic(view: Self::View<'_>) -> Self::Owned {
-        match Self::to_owned(view) {
-            Ok(owned) => owned,
-            Err(error) => panic!("{error}"),
-        }
+        value
     }
 }

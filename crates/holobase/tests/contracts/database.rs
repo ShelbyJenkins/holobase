@@ -12,7 +12,11 @@ use holobase::{
     logical::{DatabaseErr, TableErr},
 };
 use redb::{MultimapTableHandle, ReadableDatabase, TableDefinition, TableHandle};
-use std::{fs, path::Path};
+use std::{
+    fs,
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::Path,
+};
 
 #[holobase]
 #[derive(Debug, PartialEq)]
@@ -58,6 +62,7 @@ macro_rules! declare {
 declare!(plain, u64, Human, pub Humans, 1);
 declare!(indexed, u64, Human, pub Humans, 1, indexes(unique email, many created));
 declare!(unique_created, u64, Human, pub Humans, 1, indexes(unique created));
+declare!(created_first, u64, Human, pub Humans, 1, indexes(many created, unique email));
 declare!(nonzero_key, NonZeroU64, Human, pub Humans, 1);
 declare!(with_name, u64, HumanWithName, pub Humans, 1);
 
@@ -75,6 +80,17 @@ fn damage(path: &Path, stored: &[u8], damaged: u8) {
     while let Some(at) = file.windows(stored.len()).position(|bytes| bytes == stored) {
         file[at..at + stored.len()].fill(damaged);
     }
+    fs::write(path, file).unwrap();
+}
+
+fn panics<R>(call: impl FnOnce() -> R) -> bool {
+    catch_unwind(AssertUnwindSafe(call)).is_err()
+}
+
+/// Sets redb's flag for a file that a crash left open.
+fn crash(path: &Path) {
+    let mut file = fs::read(path).unwrap();
+    file[9] |= 2;
     fs::write(path, file).unwrap();
 }
 
@@ -217,7 +233,32 @@ fn reconcile_gives_a_file_the_declared_indexes() {
 }
 
 #[test]
-fn damaged_values_are_errors_and_stop_the_commit() {
+fn the_check_finds_damage_that_opening_does_not() {
+    let path = new_path("checked.redb");
+    let check = || plain::AppDatabase::check_integrity(&path);
+    assert!(matches!(check(), Err(DatabaseErr::FileMissing)));
+    let database = plain::AppDatabase::create_new(&path).unwrap();
+    database
+        .write(|tx| tx.humans.insert(&1, &Human::new(1, "damaged@x")))
+        .unwrap();
+    assert!(matches!(check(), Err(DatabaseErr::AlreadyOpen)));
+    drop(database);
+
+    let file = fs::read(&path).unwrap();
+    check().unwrap();
+    assert!(fs::read(&path).unwrap() == file);
+    crash(&path);
+    check().unwrap();
+
+    damage(&path, b"damaged@x", b'x');
+    assert!(plain::AppDatabase::open_existing(&path).is_ok());
+    assert!(matches!(check(), Err(DatabaseErr::FileDamaged { .. })));
+    crash(&path);
+    assert!(matches!(check(), Err(DatabaseErr::FileDamaged { .. })));
+}
+
+#[test]
+fn damage_panics_and_never_stores_half_a_write() {
     let path = new_path("damaged.redb");
     let [first, second] = [1, 0x1122_3344_5566_7788].map(|key| NonZeroU64::new(key).unwrap());
     let database = nonzero_key::AppDatabase::create_new(&path).unwrap();
@@ -229,21 +270,18 @@ fn damaged_values_are_errors_and_stop_the_commit() {
     damage(&path, b"damaged@x", 0xFF);
     let database = nonzero_key::AppDatabase::open_existing(&path).unwrap();
     let humans = database.read().unwrap().humans;
-    assert!(humans.get(&first).unwrap().unwrap().view().is_err());
-    drop(humans);
+    assert!(panics(|| humans.get(&first).unwrap().unwrap().to_owned()));
     database
         .write(|tx| tx.humans.insert(&second, &Human::new(2, "b@x")))
         .unwrap();
-    drop(database);
+    drop((humans, database));
 
     // A key that is zero cannot be compared.
     damage(&path, &second.get().to_le_bytes(), 0);
     let database = nonzero_key::AppDatabase::open_existing(&path).unwrap();
-    let humans = database.read().unwrap().humans;
-    assert!(matches!(humans.get(&first), Err(TableErr::Codec(_))));
+    assert!(panics(|| database.write(|tx| tx.humans.remove(&first))));
     let written = database.write(|tx| {
-        let removed = tx.humans.remove(&first);
-        assert!(matches!(removed, Err(TableErr::Codec(_))));
+        assert!(panics(|| tx.humans.remove(&first)));
 
         Ok::<_, TableErr>(())
     });
@@ -251,4 +289,32 @@ fn damaged_values_are_errors_and_stop_the_commit() {
         written,
         Err(TableErr::Database(DatabaseErr::WriteFailed))
     ));
+    assert_eq!(database.read().unwrap().humans.len().unwrap(), 2);
+}
+
+#[test]
+fn only_the_field_that_is_read_is_checked() {
+    let path = new_path("damaged-field.redb");
+    let database = created_first::AppDatabase::create_new(&path).unwrap();
+    database
+        .write(|tx| tx.humans.insert(&1, &Human::new(1, "damaged@x")))
+        .unwrap();
+    drop(database);
+
+    damage(&path, b"damaged@x", 0xFF);
+    let database = created_first::AppDatabase::open_existing(&path).unwrap();
+    let humans = database.read().unwrap().humans;
+    let human = humans.get(&1).unwrap().unwrap();
+    assert_eq!(human.view().created(), 1);
+    assert!(panics(|| human.view().email()));
+    assert!(panics(|| human.to_owned()));
+
+    let written = database.write(|tx| {
+        assert!(panics(|| tx.humans.replace(&1, &Human::new(2, "b@x"))));
+        // The first index had changed when the second one read the damage.
+        assert_eq!(tx.humans.created().get_keys(&1).unwrap().count(), 0);
+
+        Ok::<_, TableErr>(())
+    });
+    assert!(written.is_err());
 }

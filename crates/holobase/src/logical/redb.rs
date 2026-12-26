@@ -9,7 +9,7 @@ use core::ops::{Bound, RangeBounds};
 /// `redb::Value` directly (foreign trait, bare type parameter — orphan rule;
 /// and redb already implements `Value` for the native types). It also keeps
 /// redb's infallible, eager `from_bytes` a no-op so that all real decoding
-/// happens in the logical layer, where errors have somewhere to go.
+/// happens in the logical layer.
 pub(crate) struct ValueBytes<S: Storable + ?Sized, I: SchemaIdentity<S>>(
     PhantomData<fn() -> (*const S, *const I)>,
 );
@@ -17,18 +17,12 @@ pub(crate) struct ValueBytes<S: Storable + ?Sized, I: SchemaIdentity<S>>(
 impl<S: Storable + ?Sized, I: SchemaIdentity<S>> ValueBytes<S, I> {
     pub(crate) fn encode<'a>(value: &'a S::Input) -> Result<S::Bytes<'a>, CodecErr> {
         let bytes = S::bytes(value)?;
-
-        if let Some(expected_width) = S::FIXED_WIDTH {
-            let actual_width = bytes.as_ref().len();
-            if actual_width != expected_width {
-                return Err(CodecErr::new(
-                    CodecPhase::Bytes,
-                    format!(
-                        "encoded byte length {actual_width} does not match fixed width \
-                         {expected_width}"
-                    ),
-                ));
-            }
+        if let Some(width) = S::FIXED_WIDTH {
+            assert_eq!(
+                bytes.as_ref().len(),
+                width,
+                "a value must have its type's width"
+            );
         }
 
         Ok(bytes)
@@ -68,13 +62,10 @@ impl<S: Orderable, I: SchemaIdentity<S>> ValueBytes<S, I> {
         let start = encode(keys.start_bound())?;
         let end = encode(keys.end_bound())?;
 
-        // redb compares the two ends.
-        CodecErr::catch(|| {
-            read((
-                start.as_ref().map(AsRef::as_ref),
-                end.as_ref().map(AsRef::as_ref),
-            ))
-        })
+        Ok(read((
+            start.as_ref().map(AsRef::as_ref),
+            end.as_ref().map(AsRef::as_ref),
+        )))
     }
 }
 
@@ -139,26 +130,15 @@ impl<'guard, S: Storable + ?Sized, I: SchemaIdentity<S>> StorableAccess<'guard, 
         Self { guard }
     }
 
-    /// Decodes a view borrowing this access.
-    pub fn view(&self) -> Result<S::View<'_>, CodecErr> {
-        S::view(CodecErr::catch(|| self.guard.value())?)
-    }
-
-    /// Decodes a view borrowing this access, panicking on malformed bytes.
-    #[track_caller]
-    pub fn view_or_panic(&self) -> S::View<'_> {
-        S::view_or_panic(self.guard.value())
-    }
-
-    /// Reconstructs an owned value from the guarded bytes.
-    pub fn to_owned(&self) -> Result<S::Owned, CodecErr> {
-        S::to_owned(self.view()?)
+    /// Decodes a view borrowing this access, panicking on malformed bytes it reads. The
+    /// view of a record has a function for each field, which checks only that field.
+    pub fn view(&self) -> S::View<'_> {
+        S::view(self.guard.value())
     }
 
     /// Reconstructs an owned value, panicking on malformed bytes.
-    #[track_caller]
-    pub fn to_owned_or_panic(&self) -> S::Owned {
-        S::to_owned_or_panic(self.view_or_panic())
+    pub fn to_owned(&self) -> S::Owned {
+        S::to_owned(self.view())
     }
 }
 
@@ -176,25 +156,14 @@ impl<'guard, S: Storable + ?Sized, I: SchemaIdentity<S>> KeyAccess<'guard, S, I>
         self.guard.value()
     }
 
-    /// Decodes a view borrowing this access.
-    pub fn view(&self) -> Result<S::View<'_>, CodecErr> {
-        S::view(CodecErr::catch(|| self.guard.value())?)
-    }
-
-    /// Decodes a view borrowing this access, panicking on malformed bytes.
-    #[track_caller]
-    pub fn view_or_panic(&self) -> S::View<'_> {
-        S::view_or_panic(self.guard.value())
-    }
-
-    /// Reconstructs an owned value from the guarded bytes.
-    pub fn to_owned(&self) -> Result<S::Owned, CodecErr> {
-        S::to_owned(self.view()?)
+    /// Decodes a view borrowing this access, panicking on malformed bytes it reads. The
+    /// view of a record has a function for each field, which checks only that field.
+    pub fn view(&self) -> S::View<'_> {
+        S::view(self.guard.value())
     }
 
     /// Reconstructs an owned value, panicking on malformed bytes.
-    #[track_caller]
-    pub fn to_owned_or_panic(&self) -> S::Owned {
-        S::to_owned_or_panic(self.view_or_panic())
+    pub fn to_owned(&self) -> S::Owned {
+        S::to_owned(self.view())
     }
 }

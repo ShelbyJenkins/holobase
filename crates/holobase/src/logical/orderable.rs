@@ -8,7 +8,7 @@
 //! redb reads comparison equality as identity, so a comparator that cannot
 //! separate two distinct values makes them one entry.
 
-use super::{__private::KeyPart, *};
+use super::{__private::StoredPart, *};
 
 /// How one root is compared, standalone and inside an archive.
 ///
@@ -34,16 +34,9 @@ pub trait Orderable: Storable {
     /// graph, every comparison re-checks fields the comparator never reads.
     ///
     /// The default keeps the validating read. A type made of others overrides this
-    /// to check only what the comparison reads. A malformed key leaves it through
-    /// `CodecErr::raise`, because redb gives a comparison no way to return an error.
+    /// to check only what the comparison reads.
     fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
-        Self::cmp_view(&Self::view_or_raise(left), &Self::view_or_raise(right))
-    }
-
-    /// Decodes a stored key inside a comparison.
-    #[doc(hidden)]
-    fn view_or_raise(key: &[u8]) -> Self::View<'_> {
-        Self::view(key).unwrap_or_else(|error| CodecErr::raise(error.message))
+        Self::cmp_view(&Self::view(left), &Self::view(right))
     }
 
     /// Compares two decoded standalone roots.
@@ -67,8 +60,8 @@ pub trait Orderable: Storable {
     /// and orders like [`cmp_archived`](Self::cmp_archived).
     #[doc(hidden)]
     fn cmp_key_part(
-        left: &KeyPart<'_, ::rkyv::Archived<Self>>,
-        right: &KeyPart<'_, ::rkyv::Archived<Self>>,
+        left: &StoredPart<'_, ::rkyv::Archived<Self>>,
+        right: &StoredPart<'_, ::rkyv::Archived<Self>>,
     ) -> core::cmp::Ordering {
         Self::cmp_archived(left.check(), right.check())
     }

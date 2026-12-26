@@ -32,6 +32,7 @@ macro_rules! native_scalar_storage {
                 type Owned = $type;
                 type View<'a> = $type;
                 type Bytes<'a> = [u8; ::core::mem::size_of::<$type>()];
+                type FieldView<'a> = $type;
 
                 fn as_input(&self) -> &Self::Input {
                     self
@@ -42,23 +43,20 @@ macro_rules! native_scalar_storage {
                 }
 
                 #[inline]
-                fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
-                    let array: Self::Bytes<'_> = bytes.try_into().map_err(|_| {
-                        CodecErr::new(
-                            CodecPhase::View,
-                            format!(
-                                "expected {} bytes, got {}",
-                                ::core::mem::size_of::<$type>(),
-                                bytes.len(),
-                            ),
-                        )
-                    })?;
+                fn view(bytes: &[u8]) -> Self::View<'_> {
+                    let array = bytes
+                        .try_into()
+                        .unwrap_or_else(|_| Damaged::panic("a number has the wrong length"));
 
-                    Ok(<$type>::from_le_bytes(array))
+                    <$type>::from_le_bytes(array)
                 }
 
-                fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
-                    Ok(view)
+                fn to_owned(view: Self::View<'_>) -> Self::Owned {
+                    view
+                }
+
+                fn view_field(field: &::rkyv::Archived<Self>) -> Self::FieldView<'_> {
+                    (*field).into()
                 }
             }
 
@@ -89,8 +87,8 @@ macro_rules! native_scalar_storage {
 
                 #[inline(always)]
                 fn cmp_key_part(
-                    left: &KeyPart<'_, ::rkyv::Archived<Self>>,
-                    right: &KeyPart<'_, ::rkyv::Archived<Self>>,
+                    left: &StoredPart<'_, ::rkyv::Archived<Self>>,
+                    right: &StoredPart<'_, ::rkyv::Archived<Self>>,
                 ) -> ::core::cmp::Ordering {
                     Self::cmp_key(left.bytes(), right.bytes())
                 }

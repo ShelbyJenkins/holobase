@@ -3,7 +3,8 @@
 //!
 //! `#[holobase]` derives rkyv storage, admission, `Storable`, and archived-field
 //! comparison for a logical root. Fields and enum variants compare ascending in
-//! declaration order.
+//! declaration order. A struct `Human` also gets a `HumanView`, with a function
+//! for each field.
 //!
 //! `#[holobase(newtype)]` goes on a struct with one field and hands everything
 //! on to it. In the database file the struct is that field.
@@ -292,6 +293,7 @@ fn expand_structural(input: &DeriveInput, runtime: &TokenStream2) -> Result<Toke
     let admission = expand_admission_items(input, runtime)?;
     let orderable = expand_orderable_impl(input, runtime);
     let storable = expand_storable_impl(input, runtime);
+    let view = expand_view(input, runtime);
 
     // The archived type of an enum named `Tag` would be hidden, so it gets another name.
     let archived = format_ident!("Archived{}", name);
@@ -323,6 +325,8 @@ fn expand_structural(input: &DeriveInput, runtime: &TokenStream2) -> Result<Toke
         #orderable
 
         #storable
+
+        #view
     })
 }
 
@@ -379,8 +383,8 @@ fn expand_newtype(input: &DeriveInput, runtime: &TokenStream2) -> Result<TokenSt
 
             #[inline(always)]
             fn cmp_key_part(
-                left: &#runtime::__private::KeyPart<'_, #rkyv::Archived<Self>>,
-                right: &#runtime::__private::KeyPart<'_, #rkyv::Archived<Self>>,
+                left: &#runtime::__private::StoredPart<'_, #rkyv::Archived<Self>>,
+                right: &#runtime::__private::StoredPart<'_, #rkyv::Archived<Self>>,
             ) -> ::core::cmp::Ordering {
                 #orderable::cmp_key_part(&left.part(0), &right.part(0))
             }
@@ -393,6 +397,7 @@ fn expand_newtype(input: &DeriveInput, runtime: &TokenStream2) -> Result<TokenSt
             type Owned = #name;
             type View<'a> = #storable::View<'a>;
             type Bytes<'a> = #storable::Bytes<'a>;
+            type FieldView<'a> = Self;
 
             fn as_input(&self) -> &Self::Input {
                 self
@@ -404,16 +409,16 @@ fn expand_newtype(input: &DeriveInput, runtime: &TokenStream2) -> Result<TokenSt
                 #storable::bytes(#storable::as_input(&value.#member))
             }
 
-            fn view(
-                bytes: &[u8],
-            ) -> ::core::result::Result<Self::View<'_>, #runtime::logical::CodecErr> {
+            fn view(bytes: &[u8]) -> Self::View<'_> {
                 #storable::view(bytes)
             }
 
-            fn to_owned(
-                view: Self::View<'_>,
-            ) -> ::core::result::Result<Self::Owned, #runtime::logical::CodecErr> {
-                ::core::result::Result::Ok(Self { #member: #storable::to_owned(view)? })
+            fn to_owned(view: Self::View<'_>) -> Self::Owned {
+                Self { #member: #storable::to_owned(view) }
+            }
+
+            fn view_field(field: &#rkyv::Archived<Self>) -> Self {
+                <Self as #runtime::logical::Storable>::from_archived(field)
             }
         }
     })
@@ -573,10 +578,22 @@ fn type_level_name(name: &Ident, runtime: &TokenStream2) -> TokenStream2 {
 fn expand_storable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenStream2 {
     let name = &input.ident;
     let rkyv = rkyv_path(runtime);
-    let schema = if matches!(input.data, Data::Enum(_)) {
-        quote!(variants(<Self as #runtime::__private::VariantsSchema>::VARIANTS))
+    let root = quote!(#runtime::__private::StoredPart::root);
+    let (schema, view_type, view, archived) = if matches!(input.data, Data::Enum(_)) {
+        (
+            quote!(variants(<Self as #runtime::__private::VariantsSchema>::VARIANTS)),
+            quote!(&'a <#name as #rkyv::Archive>::Archived),
+            quote!(#root(bytes).check()),
+            quote!(view),
+        )
     } else {
-        quote!(fields(<Self as #runtime::__private::FieldsSchema>::FIELDS))
+        let view = view_name(name);
+        (
+            quote!(fields(<Self as #runtime::__private::FieldsSchema>::FIELDS)),
+            quote!(#view<'a>),
+            quote!(#view(bytes)),
+            quote!(#root(view.0).check()),
+        )
     };
 
     quote! {
@@ -587,8 +604,9 @@ fn expand_storable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenStr
 
             type Input = #name;
             type Owned = #name;
-            type View<'a> = &'a <#name as #rkyv::Archive>::Archived;
+            type View<'a> = #view_type;
             type Bytes<'a> = #rkyv::util::AlignedVec;
+            type FieldView<'a> = &'a #rkyv::Archived<Self>;
 
             fn as_input(&self) -> &#name {
                 self
@@ -600,33 +618,63 @@ fn expand_storable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenStr
                 #runtime::__private::to_bytes(value)
             }
 
-            fn view(
-                bytes: &[u8],
-            ) -> ::core::result::Result<
-                &<#name as #rkyv::Archive>::Archived,
-                #runtime::logical::CodecErr,
-            > {
-                #rkyv::access::<<#name as #rkyv::Archive>::Archived, #rkyv::rancor::Error>(bytes)
-                    .map_err(|error| {
-                        #runtime::logical::CodecErr::new(
-                            #runtime::logical::CodecPhase::View,
-                            ::std::string::ToString::to_string(&error),
-                        )
-                    })
+            fn view(bytes: &[u8]) -> <Self as #runtime::logical::Storable>::View<'_> {
+                #view
             }
 
-            fn to_owned(
-                view: &<#name as #rkyv::Archive>::Archived,
-            ) -> ::core::result::Result<#name, #runtime::logical::CodecErr> {
-                #rkyv::deserialize::<#name, #rkyv::rancor::Error>(view).map_err(|error| {
-                    #runtime::logical::CodecErr::new(
-                        #runtime::logical::CodecPhase::ToOwned,
-                        ::std::string::ToString::to_string(&error),
-                    )
-                })
+            fn to_owned(view: <Self as #runtime::logical::Storable>::View<'_>) -> #name {
+                <#name as #runtime::logical::Storable>::from_archived(#archived)
+            }
+
+            fn view_field(field: &#rkyv::Archived<Self>) -> &#rkyv::Archived<Self> {
+                field
             }
         }
     }
+}
+
+fn view_name(record: &Ident) -> Ident {
+    format_ident!("{record}View")
+}
+
+/// Writes the view of a record, which has a function for each field.
+fn expand_view(input: &DeriveInput, runtime: &TokenStream2) -> Option<TokenStream2> {
+    let Data::Struct(data) = &input.data else {
+        return None;
+    };
+    let name = &input.ident;
+    let vis = &input.vis;
+    let view = view_name(name);
+    let doc = format!("`{name}` as it is stored. Each function checks and returns one field.");
+    let functions = data.fields.iter().map(|field| {
+        let vis = &field.vis;
+        let member = &field.ident;
+        let field_name = field_name(field, runtime);
+        let value = quote!(#runtime::__private::FieldValue<#name, #field_name>);
+        let mut ty = field.ty.to_token_stream();
+        // `Self` would be the view here.
+        if ty.to_string().contains("Self") {
+            ty = value.clone();
+        }
+        quote! {
+            /// Checks and returns this field.
+            #vis fn #member(&self) -> <#ty as #runtime::logical::Storable>::FieldView<'stored> {
+                <#value as #runtime::logical::Storable>::view_field(
+                    <#name as #runtime::__private::FieldSchema<#field_name>>::read(self.0),
+                )
+            }
+        }
+    });
+
+    Some(quote! {
+        #[doc = #doc]
+        #[derive(::core::clone::Clone, ::core::marker::Copy)]
+        #vis struct #view<'stored>(&'stored [u8]);
+
+        impl<'stored> #view<'stored> {
+            #( #functions )*
+        }
+    })
 }
 
 // ------------------------------------------------------------------------- //
@@ -636,7 +684,7 @@ fn expand_storable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenStr
 fn expand_orderable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenStream2 {
     let name = &input.ident;
     let rkyv = rkyv_path(runtime);
-    let (cmp_archived, cmp_key_part) = match &input.data {
+    let (cmp_view, cmp_archived, cmp_key_part) = match &input.data {
         Data::Struct(data) => {
             let compare = |function: TokenStream2| {
                 comparison_chain(data.fields.iter().enumerate().map(|(position, field)| {
@@ -648,11 +696,13 @@ fn expand_orderable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenSt
                 }))
             };
             (
+                quote!(cmp_key(left.0, right.0)),
                 compare(quote!(#runtime::__private::cmp_field_at)),
                 compare(quote!(#runtime::__private::cmp_key_field_at)),
             )
         }
         Data::Enum(data) => (
+            quote!(cmp_archived(*left, *right)),
             archived_variant_match(data, name, runtime),
             key_variant_match(data, runtime),
         ),
@@ -663,16 +713,16 @@ fn expand_orderable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenSt
         impl #runtime::logical::Orderable for #name {
             fn cmp_key(left: &[u8], right: &[u8]) -> ::core::cmp::Ordering {
                 <Self as #runtime::logical::Orderable>::cmp_key_part(
-                    &#runtime::__private::KeyPart::root(left),
-                    &#runtime::__private::KeyPart::root(right),
+                    &#runtime::__private::StoredPart::root(left),
+                    &#runtime::__private::StoredPart::root(right),
                 )
             }
 
             fn cmp_view(
-                left: &&#rkyv::Archived<Self>,
-                right: &&#rkyv::Archived<Self>,
+                left: &<Self as #runtime::logical::Storable>::View<'_>,
+                right: &<Self as #runtime::logical::Storable>::View<'_>,
             ) -> ::core::cmp::Ordering {
-                <Self as #runtime::logical::Orderable>::cmp_archived(*left, *right)
+                <Self as #runtime::logical::Orderable>::#cmp_view
             }
 
             fn cmp_archived(
@@ -684,8 +734,8 @@ fn expand_orderable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenSt
 
             #[inline(always)]
             fn cmp_key_part(
-                left: &#runtime::__private::KeyPart<'_, #rkyv::Archived<Self>>,
-                right: &#runtime::__private::KeyPart<'_, #rkyv::Archived<Self>>,
+                left: &#runtime::__private::StoredPart<'_, #rkyv::Archived<Self>>,
+                right: &#runtime::__private::StoredPart<'_, #rkyv::Archived<Self>>,
             ) -> ::core::cmp::Ordering {
                 #cmp_key_part
             }
@@ -780,7 +830,7 @@ fn key_variant_match(data: &DataEnum, runtime: &TokenStream2) -> TokenStream2 {
         match (left.part::<u8>(0).bytes(), right.part::<u8>(0).bytes()) {
             #( #arms, )*
             ([left @ 0..=#last], [right @ 0..=#last]) => ::core::cmp::Ord::cmp(left, right),
-            _ => #runtime::logical::CodecErr::raise("no such variant"),
+            _ => #runtime::__private::Damaged::panic("no such variant"),
         }
     }
 }

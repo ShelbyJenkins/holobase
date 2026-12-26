@@ -32,6 +32,14 @@ enum StoredChoice {
     Amount(u16, i32),
 }
 
+#[holobase]
+struct Fields {
+    text: Option<String>,
+    result: Result<char, ()>,
+    tuple: (NonZeroU16, Box<bool>, UserId),
+    list: Vec<u16>,
+}
+
 #[test]
 fn newtypes_delegate_the_inner_codec() {
     let user = UserId(42);
@@ -45,13 +53,31 @@ fn newtypes_delegate_the_inner_codec() {
     assert_eq!(UserId::FIXED_WIDTH, u64::FIXED_WIDTH);
     assert_eq!(NamedUserId::FIXED_WIDTH, u64::FIXED_WIDTH);
 
-    let user_view = UserId::view(user_bytes.as_ref()).unwrap();
-    let named_view = NamedUserId::view(named_bytes.as_ref()).unwrap();
+    let user_view = UserId::view(user_bytes.as_ref());
+    let named_view = NamedUserId::view(named_bytes.as_ref());
 
     assert_eq!(user_view, 42);
     assert_eq!(named_view, 42);
-    assert_eq!(UserId::to_owned(user_view).unwrap(), user);
-    assert_eq!(NamedUserId::to_owned(named_view).unwrap(), named);
+    assert_eq!(UserId::to_owned(user_view), user);
+    assert_eq!(NamedUserId::to_owned(named_view), named);
+}
+
+#[test]
+fn a_view_returns_plain_values() {
+    let number = NonZeroU16::new(258).unwrap();
+    let bytes = Fields::bytes(&Fields {
+        text: Some("a".to_owned()),
+        result: Ok('b'),
+        tuple: (number, Box::new(true), UserId(42)),
+        list: vec![1, 2],
+    })
+    .unwrap();
+
+    let view = Fields::view(&bytes);
+    assert_eq!(view.text(), Some("a"));
+    assert_eq!(view.result(), Ok('b'));
+    assert_eq!(view.tuple(), (number, true, UserId(42)));
+    assert_eq!(Vec::<u16>::from_archived(view.list()), [1, 2]);
 }
 
 /// Every file has these bytes. If they change, `Database::FORMAT` has to go up.

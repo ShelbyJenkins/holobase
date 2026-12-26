@@ -24,6 +24,7 @@ impl Storable for () {
     type Owned = ();
     type View<'a> = ();
     type Bytes<'a> = &'a [u8];
+    type FieldView<'a> = ();
 
     fn as_input(&self) -> &Self::Input {
         self
@@ -33,20 +34,15 @@ impl Storable for () {
         Ok(&[])
     }
 
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
-        if bytes.is_empty() {
-            Ok(())
-        } else {
-            Err(CodecErr::new(
-                CodecPhase::View,
-                format!("expected 0 bytes, got {}", bytes.len()),
-            ))
+    fn view(bytes: &[u8]) -> Self::View<'_> {
+        if !bytes.is_empty() {
+            Damaged::panic("a unit has bytes");
         }
     }
 
-    fn to_owned(_: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
-        Ok(())
-    }
+    fn to_owned(_: Self::View<'_>) -> Self::Owned {}
+
+    fn view_field(_: &::rkyv::Archived<Self>) -> Self::FieldView<'_> {}
 }
 
 impl RkyvAdmitted for () {

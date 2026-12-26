@@ -45,6 +45,7 @@ where
     type Owned = Vec<T::Owned>;
     type View<'a> = &'a [u8];
     type Bytes<'a> = Vec<u8>;
+    type FieldView<'a> = &'a ::rkyv::Archived<Self>;
 
     fn as_input(&self) -> &Self::Input {
         self.as_slice()
@@ -68,21 +69,25 @@ where
         Ok(output)
     }
 
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
-        frame::validate_sequence::<T>(bytes)?;
+    fn view(bytes: &[u8]) -> Self::View<'_> {
+        frame::sequence_len::<T>(bytes);
 
-        Ok(bytes)
+        bytes
     }
 
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
-        let mut owned = Vec::with_capacity(frame::sequence_len::<T>(view)?);
+    fn to_owned(view: Self::View<'_>) -> Self::Owned {
+        let mut owned = Vec::with_capacity(frame::sequence_len::<T>(view));
         let mut frame = Frame::new(view);
 
         while !frame.is_empty() {
-            owned.push(T::to_owned(T::view(frame.take::<T>()?)?)?);
+            owned.push(T::to_owned(T::view(frame.take::<T>())));
         }
 
-        Ok(owned)
+        owned
+    }
+
+    fn view_field(field: &::rkyv::Archived<Self>) -> Self::FieldView<'_> {
+        field
     }
 }
 

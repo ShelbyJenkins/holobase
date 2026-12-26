@@ -5,10 +5,11 @@
 //! logical-to-redb query adapters.
 
 use super::{
-    CodecErr, CodecPhase,
-    database::{CatchDrop, DatabaseErr, ReadTransaction, Transaction, WriteTransaction},
+    CodecErr,
+    database::{DatabaseErr, ReadTransaction, Transaction, WriteTransaction},
     orderable::Orderable,
     redb::{KeyAccess, StorableAccess, ValueBytes},
+    rkyv::Damaged,
     storable::Storable,
 };
 use crate::{
@@ -24,10 +25,7 @@ use core::{
     marker::PhantomData,
     ops::{Deref, RangeBounds},
 };
-use std::{
-    panic::{AssertUnwindSafe, catch_unwind},
-    sync::OnceLock,
-};
+use std::sync::OnceLock;
 
 type IndexedValue<T, Name> = FieldValue<<T as RecordTable>::Record, Name>;
 type IndexKey<T, Name> = ValueBytes<IndexedValue<T, Name>, TableIndexIdentity<T, Name>>;
@@ -269,7 +267,7 @@ impl<T: RecordTable> IndexSpec<T> {
             kind: MapKind::Set,
             open_write: |write| {
                 let definition = ::redb::TableDefinition::new(Index::<T, Name>::PHYSICAL_NAME);
-                let mut table = CatchDrop(Some(write.open_table(definition)?));
+                let mut table = write.open_table(definition)?;
 
                 Ok(Box::new(move |records| {
                     IndexTable::<T, Name>::Unique(&mut table).fill(records)
@@ -295,7 +293,7 @@ impl<T: RecordTable> IndexSpec<T> {
             open_write: |write| {
                 let definition =
                     ::redb::MultimapTableDefinition::new(MultimapIndex::<T, Name>::PHYSICAL_NAME);
-                let mut table = CatchDrop(Some(write.open_multimap_table(definition)?));
+                let mut table = write.open_multimap_table(definition)?;
 
                 Ok(Box::new(move |records| {
                     IndexTable::<T, Name>::Multi(&mut table).fill(records)
@@ -326,7 +324,7 @@ impl<T: RecordTable> IndexSpec<T> {
     }
 }
 
-/// A primary-table operation failure.
+/// A failed read or write of a table.
 #[derive(Debug, thiserror::Error)]
 pub enum TableErr {
     #[error(transparent)]
@@ -353,33 +351,6 @@ impl TableErr {
     }
 }
 
-/// An index operation failure.
-#[derive(Debug, thiserror::Error)]
-pub enum QueryErr {
-    #[error(transparent)]
-    Database(#[from] DatabaseErr),
-    #[error(transparent)]
-    Codec(#[from] CodecErr),
-    #[error(transparent)]
-    Table(#[from] TableErr),
-    #[error("the index lists a key that has no record")]
-    RecordMissing,
-    #[error("index operation {operation} failed: {message}")]
-    Backend {
-        operation: &'static str,
-        message: String,
-    },
-}
-
-impl QueryErr {
-    fn backend(operation: &'static str, error: impl core::fmt::Display) -> Self {
-        Self::Backend {
-            operation,
-            message: error.to_string(),
-        }
-    }
-}
-
 /// A key and its record, neither decoded yet.
 pub type RecordRow<'table, T> = (
     KeyAccess<'table, <T as RecordTable>::Key, TableKeyIdentity<T>>,
@@ -395,7 +366,7 @@ pub type OwnedRow<T> = (
 /// A primary record table in a transaction, opened when it is first used.
 pub struct RecordReader<T: RecordTable, Tx: Transaction = ReadTransaction> {
     transaction: Tx,
-    table: OnceLock<CatchDrop<Tx::Table<RecordKey<T>, RecordValue<T>>>>,
+    table: OnceLock<Tx::Table<RecordKey<T>, RecordValue<T>>>,
     sharing: PhantomData<Tx::Sharing>,
 }
 
@@ -417,10 +388,10 @@ impl<T: RecordTable, Tx: Transaction> RecordReader<T, Tx> {
         let definition = ::redb::TableDefinition::new(T::PHYSICAL_NAME);
         let table = self
             .transaction
-            .open_table(definition)?
+            .open_table(definition)
             .map_err(|error| TableErr::backend("record open", error))?;
 
-        Ok(self.table.get_or_init(|| CatchDrop(Some(table))))
+        Ok(self.table.get_or_init(|| table))
     }
 
     /// Looks up a record without decoding its stored value.
@@ -429,8 +400,9 @@ impl<T: RecordTable, Tx: Transaction> RecordReader<T, Tx> {
         key: &<T::Key as Storable>::Input,
     ) -> Result<Option<StorableAccess<'_, T::Record, TableRecordIdentity<T>>>, TableErr> {
         let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
-        let table = self.table()?;
-        let entry = CodecErr::catch(|| table.get(key.as_ref()))?
+        let entry = self
+            .table()?
+            .get(key.as_ref())
             .map_err(|error| TableErr::backend("record get", error))?;
 
         Ok(entry.map(StorableAccess::new))
@@ -457,20 +429,21 @@ impl<T: RecordTable, Tx: Transaction> RecordReader<T, Tx> {
 
     /// Returns the number of records.
     pub fn len(&self) -> Result<u64, TableErr> {
-        let table = self.table()?;
-
-        CodecErr::catch(|| table.len())?.map_err(|error| TableErr::backend("record len", error))
+        self.table()?
+            .len()
+            .map_err(|error| TableErr::backend("record len", error))
     }
 
     /// Looks up the record of a key that an index lists.
     fn indexed<'table>(
         &'table self,
         key: KeyAccess<'table, T::Key, TableKeyIdentity<T>>,
-    ) -> Result<RecordRow<'table, T>, QueryErr> {
-        let table = self.table()?;
-        let record = CodecErr::catch(|| table.get(key.bytes()))?
+    ) -> Result<RecordRow<'table, T>, TableErr> {
+        let record = self
+            .table()?
+            .get(key.bytes())
             .map_err(|error| TableErr::backend("record get", error))?
-            .ok_or(QueryErr::RecordMissing)?;
+            .unwrap_or_else(|| Damaged::panic("an index lists a key that has no record"));
 
         Ok((key, StorableAccess::new(record)))
     }
@@ -486,9 +459,8 @@ impl<'write, T: RecordTable> RecordReader<T, &'write WriteTransaction> {
     }
 }
 
-/// The rows of a range, or the members of an index entry. A step that panics at
-/// damaged data returns an error instead. The first error is the last step, because
-/// redb would go on returning errors forever.
+/// The rows of a range, or the members of an index entry. The first error is the last
+/// step, because redb would go on returning errors forever.
 struct Steps<Rows> {
     rows: Rows,
     failed: bool,
@@ -503,7 +475,7 @@ impl<Rows> Steps<Rows> {
     }
 
     #[inline]
-    fn step<Row, Error: From<CodecErr>>(
+    fn step<Row, Error>(
         &mut self,
         step: impl FnOnce(&mut Rows) -> Option<Result<Row, Error>>,
     ) -> Option<Result<Row, Error>> {
@@ -511,29 +483,14 @@ impl<Rows> Steps<Rows> {
             return None;
         }
 
-        // `CodecErr::catch` would copy every row once more.
-        catch_unwind(AssertUnwindSafe(|| {
-            let row = step(&mut self.rows);
-            // Checking the row after the call would copy it too.
-            if let Some(Err(_)) = row {
-                self.failed = true;
-            }
+        let row = step(&mut self.rows);
+        self.failed = matches!(row, Some(Err(_)));
 
-            row
-        }))
-        .unwrap_or_else(|panic| {
-            self.failed = true;
-
-            Some(Err(CodecErr::from_panic(panic).into()))
-        })
+        row
     }
 }
 
-impl<Row, Error, Rows> Iterator for Steps<Rows>
-where
-    Error: From<CodecErr>,
-    Rows: Iterator<Item = Result<Row, Error>>,
-{
+impl<Row, Error, Rows: Iterator<Item = Result<Row, Error>>> Iterator for Steps<Rows> {
     type Item = Rows::Item;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -541,10 +498,8 @@ where
     }
 }
 
-impl<Row, Error, Rows> DoubleEndedIterator for Steps<Rows>
-where
-    Error: From<CodecErr>,
-    Rows: DoubleEndedIterator<Item = Result<Row, Error>>,
+impl<Row, Error, Rows: DoubleEndedIterator<Item = Result<Row, Error>>> DoubleEndedIterator
+    for Steps<Rows>
 {
     fn next_back(&mut self) -> Option<Self::Item> {
         self.step(Rows::next_back)
@@ -684,7 +639,6 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
     ) -> Result<(), TableErr> {
         let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
         let record = ValueBytes::<T::Record, TableRecordIdentity<T>>::encode(record)?;
-        let new = Self::archived(record.as_ref())?;
         let (records, mut indexes) = self.open()?;
 
         records.transaction.attempt(|| {
@@ -694,17 +648,16 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
             if !stored {
                 return Err(TableErr::KeyExists);
             }
-            if let Err(error) =
-                Self::update_indexes(indexes.as_mut(), key.as_ref(), None, Some(new))
-            {
+            let updated =
+                Self::update_indexes(indexes.as_mut(), key.as_ref(), None, Some(record.as_ref()));
+            if let Err(TableErr::Codec(_) | TableErr::ValueExists { .. }) = updated {
                 records
                     .table_mut()?
                     .remove(key.as_ref())
                     .map_err(|error| TableErr::backend("record insert", error))?;
-                return Err(error);
             }
 
-            Ok(())
+            updated
         })
     }
 
@@ -717,7 +670,6 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
     ) -> Result<bool, TableErr> {
         let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
         let record = ValueBytes::<T::Record, TableRecordIdentity<T>>::encode(record)?;
-        let new = Self::archived(record.as_ref())?;
         let (records, mut indexes) = self.open()?;
 
         records.transaction.attempt(|| {
@@ -729,8 +681,12 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
                 return Ok(false);
             };
 
-            let old = Self::archived(current.value())?;
-            Self::update_indexes(indexes.as_mut(), key.as_ref(), Some(old), Some(new))?;
+            Self::update_indexes(
+                indexes.as_mut(),
+                key.as_ref(),
+                Some(current.value()),
+                Some(record.as_ref()),
+            )?;
             current
                 .insert(record.as_ref())
                 .map_err(|error| TableErr::backend("record replace", error))?;
@@ -753,13 +709,8 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
                 return Ok(false);
             };
 
-            // Read before it is removed, so that a damaged record changes nothing.
-            Self::update_indexes(
-                indexes.as_mut(),
-                key.as_ref(),
-                Some(Self::archived(old.value())?),
-                None,
-            )?;
+            // The indexes change first, so that none of them ever lists a missing record.
+            Self::update_indexes(indexes.as_mut(), key.as_ref(), Some(old.value()), None)?;
             drop(old);
 
             let old = records
@@ -771,26 +722,23 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
         })
     }
 
-    fn archived(record: &[u8]) -> Result<&::rkyv::Archived<T::Record>, CodecErr> {
-        ::rkyv::access::<::rkyv::Archived<T::Record>, ::rkyv::rancor::Error>(record)
-            .map_err(|error| CodecErr::new(CodecPhase::View, error.to_string()))
-    }
-
     /// Moves a key's entry in every index from its old record to its new one.
     fn update_indexes(
         indexes: &mut [&mut dyn IndexWriter<'write, T>],
         key: &[u8],
-        old: Option<&::rkyv::Archived<T::Record>>,
-        new: Option<&::rkyv::Archived<T::Record>>,
+        old: Option<&[u8]>,
+        new: Option<&[u8]>,
     ) -> Result<(), TableErr> {
         for at in 0..indexes.len() {
-            if let Err(error) = indexes[at].change(key, old, new) {
-                // The indexes before this one have changed, so they go back.
+            let changed = indexes[at].change(key, old, new);
+            // The indexes before this one have changed, so they go back. After an error
+            // of redb they stay, because nothing can be stored any more.
+            if let Err(TableErr::Codec(_) | TableErr::ValueExists { .. }) = changed {
                 for index in &mut indexes[..at] {
                     index.change(key, new, old)?;
                 }
-                return Err(error);
             }
+            changed?;
         }
 
         Ok(())
@@ -830,7 +778,7 @@ where
     IndexedValue<T, Name>: Orderable,
     Tx: Transaction,
 {
-    table: OnceLock<CatchDrop<Tx::Table<IndexKey<T, Name>, RecordKey<T>>>>,
+    table: OnceLock<Tx::Table<IndexKey<T, Name>, RecordKey<T>>>,
 }
 
 impl<T, Name, Tx> Index<T, Name, Tx>
@@ -860,10 +808,10 @@ where
 
         let definition = ::redb::TableDefinition::new(Self::PHYSICAL_NAME);
         let table = transaction
-            .open_table(definition)?
+            .open_table(definition)
             .map_err(|error| TableErr::backend("index open", error))?;
 
-        Ok(self.table.get_or_init(|| CatchDrop(Some(table))))
+        Ok(self.table.get_or_init(|| table))
     }
 }
 
@@ -899,11 +847,13 @@ where
     pub fn get_key(
         &self,
         key: &<IndexedValue<T, Name> as Storable>::Input,
-    ) -> Result<Option<KeyAccess<'read, T::Key, TableKeyIdentity<T>>>, QueryErr> {
+    ) -> Result<Option<KeyAccess<'read, T::Key, TableKeyIdentity<T>>>, TableErr> {
         let key = ValueBytes::<IndexedValue<T, Name>, TableIndexIdentity<T, Name>>::encode(key)?;
-        let table = self.index.table(&self.records.transaction)?;
-        let entry = CodecErr::catch(|| table.get(key.as_ref()))?
-            .map_err(|error| QueryErr::backend("index get", error))?;
+        let entry = self
+            .index
+            .table(&self.records.transaction)?
+            .get(key.as_ref())
+            .map_err(|error| TableErr::backend("index get", error))?;
 
         Ok(entry.map(KeyAccess::new))
     }
@@ -912,7 +862,7 @@ where
     pub fn get(
         &self,
         key: &<IndexedValue<T, Name> as Storable>::Input,
-    ) -> Result<Option<RecordRow<'read, T>>, QueryErr> {
+    ) -> Result<Option<RecordRow<'read, T>>, TableErr> {
         self.get_key(key)?
             .map(|key| self.records.indexed(key))
             .transpose()
@@ -922,10 +872,10 @@ where
     pub fn get_owned(
         &self,
         key: &<IndexedValue<T, Name> as Storable>::Input,
-    ) -> Result<Option<OwnedRow<T>>, QueryErr> {
-        self.get(key)?
-            .map(|(key, record)| Ok((key.to_owned()?, record.to_owned()?)))
-            .transpose()
+    ) -> Result<Option<OwnedRow<T>>, TableErr> {
+        Ok(self
+            .get(key)?
+            .map(|(key, record)| (key.to_owned(), record.to_owned())))
     }
 
     /// Iterates over the records in a range of field values, in their order. `..`
@@ -934,11 +884,11 @@ where
         &self,
         keys: Keys,
     ) -> Result<
-        impl DoubleEndedIterator<Item = Result<RecordRow<'read, T>, QueryErr>>
+        impl DoubleEndedIterator<Item = Result<RecordRow<'read, T>, TableErr>>
         + use<'read, T, Name, Tx, Keys>,
-        QueryErr,
+        TableErr,
     > {
-        let backend = |error| QueryErr::backend("index range", error);
+        let backend = |error| TableErr::backend("index range", error);
         let records = self.records;
         let table = self.index.table(&records.transaction)?;
         let entries =
@@ -947,7 +897,7 @@ where
         let keys = Steps::new(entries.map(move |entry| {
             let (_, key) = entry.map_err(backend)?;
 
-            Ok::<_, QueryErr>(KeyAccess::new(key))
+            Ok::<_, TableErr>(KeyAccess::new(key))
         }));
 
         // A record that cannot be read does not end the range.
@@ -964,7 +914,7 @@ where
     IndexedValue<T, Name>: Orderable,
     Tx: Transaction,
 {
-    table: OnceLock<CatchDrop<Tx::MultimapTable<IndexKey<T, Name>, RecordKey<T>>>>,
+    table: OnceLock<Tx::MultimapTable<IndexKey<T, Name>, RecordKey<T>>>,
 }
 
 impl<T, Name, Tx> MultimapIndex<T, Name, Tx>
@@ -994,10 +944,10 @@ where
 
         let definition = ::redb::MultimapTableDefinition::new(Self::PHYSICAL_NAME);
         let table = transaction
-            .open_multimap_table(definition)?
+            .open_multimap_table(definition)
             .map_err(|error| TableErr::backend("index open", error))?;
 
-        Ok(self.table.get_or_init(|| CatchDrop(Some(table))))
+        Ok(self.table.get_or_init(|| table))
     }
 }
 
@@ -1036,11 +986,13 @@ where
     pub fn get_keys(
         &self,
         key: &<IndexedValue<T, Name> as Storable>::Input,
-    ) -> Result<MultimapValues<'read, T::Key, TableKeyIdentity<T>>, QueryErr> {
+    ) -> Result<MultimapValues<'read, T::Key, TableKeyIdentity<T>>, TableErr> {
         let key = ValueBytes::<IndexedValue<T, Name>, TableIndexIdentity<T, Name>>::encode(key)?;
-        let table = self.index.table(&self.records.transaction)?;
-        let members = CodecErr::catch(|| table.get(key.as_ref()))?
-            .map_err(|error| QueryErr::backend("index get", error))?;
+        let members = self
+            .index
+            .table(&self.records.transaction)?
+            .get(key.as_ref())
+            .map_err(|error| TableErr::backend("index get", error))?;
 
         Ok(MultimapValues {
             members: Steps::new(members),
@@ -1052,8 +1004,8 @@ where
         &self,
         key: &<IndexedValue<T, Name> as Storable>::Input,
     ) -> Result<
-        impl DoubleEndedIterator<Item = Result<RecordRow<'read, T>, QueryErr>> + use<'read, T, Name, Tx>,
-        QueryErr,
+        impl DoubleEndedIterator<Item = Result<RecordRow<'read, T>, TableErr>> + use<'read, T, Name, Tx>,
+        TableErr,
     > {
         let records = self.records;
 
@@ -1064,13 +1016,9 @@ where
     pub fn get_owned(
         &self,
         key: &<IndexedValue<T, Name> as Storable>::Input,
-    ) -> Result<Vec<OwnedRow<T>>, QueryErr> {
+    ) -> Result<Vec<OwnedRow<T>>, TableErr> {
         self.get(key)?
-            .map(|row| {
-                let (key, record) = row?;
-
-                Ok((key.to_owned()?, record.to_owned()?))
-            })
+            .map(|row| row.map(|(key, record)| (key.to_owned(), record.to_owned())))
             .collect()
     }
 
@@ -1080,11 +1028,11 @@ where
         &self,
         keys: Keys,
     ) -> Result<
-        impl DoubleEndedIterator<Item = Result<RecordRow<'read, T>, QueryErr>>
+        impl DoubleEndedIterator<Item = Result<RecordRow<'read, T>, TableErr>>
         + use<'read, T, Name, Tx, Keys>,
-        QueryErr,
+        TableErr,
     > {
-        let backend = |error| QueryErr::backend("index range", error);
+        let backend = |error| TableErr::backend("index range", error);
         let records = self.records;
         let table = self.index.table(&records.transaction)?;
         let entries =
@@ -1115,27 +1063,23 @@ pub struct MultimapValues<'reader, S: Orderable, I: SchemaIdentity<S>> {
 }
 
 impl<'reader, S: Orderable, I: SchemaIdentity<S>> Iterator for MultimapValues<'reader, S, I> {
-    type Item = Result<KeyAccess<'reader, S, I>, QueryErr>;
+    type Item = Result<KeyAccess<'reader, S, I>, TableErr>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.members.step(|members| {
-            members.next().map(|member| {
-                member
-                    .map(KeyAccess::new)
-                    .map_err(|error| QueryErr::backend("index member", error))
-            })
+        self.members.next().map(|member| {
+            member
+                .map(KeyAccess::new)
+                .map_err(|error| TableErr::backend("index member", error))
         })
     }
 }
 
 impl<S: Orderable, I: SchemaIdentity<S>> DoubleEndedIterator for MultimapValues<'_, S, I> {
     fn next_back(&mut self) -> Option<Self::Item> {
-        self.members.step(|members| {
-            members.next_back().map(|member| {
-                member
-                    .map(KeyAccess::new)
-                    .map_err(|error| QueryErr::backend("index member", error))
-            })
+        self.members.next_back().map(|member| {
+            member
+                .map(KeyAccess::new)
+                .map_err(|error| TableErr::backend("index member", error))
         })
     }
 }
@@ -1145,13 +1089,13 @@ impl<S: Orderable, I: SchemaIdentity<S>> DoubleEndedIterator for MultimapValues<
 pub trait IndexWriter<'write, T: RecordTable> {
     fn open(&self, write: &'write WriteTransaction) -> Result<(), TableErr>;
 
-    /// Moves a key's entry from its old record's value to its new one's, or
+    /// Moves a key's entry from its old stored record's value to its new one's, or
     /// fails and changes nothing. The index must be open.
     fn change(
         &mut self,
         key: &[u8],
-        old: Option<&::rkyv::Archived<T::Record>>,
-        new: Option<&::rkyv::Archived<T::Record>>,
+        old: Option<&[u8]>,
+        new: Option<&[u8]>,
     ) -> Result<(), TableErr>;
 }
 
@@ -1169,8 +1113,8 @@ where
     fn change(
         &mut self,
         key: &[u8],
-        old: Option<&::rkyv::Archived<T::Record>>,
-        new: Option<&::rkyv::Archived<T::Record>>,
+        old: Option<&[u8]>,
+        new: Option<&[u8]>,
     ) -> Result<(), TableErr> {
         let table = self.table.get_mut().expect("the index is open");
 
@@ -1192,8 +1136,8 @@ where
     fn change(
         &mut self,
         key: &[u8],
-        old: Option<&::rkyv::Archived<T::Record>>,
-        new: Option<&::rkyv::Archived<T::Record>>,
+        old: Option<&[u8]>,
+        new: Option<&[u8]>,
     ) -> Result<(), TableErr> {
         let table = self.table.get_mut().expect("the index is open");
 
@@ -1223,23 +1167,19 @@ where
     fn change(
         &mut self,
         key: &[u8],
-        old: Option<&::rkyv::Archived<T::Record>>,
-        new: Option<&::rkyv::Archived<T::Record>>,
+        old: Option<&[u8]>,
+        new: Option<&[u8]>,
     ) -> Result<(), TableErr> {
-        let old = old.map(<T::Record as FieldSchema<Name>>::project_archived);
-        let new = new.map(<T::Record as FieldSchema<Name>>::project_archived);
+        let old = old.map(<T::Record as FieldSchema<Name>>::read);
+        let new = new.map(<T::Record as FieldSchema<Name>>::read);
         if let (Some(old), Some(new)) = (old, new)
             && IndexedValue::<T, Name>::cmp_archived(old, new).is_eq()
         {
             return Ok(());
         }
 
-        let to_owned = |value| {
-            ::rkyv::deserialize::<IndexedValue<T, Name>, ::rkyv::rancor::Error>(value)
-                .map_err(|error| CodecErr::new(CodecPhase::ToOwned, error.to_string()))
-        };
-        let old = old.map(to_owned).transpose()?;
-        let new = new.map(to_owned).transpose()?;
+        let old = old.map(IndexedValue::<T, Name>::from_archived);
+        let new = new.map(IndexedValue::<T, Name>::from_archived);
         let old = old
             .as_ref()
             .map(|old| IndexKey::<T, Name>::encode(old.as_input()))
@@ -1288,18 +1228,8 @@ where
 
         for row in records.iter().map_err(backend)? {
             let (key, record) = row.map_err(backend)?;
-            let damaged = |error: ::rkyv::rancor::Error| {
-                let (table, key) = (T::ID.encode(), key.value());
-                backend(format_args!("record {key:?} of {table}: {error}"))
-            };
-            let record = ::rkyv::access::<::rkyv::Archived<T::Record>, ::rkyv::rancor::Error>(
-                record.value(),
-            )
-            .map_err(damaged)?;
-            let value = ::rkyv::deserialize::<IndexedValue<T, Name>, ::rkyv::rancor::Error>(
-                <T::Record as FieldSchema<Name>>::project_archived(record),
-            )
-            .map_err(damaged)?;
+            let value = <T::Record as FieldSchema<Name>>::read(record.value());
+            let value = IndexedValue::<T, Name>::from_archived(value);
             let value = IndexKey::<T, Name>::encode(value.as_input()).map_err(backend)?;
             let other = match self {
                 Self::Unique(table) => table

@@ -20,6 +20,7 @@ impl Storable for bool {
     type Owned = bool;
     type View<'a> = bool;
     type Bytes<'a> = [u8; 1];
+    type FieldView<'a> = bool;
 
     fn as_input(&self) -> &Self::Input {
         self
@@ -29,19 +30,20 @@ impl Storable for bool {
         Ok([u8::from(*value)])
     }
 
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
+    fn view(bytes: &[u8]) -> Self::View<'_> {
         match bytes {
-            [0] => Ok(false),
-            [1] => Ok(true),
-            _ => Err(CodecErr::new(
-                CodecPhase::View,
-                format!("invalid bool byte pattern: {bytes:?}"),
-            )),
+            [0] => false,
+            [1] => true,
+            _ => Damaged::panic("invalid bool"),
         }
     }
 
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
-        Ok(view)
+    fn to_owned(view: Self::View<'_>) -> Self::Owned {
+        view
+    }
+
+    fn view_field(field: &::rkyv::Archived<Self>) -> Self::FieldView<'_> {
+        *field
     }
 }
 
@@ -63,8 +65,8 @@ impl Orderable for bool {
 
     #[inline(always)]
     fn cmp_key_part(
-        left: &KeyPart<'_, ::rkyv::Archived<Self>>,
-        right: &KeyPart<'_, ::rkyv::Archived<Self>>,
+        left: &StoredPart<'_, ::rkyv::Archived<Self>>,
+        right: &StoredPart<'_, ::rkyv::Archived<Self>>,
     ) -> core::cmp::Ordering {
         u8::cmp_key(left.bytes(), right.bytes())
     }

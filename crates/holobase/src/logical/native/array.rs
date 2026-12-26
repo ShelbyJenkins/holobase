@@ -44,6 +44,7 @@ where
     type Owned = [T::Owned; N];
     type View<'a> = &'a [u8];
     type Bytes<'a> = Vec<u8>;
+    type FieldView<'a> = &'a ::rkyv::Archived<Self>;
 
     fn as_input(&self) -> &Self::Input {
         self
@@ -62,30 +63,24 @@ where
         Ok(output)
     }
 
-    fn view(bytes: &[u8]) -> Result<Self::View<'_>, CodecErr> {
+    fn view(bytes: &[u8]) -> Self::View<'_> {
         let mut frame = Frame::new(bytes);
         for _ in 0..N {
-            frame.take::<T>()?;
+            frame.take::<T>();
         }
-        frame.finish()?;
+        frame.finish();
 
-        Ok(bytes)
+        bytes
     }
 
-    fn to_owned(view: Self::View<'_>) -> Result<Self::Owned, CodecErr> {
+    fn to_owned(view: Self::View<'_>) -> Self::Owned {
         let mut frame = Frame::new(view);
-        let mut owned = Vec::with_capacity(N);
 
-        for _ in 0..N {
-            owned.push(T::to_owned(T::view(frame.take::<T>()?)?)?);
-        }
+        core::array::from_fn(|_| T::to_owned(T::view(frame.take::<T>())))
+    }
 
-        owned.try_into().map_err(|_| {
-            CodecErr::new(
-                CodecPhase::ToOwned,
-                format!("array frame did not yield {N} elements"),
-            )
-        })
+    fn view_field(field: &::rkyv::Archived<Self>) -> Self::FieldView<'_> {
+        field
     }
 }
 
