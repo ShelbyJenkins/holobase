@@ -138,6 +138,8 @@ fn other_files_are_refused_and_stay_as_they_are() {
         let before = fs::read(path).unwrap();
         let error = plain::AppDatabase::open_existing(path).err().unwrap();
         assert!(plain::AppDatabase::open_or_create(path).is_err());
+        assert!(plain::AppDatabase::reconcile(path).is_err());
+        assert!(plain::AppDatabase::check_integrity(path).is_err());
         assert!(fs::read(path).unwrap() == before);
 
         error
@@ -153,6 +155,8 @@ fn other_files_are_refused_and_stay_as_they_are() {
         write.open_table(numbers).unwrap();
     });
     assert!(matches!(refused(&path), DatabaseErr::FileForeign));
+    crash(&path);
+    assert!(matches!(refused(&path), DatabaseErr::FileForeign));
 
     let path = new_path("format.redb");
     drop(plain::AppDatabase::create_new(&path).unwrap());
@@ -160,6 +164,11 @@ fn other_files_are_refused_and_stay_as_they_are() {
         let marker = TableDefinition::<(), u64>::new("holobase");
         write.open_table(marker).unwrap().insert((), 2).unwrap();
     });
+    assert!(matches!(
+        refused(&path),
+        DatabaseErr::FileFormat { found: 2 }
+    ));
+    crash(&path);
     assert!(matches!(
         refused(&path),
         DatabaseErr::FileFormat { found: 2 }
@@ -230,6 +239,36 @@ fn reconcile_gives_a_file_the_declared_indexes() {
     let refused = indexed::AppDatabase::open_existing(&path);
     assert!(matches!(refused, Err(DatabaseErr::IndexMissing { .. })));
     reconcile("c@x");
+
+    // A primary that stopped maintaining the indexes can leave them stale.
+    let plain = TableDefinition::<(), ()>::new("<Humans:1>record:unindexed_set");
+    change(&path, |write| {
+        let mut tables = write.list_tables().unwrap();
+        let records = tables.find(|table| table.name().contains(">record:"));
+        write.rename_table(records.unwrap(), plain).unwrap();
+    });
+    let before = fs::read(&path).unwrap();
+    assert!(matches!(
+        indexed::AppDatabase::reconcile(&path),
+        Err(DatabaseErr::FileDamaged { .. })
+    ));
+    assert!(fs::read(&path).unwrap() == before);
+
+    // A missing primary cannot be rebuilt from the surviving indexes.
+    change(&path, |write| {
+        write.delete_table(plain).unwrap();
+    });
+    let before = fs::read(&path).unwrap();
+    for result in [
+        indexed::AppDatabase::check_integrity(&path),
+        indexed::AppDatabase::open_existing(&path).map(drop),
+        indexed::AppDatabase::open_or_create(&path).map(drop),
+        indexed::AppDatabase::reconcile(&path).map(drop),
+        plain::AppDatabase::reconcile(&path).map(drop),
+    ] {
+        assert!(matches!(result, Err(DatabaseErr::FileDamaged { .. })));
+    }
+    assert!(fs::read(&path).unwrap() == before);
 }
 
 #[test]

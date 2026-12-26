@@ -4,18 +4,22 @@
 //! Opens and creates database files, and starts the transactions that their
 //! tables are read and written in.
 
+mod opening;
+
+use self::opening::{OpenMode, OpeningFile};
 use super::{Sealed, TableErr, table::TableSpec};
 use crate::identity::Ident;
 use ::redb::{
-    DatabaseError, Key, MultimapTableDefinition, MultimapTableHandle, ReadOnlyDatabase,
-    ReadableDatabase, ReadableMultimapTable, ReadableTable, StorageError, TableDefinition,
-    TableError, TableHandle, Value, backends::FileBackend,
+    DatabaseError, Key, MultimapTableDefinition, MultimapTableHandle, ReadableDatabase,
+    ReadableMultimapTable, ReadableTable, StorageError, TableDefinition, TableError, TableHandle,
+    Value, backends::FileBackend,
 };
 use core::{
     cell::Cell,
     sync::atomic::{AtomicBool, Ordering},
 };
 use std::{
+    collections::HashSet,
     fs::OpenOptions,
     io::ErrorKind,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -117,21 +121,7 @@ impl Database {
 
     /// Creates a database in a new file.
     pub fn create_new(path: impl AsRef<Path>, tables: &[TableSpec]) -> Result<Self, DatabaseErr> {
-        // redb opens a file that exists, so the new one is made here.
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(path)
-            .map_err(|error| match error.kind() {
-                ErrorKind::AlreadyExists => DatabaseErr::FileExists,
-                _ => DatabaseErr::backend("create", error),
-            })?;
-
-        Self::new(
-            ::redb::Database::builder().create_with_backend(FileBackend::new(file)),
-            tables,
-        )
+        Self::open(path.as_ref(), OpenMode::New, tables)
     }
 
     /// Opens the database in an existing file.
@@ -139,8 +129,7 @@ impl Database {
         path: impl AsRef<Path>,
         tables: &[TableSpec],
     ) -> Result<Self, DatabaseErr> {
-        Self::check_file(path.as_ref())?;
-        Self::new(::redb::Database::open(path), tables)
+        Self::open(path.as_ref(), OpenMode::Existing, tables)
     }
 
     /// Opens the database in a file, or creates it if the file is missing.
@@ -148,8 +137,7 @@ impl Database {
         path: impl AsRef<Path>,
         tables: &[TableSpec],
     ) -> Result<Self, DatabaseErr> {
-        Self::check_file(path.as_ref())?;
-        Self::new(::redb::Database::create(path), tables)
+        Self::open(path.as_ref(), OpenMode::OpenOrCreate, tables)
     }
 
     /// Opens the database in an existing file, and changes its indexes to the
@@ -168,7 +156,7 @@ impl Database {
         }
 
         // Without the list, because the tables are compared below.
-        let database = Self::new(::redb::Database::open(path), &[])?;
+        let database = Self::open_existing(path, &[])?;
         let write = database.write()?;
         let transaction = &write.transaction;
         for table in tables {
@@ -191,44 +179,36 @@ impl Database {
         let mut checked = ::redb::Database::builder();
         // Filling redb's cache takes longer than reading the file again.
         checked.set_check_integrity_on_open(true).set_cache_size(0);
-        let stored = catch_unwind(AssertUnwindSafe(|| match checked.open_read_only(&path) {
+        catch_unwind(AssertUnwindSafe(|| match checked.open_read_only(&path) {
             // A crash left it open, and only an opening for writing can repair that.
             Err(DatabaseError::RepairAborted) => {
-                Self::stored_tables(&checked.open(&path).map_err(DatabaseErr::database)?)
+                OpeningFile::open(path.as_ref(), OpenMode::Existing, &checked).map(drop)
             }
-            opened => Self::stored_tables(&opened.map_err(DatabaseErr::database)?),
+            opened => Self::stored_tables(&opened.map_err(DatabaseErr::database)?).map(drop),
         }))
         // At some damage redb panics instead.
         .map_err(|_| DatabaseErr::FileDamaged {
             message: "redb panicked".to_owned(),
-        })?;
+        })?
+    }
 
-        stored.map(drop)
+    fn open(path: &Path, mode: OpenMode, tables: &[TableSpec]) -> Result<Self, DatabaseErr> {
+        let (database, stored) = OpeningFile::open(path, mode, &::redb::Database::builder())?;
+        Self::new(database, tables, &stored)
     }
 
     fn new(
-        opened: Result<::redb::Database, DatabaseError>,
+        opened: ::redb::Database,
         tables: &[TableSpec],
+        stored: &[String],
     ) -> Result<Self, DatabaseErr> {
-        let opened = opened.map_err(DatabaseErr::database)?;
         let database = Self {
             database: Arc::new(opened),
         };
         TableSpec::assert_distinct(tables);
-        database.check_tables(tables)?;
+        database.check_tables(tables, stored)?;
 
         Ok(database)
-    }
-
-    /// Refuses a file that is not ours while it is still unchanged, because redb
-    /// writes to every file that it opens for writing.
-    fn check_file(path: &Path) -> Result<(), DatabaseErr> {
-        match ReadOnlyDatabase::open(path) {
-            Ok(database) => Self::stored_tables(&database).map(drop),
-            // It is missing or empty, needs a repair before it can be read, or fails
-            // to open for writing too.
-            Err(_) => Ok(()),
-        }
     }
 
     /// Returns the names of all stored tables, or fails if they are not ours.
@@ -239,10 +219,9 @@ impl Database {
             .map_err(|error| DatabaseErr::backend("open", error))?;
         let tables = read.list_tables().map_err(backend)?;
         let multimap_tables = read.list_multimap_tables().map_err(backend)?;
-        let stored: Vec<_> = tables
-            .map(|table| table.name().to_owned())
-            .chain(multimap_tables.map(|table| table.name().to_owned()))
-            .collect();
+        let mut stored: Vec<_> = tables.map(|table| table.name().to_owned()).collect();
+        let ordinary = stored.len();
+        stored.extend(multimap_tables.map(|table| table.name().to_owned()));
         if stored.is_empty() {
             return Ok(stored);
         }
@@ -253,17 +232,40 @@ impl Database {
             Err(_) => None,
         };
         match format {
-            Some(Self::FORMAT) => Ok(stored),
-            Some(found) => Err(DatabaseErr::FileFormat { found }),
-            None => Err(DatabaseErr::FileForeign),
+            Some(Self::FORMAT) => {}
+            Some(found) => return Err(DatabaseErr::FileFormat { found }),
+            None => return Err(DatabaseErr::FileForeign),
         }
+
+        // An index is only current if the stored primary maintains it.
+        const INDEXED: &str =
+            const_format::concatcp!(">record:", crate::RecordKind::INDEXED_SET, ":[");
+        let mut indexes = HashSet::new();
+        for name in &stored[..ordinary] {
+            if let Some((id, fields)) = name
+                .strip_suffix(']')
+                .and_then(|name| name.split_once(INDEXED))
+            {
+                indexes.extend(fields.split_terminator(',').map(|field| (id, field)));
+            }
+        }
+        for name in &stored {
+            if let Some(index) = name.split_once(">index:")
+                && !indexes.contains(&index)
+            {
+                return Err(DatabaseErr::FileDamaged {
+                    message: format!("no stored record table declares the index {name}"),
+                });
+            }
+        }
+
+        Ok(stored)
     }
 
     /// Compares the listed tables with the stored ones and creates those that are
     /// missing.
-    fn check_tables(&self, tables: &[TableSpec]) -> Result<(), DatabaseErr> {
+    fn check_tables(&self, tables: &[TableSpec], stored: &[String]) -> Result<(), DatabaseErr> {
         let backend = |error| DatabaseErr::backend("open", error);
-        let stored = Self::stored_tables(&*self.database)?;
         let write = self.write()?;
         let transaction = &write.transaction;
         if stored.is_empty() {
@@ -279,7 +281,7 @@ impl Database {
                     declared: table.physical_name,
                 });
             }
-            if let Some(index) = table.missing_index(&stored) {
+            if let Some(index) = table.missing_index(stored) {
                 return Err(DatabaseErr::IndexMissing { index });
             }
             (table.open_write)(transaction).map_err(DatabaseErr::table)?;
@@ -513,9 +515,11 @@ mod tests {
         fn open(&self) -> Result<Database, DatabaseErr> {
             let opened = ::redb::Database::builder()
                 .set_cache_size(0)
-                .create_with_backend(self.clone());
+                .create_with_backend(self.clone())
+                .map_err(DatabaseErr::database)?;
+            let stored = Database::stored_tables(&opened)?;
 
-            Database::new(opened, &[Humans::<1>::SPEC])
+            Database::new(opened, &[Humans::<1>::SPEC], &stored)
         }
 
         fn step(&self) -> Result<(), BackendError> {
