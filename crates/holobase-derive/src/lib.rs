@@ -391,7 +391,7 @@ fn expand_newtype(input: &DeriveInput, runtime: &TokenStream2) -> Result<TokenSt
             const FIXED_WIDTH: ::core::option::Option<usize> = #storable::FIXED_WIDTH;
             type Input = #name;
             type Owned = #name;
-            type View<'a> = #storable::View<'a>;
+            type View<'a> = Self;
             type Bytes<'a> = #storable::Bytes<'a>;
             type FieldView<'a> = Self;
 
@@ -405,12 +405,12 @@ fn expand_newtype(input: &DeriveInput, runtime: &TokenStream2) -> Result<TokenSt
                 #storable::bytes(#storable::as_input(&value.#member))
             }
 
-            fn view(bytes: &[u8]) -> Self::View<'_> {
-                #storable::view(bytes)
+            fn view(bytes: &[u8]) -> Self {
+                Self { #member: #storable::to_owned(#storable::view(bytes)) }
             }
 
-            fn to_owned(view: Self::View<'_>) -> Self::Owned {
-                Self { #member: #storable::to_owned(view) }
+            fn to_owned(view: Self) -> Self {
+                view
             }
 
             fn view_field(field: &#rkyv::Archived<Self>) -> Self {

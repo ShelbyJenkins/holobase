@@ -43,6 +43,8 @@ pub trait Storable: crate::__private::RkyvAdmitted + Sealed + 'static {
     /// without changing the table API.
     type Input: ?Sized + 'static;
     type Owned: 'static;
+    /// What `view` returns for a key or a record of this type. A newtype is returned as
+    /// itself, which copies it.
     type View<'a>: 'a
     where
         Self: 'a;

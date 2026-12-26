@@ -53,13 +53,8 @@ fn newtypes_delegate_the_inner_codec() {
     assert_eq!(UserId::FIXED_WIDTH, u64::FIXED_WIDTH);
     assert_eq!(NamedUserId::FIXED_WIDTH, u64::FIXED_WIDTH);
 
-    let user_view = UserId::view(user_bytes.as_ref());
-    let named_view = NamedUserId::view(named_bytes.as_ref());
-
-    assert_eq!(user_view, 42);
-    assert_eq!(named_view, 42);
-    assert_eq!(UserId::to_owned(user_view), user);
-    assert_eq!(NamedUserId::to_owned(named_view), named);
+    assert_eq!(UserId::view(user_bytes.as_ref()), user);
+    assert_eq!(NamedUserId::view(named_bytes.as_ref()), named);
 }
 
 #[test]
