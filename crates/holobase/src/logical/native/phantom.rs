@@ -58,7 +58,9 @@ impl<T: ?Sized + 'static> Storable for PhantomData<T> {
 
 // One logical value, like unit.
 impl<T: ?Sized + 'static> Orderable for PhantomData<T> {
-    fn cmp_view(_left: &Self::View<'_>, _right: &Self::View<'_>) -> core::cmp::Ordering {
+    fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
+        Self::view(left);
+        Self::view(right);
         core::cmp::Ordering::Equal
     }
 

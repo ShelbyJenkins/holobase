@@ -370,10 +370,6 @@ fn expand_newtype(input: &DeriveInput, runtime: &TokenStream2) -> Result<TokenSt
                 #orderable::cmp_key(left, right)
             }
 
-            fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> ::core::cmp::Ordering {
-                #orderable::cmp_view(left, right)
-            }
-
             fn cmp_archived(
                 left: &#rkyv::Archived<Self>,
                 right: &#rkyv::Archived<Self>,
@@ -684,7 +680,7 @@ fn expand_view(input: &DeriveInput, runtime: &TokenStream2) -> Option<TokenStrea
 fn expand_orderable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenStream2 {
     let name = &input.ident;
     let rkyv = rkyv_path(runtime);
-    let (cmp_view, cmp_archived, cmp_key_part) = match &input.data {
+    let (cmp_archived, cmp_key_part) = match &input.data {
         Data::Struct(data) => {
             let compare = |function: TokenStream2| {
                 comparison_chain(data.fields.iter().enumerate().map(|(position, field)| {
@@ -696,13 +692,11 @@ fn expand_orderable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenSt
                 }))
             };
             (
-                quote!(cmp_key(left.0, right.0)),
                 compare(quote!(#runtime::__private::cmp_field_at)),
                 compare(quote!(#runtime::__private::cmp_key_field_at)),
             )
         }
         Data::Enum(data) => (
-            quote!(cmp_archived(*left, *right)),
             archived_variant_match(data, name, runtime),
             key_variant_match(data, runtime),
         ),
@@ -716,13 +710,6 @@ fn expand_orderable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenSt
                     &#runtime::__private::StoredPart::root(left),
                     &#runtime::__private::StoredPart::root(right),
                 )
-            }
-
-            fn cmp_view(
-                left: &<Self as #runtime::logical::Storable>::View<'_>,
-                right: &<Self as #runtime::logical::Storable>::View<'_>,
-            ) -> ::core::cmp::Ordering {
-                <Self as #runtime::logical::Orderable>::#cmp_view
             }
 
             fn cmp_archived(

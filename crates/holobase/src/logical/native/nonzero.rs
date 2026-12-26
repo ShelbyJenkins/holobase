@@ -70,11 +70,9 @@ macro_rules! native_nonzero {
             }
 
             impl Orderable for $nonzero {
-                fn cmp_view(
-                    left: &Self::View<'_>,
-                    right: &Self::View<'_>,
-                ) -> ::core::cmp::Ordering {
-                    left.get().cmp(&right.get())
+                #[inline]
+                fn cmp_key(left: &[u8], right: &[u8]) -> ::core::cmp::Ordering {
+                    Self::view(left).cmp(&Self::view(right))
                 }
 
                 fn cmp_archived(

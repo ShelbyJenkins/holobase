@@ -96,10 +96,6 @@ where
     Self: ::rkyv::Archive<Archived = ::rkyv::vec::ArchivedVec<::rkyv::Archived<T>>>,
 {
     fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
-        Self::cmp_view(&left, &right)
-    }
-
-    fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
         if frame::holds_bytes::<T>() {
             return left.cmp(right);
         }

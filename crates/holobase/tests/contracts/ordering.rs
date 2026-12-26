@@ -39,7 +39,7 @@ struct NoFields {}
 struct Newtype(u16);
 
 /// Compares the stored bytes like redb does. Comparing the archived values, which an
-/// index does, and the views must agree.
+/// index does, must agree.
 fn compare<T: Orderable>(left: &T, right: &T) -> Ordering {
     let left_bytes = T::bytes(left.as_input()).unwrap();
     let right_bytes = T::bytes(right.as_input()).unwrap();
@@ -47,9 +47,6 @@ fn compare<T: Orderable>(left: &T, right: &T) -> Ordering {
     let archived = [left, right].map(|value| to_bytes(value).unwrap());
     let [left, right] = [&archived[0], &archived[1]].map(|bytes| StoredPart::root(bytes).check());
     assert_eq!(T::cmp_archived(left, right), ordering);
-    let left = T::view(left_bytes.as_ref());
-    let right = T::view(right_bytes.as_ref());
-    assert_eq!(T::cmp_view(&left, &right), ordering);
 
     ordering
 }

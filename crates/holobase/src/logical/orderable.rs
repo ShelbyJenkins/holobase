@@ -33,17 +33,11 @@ pub trait Orderable: Storable {
     /// affordable here: for a root whose validation walks its whole archived
     /// graph, every comparison re-checks fields the comparator never reads.
     ///
-    /// The default keeps the validating read. A type made of others overrides this
-    /// to check only what the comparison reads.
-    fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
-        Self::cmp_view(&Self::view(left), &Self::view(right))
-    }
-
-    /// Compares two decoded standalone roots.
+    /// A type made of others checks only what the comparison reads.
     ///
     /// The comparison must be deterministic, total, antisymmetric, and
     /// transitive. Root and archived comparison must agree.
-    fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering;
+    fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering;
 
     /// Compares two archived occurrences of this type.
     ///

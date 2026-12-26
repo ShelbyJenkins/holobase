@@ -105,10 +105,6 @@ where
         >,
 {
     fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
-        Self::cmp_view(&left, &right)
-    }
-
-    fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
         match (split(left), split(right)) {
             (Ok(left), Ok(right)) => T::cmp_key(left, right),
             (Ok(_), Err(_)) => core::cmp::Ordering::Less,

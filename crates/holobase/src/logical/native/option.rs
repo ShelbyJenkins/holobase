@@ -100,10 +100,6 @@ where
     Self: ::rkyv::Archive<Archived = ::rkyv::option::ArchivedOption<::rkyv::Archived<T>>>,
 {
     fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
-        Self::cmp_view(&left, &right)
-    }
-
-    fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
         match (split::<T>(left), split::<T>(right)) {
             (None, None) => core::cmp::Ordering::Equal,
             (None, Some(_)) => core::cmp::Ordering::Less,

@@ -53,7 +53,10 @@ impl RkyvAdmitted for () {
 // so equality is still identity. A table keyed by unit holds one entry because
 // there is one key to hold, not because distinct keys collapsed.
 impl Orderable for () {
-    fn cmp_view(_left: &Self::View<'_>, _right: &Self::View<'_>) -> core::cmp::Ordering {
+    #[inline]
+    fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
+        Self::view(left);
+        Self::view(right);
         core::cmp::Ordering::Equal
     }
 

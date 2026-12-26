@@ -66,12 +66,9 @@ macro_rules! native_scalar_storage {
 
             impl Orderable for $type {
                 #[inline]
-                fn cmp_view(
-                    left: &Self::View<'_>,
-                    right: &Self::View<'_>,
-                ) -> ::core::cmp::Ordering {
+                fn cmp_key(left: &[u8], right: &[u8]) -> ::core::cmp::Ordering {
                     let compare: fn(&$type, &$type) -> ::core::cmp::Ordering = $compare;
-                    compare(left, right)
+                    compare(&Self::view(left), &Self::view(right))
                 }
 
                 fn cmp_archived(

@@ -52,8 +52,9 @@ impl RkyvAdmitted for bool {
 }
 
 impl Orderable for bool {
-    fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
-        left.cmp(right)
+    #[inline]
+    fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
+        Self::view(left).cmp(&Self::view(right))
     }
 
     fn cmp_archived(

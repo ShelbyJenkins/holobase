@@ -68,10 +68,6 @@ where
         T::cmp_key(left, right)
     }
 
-    fn cmp_view(left: &Self::View<'_>, right: &Self::View<'_>) -> core::cmp::Ordering {
-        T::cmp_view(left, right)
-    }
-
     fn cmp_archived(
         left: &::rkyv::Archived<Self>,
         right: &::rkyv::Archived<Self>,

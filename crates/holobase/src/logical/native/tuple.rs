@@ -98,13 +98,6 @@ macro_rules! native_tuple {
                 >,
             {
                 fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
-                    Self::cmp_view(&left, &right)
-                }
-
-                fn cmp_view(
-                    left: &Self::View<'_>,
-                    right: &Self::View<'_>,
-                ) -> core::cmp::Ordering {
                     let mut left = Frame::new(left);
                     let mut right = Frame::new(right);
 
