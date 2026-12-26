@@ -1,6 +1,10 @@
 use super::*;
 use crate::identity::SchemaIdentity;
-use core::ops::{Bound, RangeBounds};
+use core::{
+    any::TypeId,
+    ops::{Bound, RangeBounds},
+};
+use std::borrow::Cow;
 
 /// redb sees every storable column as opaque bytes; the [`Storable`] impl
 /// does the rest.
@@ -117,6 +121,15 @@ impl<S: Storable + ?Sized, I: SchemaIdentity<S>> ::redb::Value for ValueBytes<S,
 impl<S: Orderable, I: SchemaIdentity<S>> ::redb::Key for ValueBytes<S, I> {
     fn compare(left: &[u8], right: &[u8]) -> ::core::cmp::Ordering {
         S::cmp_key(left, right)
+    }
+
+    fn separator<'a>(left: &'a [u8], right: &'a [u8]) -> Cow<'a, [u8]> {
+        // Vec<u8> sorts bytewise and every prefix is a valid key.
+        if TypeId::of::<S>() == TypeId::of::<Vec<u8>>() {
+            <&[u8] as ::redb::Key>::separator(left, right)
+        } else {
+            Cow::Borrowed(left)
+        }
     }
 }
 
