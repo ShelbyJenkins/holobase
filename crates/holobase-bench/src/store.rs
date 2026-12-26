@@ -90,6 +90,7 @@ pub trait Store: Send + Sized {
     fn score_sum(&self) -> u64;
     /// Reads every field of every user without copying it.
     fn scan_users(&self) -> u64;
+    fn scan_objects(&self, visit: impl FnMut(Hash, u64, u64));
 
     /// Hashes a table in the order of its key and of each index, to compare what the
     /// databases hold after a write.

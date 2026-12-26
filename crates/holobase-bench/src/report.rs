@@ -129,18 +129,22 @@ impl Run {
     /// The first line of the file. Only runs that did the same can be compared.
     pub fn workload(rows: u64) -> String {
         let (version, sqlite) = (Data::VERSION, rusqlite::version());
+        let suite = if cfg!(feature = "published") {
+            "published"
+        } else {
+            "own"
+        };
 
-        format!("workload {version} with {rows} records and SQLite {sqlite}\n")
+        format!("workload {version} ({suite}) with {rows} records and SQLite {sqlite}\n")
     }
 
-    pub fn load(path: &Path, rows: u64) -> Self {
-        let run = fs::read_to_string(path).unwrap();
-        assert!(
-            run.starts_with(&Self::workload(rows)),
-            "the programs do not do the same"
-        );
+    pub fn load(path: &Path, rows: u64) -> Result<Self, &'static str> {
+        let run = fs::read_to_string(path).map_err(|_| "no readable benchmark results")?;
+        if !run.starts_with(&Self::workload(rows)) {
+            return Err("different suite, workload version, row count or SQLite version");
+        }
 
-        Self(run)
+        Ok(Self(run))
     }
 
     /// Returns nothing if the program does not have the case.
@@ -177,7 +181,7 @@ impl Pair {
 
     /// Prints what changed in a case, and returns if it got worse. SQLite is the same in
     /// both programs, so it shows how fast the computer was.
-    pub fn print(pairs: &[Self], case: &str, unit: Unit) -> bool {
+    pub fn print(pairs: &[Self], case: &str, unit: Unit) -> Option<bool> {
         // By chance alone all of 7 pairs are on the same side of 1 once in 64 cases, and
         // much more rarely this far from it.
         let limit = match unit {
@@ -186,8 +190,8 @@ impl Pair {
         };
         let change = |pair: &Self| Some(pair.old.ratio(case)? / pair.new.ratio(case)?);
         let Some(mut changes) = pairs.iter().map(change).collect::<Option<Vec<_>>>() else {
-            println!("{case:<54}{:>8}   not in the old program", "");
-            return false;
+            println!("{case:<54}{:>8}   missing from one or more runs", "");
+            return None;
         };
         changes.sort_unstable_by(f64::total_cmp);
         let middle = changes[changes.len() / 2];
@@ -203,7 +207,7 @@ impl Pair {
         };
         println!("{case:<54}{middle:>8.2}   {least:.2} to {most:.2}   {verdict}");
 
-        is_worse
+        Some(is_worse)
     }
 }
 

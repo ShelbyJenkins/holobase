@@ -231,6 +231,15 @@ impl Store for Holobase {
         .sum()
     }
 
+    fn scan_objects(&self, mut visit: impl FnMut(Hash, u64, u64)) {
+        let objects = self.read().objects;
+        for row in objects.range(..).unwrap() {
+            let (hash, object) = row.unwrap();
+            let object = object.view();
+            visit(hash.to_owned(), object.size(), object.kind());
+        }
+    }
+
     fn hash_users(&self) -> u64 {
         let users = self.read().users;
         let mut hasher = DefaultHasher::new();

@@ -470,6 +470,16 @@ impl Store for Sqlite {
         })
     }
 
+    fn scan_objects(&self, mut visit: impl FnMut(Hash, u64, u64)) {
+        self.scan("SELECT hash, size, kind FROM objects ORDER BY hash")
+            .each([], |row| {
+                let size = row.get::<_, i64>(1)? as u64;
+                let kind = row.get::<_, i64>(2)? as u64;
+                visit(row.get(0)?, size, kind);
+                Ok(0)
+            });
+    }
+
     fn hash_users(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
         for sql in [

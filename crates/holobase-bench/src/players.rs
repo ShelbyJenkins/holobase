@@ -154,8 +154,14 @@ impl Step {
     }
 
     pub fn respawn(data: &Data, round: usize, count: usize) -> Work<Self> {
+        // Updating the same player twice would leave the coordinates unchanged.
+        let mut ids = Vec::from_iter(0..Player::count(data));
+        assert!(count <= ids.len());
+        Rng::new(2, round).shuffle(&mut ids);
+        ids.truncate(count);
+
         Work {
-            steps: vec![Self::Respawn(Self::ids(data, round, count), round as i64)],
+            steps: vec![Self::Respawn(ids, round as i64)],
             operations: count,
             undo: Some(vec![]),
         }

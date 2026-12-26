@@ -50,8 +50,12 @@ fn main() -> ExitCode {
     };
 
     match args.compare(old) {
-        0 => ExitCode::SUCCESS,
-        _ => ExitCode::FAILURE,
+        Ok(0) => ExitCode::SUCCESS,
+        Ok(_) => ExitCode::FAILURE,
+        Err(err) => {
+            eprintln!("{err}");
+            ExitCode::from(2)
+        }
     }
 }
 
@@ -181,48 +185,68 @@ with one file, large values.";
     }
 
     /// Returns how many cases got worse since the old program.
-    fn compare(&self, old: &Path) -> usize {
+    fn compare(&self, old: &Path) -> Result<usize, String> {
         const PAIRS: usize = 7;
 
         let folder = Folder::new(&self.dir);
-        let file = folder.0.join("run");
         let new = std::env::current_exe().unwrap();
         if fs::read(old).ok() == fs::read(&new).ok() {
             eprintln!("Both programs are the same, so this only shows how much the times vary.");
         }
-        let run = |program: &Path| {
+        let mut run_number = 0;
+        let mut run = |program: &Path| {
+            run_number += 1;
+            let file = folder.0.join(format!("run-{run_number}"));
             let mut child = Command::new(program);
             child
                 .arg(&self.word)
                 .args(["--quick", "--rows", &self.rows.to_string()]);
             child.arg("--dir").arg(&folder.0).arg("--save").arg(&file);
-            let status = child.stdout(Stdio::null()).status().unwrap();
-            assert!(
-                status.success(),
-                "{} failed, or has none of these cases",
-                program.display()
-            );
-            Run::load(&file, self.rows)
+            let status = child
+                .stdout(Stdio::null())
+                .status()
+                .map_err(|err| format!("{}: {err}", program.display()))?;
+            if !status.success() {
+                return Err(format!(
+                    "{} failed, or has none of these cases",
+                    program.display()
+                ));
+            }
+            Run::load(&file, self.rows).map_err(|err| format!("{}: {err}", program.display()))
         };
         let pair = |at| {
             eprintln!("pair {} of {PAIRS}", at + 1);
-            if at % 2 == 0 {
-                let old = run(old);
+            let pair = if at % 2 == 0 {
                 Pair {
-                    old,
-                    new: run(&new),
+                    old: run(old)?,
+                    new: run(&new)?,
                 }
             } else {
-                let new = run(&new);
-                Pair { old: run(old), new }
-            }
+                let new = run(&new)?;
+                Pair {
+                    old: run(old)?,
+                    new,
+                }
+            };
+            Ok(pair)
         };
-        let pairs = Vec::from_iter((0..PAIRS).map(pair));
+        let pairs = (0..PAIRS).map(pair).collect::<Result<Vec<_>, String>>()?;
         Pair::print_head();
 
-        self.cases()
-            .filter(|(_, case)| Pair::print(&pairs, case.name, case.unit))
-            .count()
+        let (mut compared, mut skipped, mut worse) = (0, 0, 0);
+        for (_, case) in self.cases() {
+            if let Some(is_worse) = Pair::print(&pairs, case.name, case.unit) {
+                compared += 1;
+                worse += usize::from(is_worse);
+            } else {
+                skipped += 1;
+            }
+        }
+        println!("{compared} compared, {skipped} skipped, {worse} worse");
+        if compared == 0 {
+            return Err("The programs have no comparable cases.".into());
+        }
+        Ok(worse)
     }
 }
 
