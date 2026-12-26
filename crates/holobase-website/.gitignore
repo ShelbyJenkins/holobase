@@ -1,0 +1,2 @@
+# The root ignores it, but the page should come out the same everywhere.
+!Cargo.lock

@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 440" role="img" aria-label="At night in the hotel, Emma and Jane Eyre sleep in lit rooms, rooms 1 and 4 are dark, and the clerk sits under a lamp at the desk, chin on hand, beside a vase with the tulips." fill="none" stroke-linecap="round" stroke-linejoin="round" font-family="'Familjen Grotesk', 'Segoe UI', system-ui, sans-serif">
+  <path d="M0 0H360V10H355V428H360V440H0V428H5V10H0Z" fill="#C22F1C"/>
+  <text x="180" y="44" text-anchor="middle" font-size="42" font-weight="700" letter-spacing="0.5" fill="#FFFFFF">HOTEL LIBRARY</text>
+  <g transform="translate(16 254)">
+    <path d="M0 0V-96H159V0Z" fill="#15181A"/>
+    <text x="153" y="-68" text-anchor="end" font-size="30" font-weight="700" fill="#C22F1C">1</text>
+    <g transform="translate(24 0)" stroke="#EAEEEB" stroke-width="1.1" fill="#15181A">
+      <path d="M0-3V-60L-15-74V-31L0-17M120-16V-3"/>
+      <path d="M0-42H80V-17H0Z"/>
+      <path d="M50-13V-42C48-49 43-54 36-57H102C114-57 122-51 122-41V-13Z" fill="#15181A"/>
+      <path d="M50-13V-42C48-49 43-54 36-57H49C56-54 61-49 63-42V-13Z"/>
+      <path d="M2-43C5-50 1-59 3-66C14-63 26-63 38-67C36-59 38-50 42-43C28-41 14-41 2-43Z"/>
+    </g>
+  </g>
+  <g transform="translate(185 254)">
+    <path d="M0 0V-96H159V0Z" fill="#FFFFFF"/>
+    <text x="153" y="-68" text-anchor="end" font-size="30" font-weight="700" fill="#C22F1C">2</text>
+    <g transform="translate(24 0)" stroke="#15181A" stroke-width="2" fill="#FFFFFF">
+      <path d="M0-3V-60L-15-74V-31L0-17M120-16V-3"/>
+      <path d="M0-42H80V-17H0Z"/>
+      <path d="M3-42C-1-47-1-55 4-61C20-58 50-54 82-51V-42Z"/>
+      <g transform="translate(15 -50) rotate(3)">
+        <path d="M0-2L-11-12V-29L0-19Z" stroke-width="1"/>
+        <path d="M-3-6V-21M-6-9V-24M-8.5-11V-26" stroke-width="1"/>
+        <path d="M0-20L-12-30.5H58L70-20Z" fill="#15181A"/>
+        <path d="M0 0H70V-20H0C-2-14-2-6 0 0Z"/>
+        <path d="M-11-11L0-1H70" stroke-width="3" stroke-linecap="butt"/>
+        <g fill="#15181A" stroke="none" font-weight="700" font-size="13.5">
+          <text x="5" y="-6">Emma</text>
+        </g>
+      </g>
+      <path d="M79-13V-61C77-69 72-75 64-79C78-81 87-79 95-65.4C100-57 108-55 115-52C120-50 122-46 122-41V-13Z" fill="#DCE2DF"/>
+      <path d="M79-13V-61C77-69 72-75 64-79C68-80 72-80 76-79C82-75 87-69 89-56.6V-13Z"/>
+    </g>
+  </g>
+  <g transform="translate(16 150)">
+    <path d="M0 0V-96H159V0Z" fill="#FFFFFF"/>
+    <text x="153" y="-68" text-anchor="end" font-size="30" font-weight="700" fill="#C22F1C">3</text>
+    <g transform="translate(24 0)" stroke="#15181A" stroke-width="2" fill="#FFFFFF">
+      <path d="M0-3V-60L-15-74V-31L0-17M120-16V-3"/>
+      <path d="M0-42H80V-17H0Z"/>
+      <path d="M3-42C-1-47-1-55 4-61C20-58 50-54 82-51V-42Z"/>
+      <g transform="translate(15 -50) rotate(3)">
+        <path d="M0-2L-11-12V-29L0-19Z" stroke-width="1"/>
+        <path d="M-3-6V-21M-6-9V-24M-8.5-11V-26" stroke-width="1"/>
+        <path d="M0-20L-12-30.5H58L70-20Z" fill="#15181A"/>
+        <path d="M0 0H70V-20H0C-2-14-2-6 0 0Z"/>
+        <path d="M-11-11L0-1H70" stroke-width="3" stroke-linecap="butt"/>
+        <g fill="#15181A" stroke="none" font-weight="700" font-size="13.5">
+          <text x="5" y="-6">Jane Eyre</text>
+        </g>
+      </g>
+      <path d="M79-13V-61C77-69 72-75 64-79C78-81 87-79 95-65.4C100-57 108-55 115-52C120-50 122-46 122-41V-13Z" fill="#DCE2DF"/>
+      <path d="M79-13V-61C77-69 72-75 64-79C68-80 72-80 76-79C82-75 87-69 89-56.6V-13Z"/>
+    </g>
+  </g>
+  <g transform="translate(185 150)">
+    <path d="M0 0V-96H159V0Z" fill="#15181A"/>
+    <text x="153" y="-68" text-anchor="end" font-size="30" font-weight="700" fill="#C22F1C">4</text>
+    <g transform="translate(24 0)" stroke="#EAEEEB" stroke-width="1.1" fill="#15181A">
+      <path d="M0-3V-60L-15-74V-31L0-17M120-16V-3"/>
+      <path d="M0-42H80V-17H0Z"/>
+      <path d="M50-13V-42C48-49 43-54 36-57H102C114-57 122-51 122-41V-13Z" fill="#15181A"/>
+      <path d="M50-13V-42C48-49 43-54 36-57H49C56-54 61-49 63-42V-13Z"/>
+      <path d="M2-43C5-50 1-59 3-66C14-63 26-63 38-67C36-59 38-50 42-43C28-41 14-41 2-43Z"/>
+    </g>
+  </g>
+  <g transform="translate(0 428)">
+    <path d="M16 0V-164H344V0Z" fill="#15181A"/>
+    <path d="M142-140H218L344-46V0H16V-46Z" fill="#FFFFFF"/>
+    <path d="M180-163V-155" stroke="#EAEEEB" stroke-width="3"/>
+    <path d="M170-156H190L219-139H141Z" fill="#EAEEEB" stroke="#15181A" stroke-width="2"/>
+  </g>
+  <g transform="translate(0 428)" stroke="#15181A" stroke-width="2" fill="#FFFFFF">
+    <g transform="translate(152 24) scale(-1 1)">
+      <path d="M-14-94L-33-93C-39-92-39-86-34-85H-14Z"/>
+      <path d="M-6-120V-104H9V-122"/>
+      <path d="M-8-110C-16-104-18-84-16-50H20C22-84 20-104 10-110C4-106-2-106-8-110Z"/>
+      <g transform="translate(-2.5 -118.5) rotate(-5)">
+        <path d="M9 0C12-24-8-28-11-18C-11-15-12-13-13-12C-17-10-18-6-12-6C-13-2-11 2-6 2C0 2 4 1 9 0Z"/>
+        <path d="M-12-17C-12-34 14-34 14-14C14-6 12-2 8 0C2-6 6-16-12-17Z" fill="#15181A"/>
+        <circle cx="13" cy="-27" r="6" fill="#15181A"/>
+        <circle cx="-7" cy="-11" r="1.60" fill="#15181A" stroke="none"/>
+        <path d="M-11-2H-6.50" stroke-width="1.50" fill="none"/>
+      </g>
+    </g>
+    <path d="M106-62H254V-54H246V0H114V-54H106Z" fill="#15181A" stroke="none"/>
+    <g transform="translate(152 24) scale(-1 1)">
+      <path d="M12-103C15-94 11-86 4-86H-18C-24-86-24-90-22-94L-16-106L-5-103L-9-94C-4-94-1-97 1-101"/>
+      <g transform="translate(0 0)">
+        <path d="M-16-106C-20-112-16-116-11-114.5C-5-115-1-112-5-104Z"/>
+        <path d="M-15-110H-10" stroke-width="1.50"/>
+      </g>
+    </g>
+    <path transform="translate(241 -62) scale(0.8)" d="M-9-1C-9-14 9-14 9-1ZM0-11V-15"/>
+    <g transform="translate(210 -62) scale(0.92)">
+      <path d="M0 -24L-21 -48M0 -24L21 -48M0 -24L0 -50M0 -24L-11 -65M0 -24L11 -65" fill="none"/>
+      <path d="M-4-27C-16-28-24-32-28-39C-15-40-5-36-1-27ZM3-27C6-36 15-40 28-37C24-30 14-27 6-26Z" fill="#DCE2DF"/>
+      <path transform="translate(-21 -48) rotate(-28)" d="M-7-9L-3.50-6L0-11L3.50-6L7-9C9-1 6 5 0 5C-6 5-9-1-7-9Z"/>
+      <path transform="translate(21 -48) rotate(28)" d="M-7-9L-3.50-6L0-11L3.50-6L7-9C9-1 6 5 0 5C-6 5-9-1-7-9Z"/>
+      <path transform="translate(0 -50) rotate(0)" d="M-7-9L-3.50-6L0-11L3.50-6L7-9C9-1 6 5 0 5C-6 5-9-1-7-9Z"/>
+      <path transform="translate(-11 -65) rotate(-10)" d="M-7-9L-3.50-6L0-11L3.50-6L7-9C9-1 6 5 0 5C-6 5-9-1-7-9Z"/>
+      <path transform="translate(11 -65) rotate(10)" d="M-7-9L-3.50-6L0-11L3.50-6L7-9C9-1 6 5 0 5C-6 5-9-1-7-9Z"/>
+      <path d="M-8 0C-13-6-13-16-7-22L-9-28H9L7-22C13-16 13-6 8 0Z"/>
+    </g>
+  </g>
+</svg>

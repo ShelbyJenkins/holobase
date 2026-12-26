@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 400" role="img" aria-label="A hotel called Library, cut open. In room 1 a man with a hat and a bunch of tulips stands astonished beside an empty bed, Emma sleeps in room 2, nobody is at the desk, and the isbn board still sends 9780141439518 to room 1." fill="none" stroke-linecap="round" stroke-linejoin="round" font-family="'Familjen Grotesk', 'Segoe UI', system-ui, sans-serif">
+  <path d="M0 0H360V10H355V388H360V400H0V388H5V10H0Z" fill="#C22F1C"/>
+  <text x="180" y="44" text-anchor="middle" font-size="42" font-weight="700" letter-spacing="0.5" fill="#FFFFFF">HOTEL LIBRARY</text>
+  <g transform="translate(16 218)">
+    <path d="M0 0V-160H159V0Z" fill="#FFFFFF"/>
+    <text x="153" y="-132" text-anchor="end" font-size="30" font-weight="700" fill="#C22F1C">1</text>
+    <g transform="translate(24 0)" stroke="#15181A" stroke-width="2" fill="#FFFFFF">
+      <path d="M0-3V-60L-15-74V-31L0-17M120-16V-3"/>
+      <path d="M0-42H80V-17H0Z"/>
+      <path d="M50-13V-42C48-49 43-54 36-57H102C114-57 122-51 122-41V-13Z" fill="#DCE2DF"/>
+      <path d="M50-13V-42C48-49 43-54 36-57H49C56-54 61-49 63-42V-13Z"/>
+      <path d="M2-43C5-50 1-59 3-66C14-63 26-63 38-67C36-59 38-50 42-43C28-41 14-41 2-43Z"/>
+    </g>
+  </g>
+  <g transform="translate(185 218)">
+    <path d="M0 0V-160H159V0Z" fill="#FFFFFF"/>
+    <text x="153" y="-132" text-anchor="end" font-size="30" font-weight="700" fill="#C22F1C">2</text>
+    <g transform="translate(24 0)" stroke="#15181A" stroke-width="2" fill="#FFFFFF">
+      <path d="M0-3V-60L-15-74V-31L0-17M120-16V-3"/>
+      <path d="M0-42H80V-17H0Z"/>
+      <path d="M3-42C-1-47-1-55 4-61C20-58 50-54 82-51V-42Z"/>
+      <g transform="translate(15 -50) rotate(3)">
+        <path d="M0-2L-11-12V-29L0-19Z" stroke-width="1"/>
+        <path d="M-3-6V-21M-6-9V-24M-8.5-11V-26" stroke-width="1"/>
+        <path d="M0-20L-12-30.5H58L70-20Z" fill="#15181A"/>
+        <path d="M0 0H70V-20H0C-2-14-2-6 0 0Z"/>
+        <path d="M-11-11L0-1H70" stroke-width="3" stroke-linecap="butt"/>
+        <g fill="#15181A" stroke="none" font-weight="700" font-size="13.5">
+          <text x="5" y="-6">Emma</text>
+        </g>
+      </g>
+      <path d="M79-13V-61C77-69 72-75 64-79C78-81 87-79 95-65.4C100-57 108-55 115-52C120-50 122-46 122-41V-13Z" fill="#DCE2DF"/>
+      <path d="M79-13V-61C77-69 72-75 64-79C68-80 72-80 76-79C82-75 87-69 89-56.6V-13Z"/>
+    </g>
+  </g>
+  <g transform="translate(0 388)">
+    <path d="M16 0V-160H344V0Z" fill="#FFFFFF"/>
+    <path d="M343.50 0H360V-124H343.50Z" fill="#EAEEEB"/>
+    <path d="M344-134H360V-124H344Z" fill="#C22F1C"/>
+    <path d="M344-124L326-115V0H344Z" fill="#FFFFFF" stroke="#15181A" stroke-width="2"/>
+    <path d="M331-60V-53" stroke="#15181A" stroke-width="3"/>
+    <g transform="translate(26 -148)">
+      <path d="M0 0H146V69H0Z" fill="#FFFFFF" stroke="#15181A" stroke-width="2" stroke-linejoin="miter"/>
+      <path d="M0 0H146V23H0Z" fill="#15181A"/>
+      <path d="M0 46H146" stroke="#15181A" stroke-width="1"/>
+      <text x="8" y="16.5" font-size="14" font-weight="700" fill="#FFFFFF">isbn</text>
+      <path d="M4 25.5H121.2V44H4Z" fill="#15181A"/>
+      <text x="8" y="39.4" fill="#FFFFFF" font-family="'DM Mono', Consolas, monospace" font-size="14" font-weight="500">9780141439518</text>
+      <text x="138" y="39.4" text-anchor="end" fill="#C22F1C" font-size="16.5" font-weight="700">1</text>
+      <text x="8" y="62.4" fill="#15181A" font-family="'DM Mono', Consolas, monospace" font-size="14" font-weight="500">9780141439587</text>
+      <text x="138" y="62.4" text-anchor="end" fill="#C22F1C" font-size="16.5" font-weight="700">2</text>
+    </g>
+  </g>
+  <g transform="translate(0 388)" stroke="#15181A" stroke-width="2" fill="#FFFFFF">
+    <path d="M156-62H244V-54H238V0H162V-54H156Z" fill="#15181A" stroke="none"/>
+    <path transform="translate(236 -62) scale(0.8)" d="M-9-1C-9-14 9-14 9-1ZM0-11V-15"/>
+  </g>
+  <g transform="translate(128 218) scale(0.86)" stroke="#15181A" stroke-width="2.20" fill="#FFFFFF">
+    <path d="M-14-46C-12-32-12-20-12-7H-4C-3-20-2-32-1-46ZM-1-46C1-32 0-20 1-7H9C9-22 11-34 11-46Z" fill="#15181A"/>
+    <path d="M-27-1C-26-7-17-5-12-8H-3V-1ZM-13-1C-12-6-4-6 0-8H10V-1Z" fill="#15181A"/>
+    <g transform="translate(-1 -117) rotate(-8)">
+      <path d="M11 12V-24H-10C-11-17-12-15-13-14C-19-13-22-9-19-7C-17-6-15-7-13-8C-14-3-13 1-8 2C-5 2-4 4-4 9"/>
+      <path d="M4-13C8-16 10-10 6-8" stroke-width="1.50"/>
+      <path d="M-22-21C-13-26 11-27 21-23C23-21 21-19 18-19C8-22-9-22-19-18C-22-18-24-20-22-21Z" fill="#15181A"/>
+      <path d="M-11-23L-9-37C-7-43-2-38 1-38C5-39 10-43 12-36L14-23Z" fill="#15181A"/>
+      <circle cx="-6.50" cy="-11.50" r="1.60" fill="#15181A" stroke="none"/>
+      <path d="M-10.50-3C-10.50-5.50-6.50-5.50-6.50-3C-6.50-0.50-10.50-0.50-10.50-3Z" stroke-width="1.50"/>
+    </g>
+    <path d="M6-120C20-113 21-96 20-78C19-64 18-54 19-42C8-40-6-40-15-43C-16-66-17-90-14-109C-8-109 0-114 6-120Z"/>
+    <path d="M-6-111L-9-101L-15-104" fill="none"/>
+    <g transform="translate(-39 -86) rotate(-36)">
+      <path d="M0 8L-18 -31M0 8L18 -31M0 8L0 -33M0 8L-10 -47M0 8L10 -47" fill="none"/>
+      <path transform="translate(-18 -31) rotate(-30)" d="M-7-9L-3.50-6L0-11L3.50-6L7-9C9-1 6 5 0 5C-6 5-9-1-7-9Z"/>
+      <path transform="translate(18 -31) rotate(30)" d="M-7-9L-3.50-6L0-11L3.50-6L7-9C9-1 6 5 0 5C-6 5-9-1-7-9Z"/>
+      <path transform="translate(0 -33) rotate(0)" d="M-7-9L-3.50-6L0-11L3.50-6L7-9C9-1 6 5 0 5C-6 5-9-1-7-9Z"/>
+      <path transform="translate(-10 -47) rotate(-12)" d="M-7-9L-3.50-6L0-11L3.50-6L7-9C9-1 6 5 0 5C-6 5-9-1-7-9Z"/>
+      <path transform="translate(10 -47) rotate(12)" d="M-7-9L-3.50-6L0-11L3.50-6L7-9C9-1 6 5 0 5C-6 5-9-1-7-9Z"/>
+      <path d="M-4 15C-7 5-12-5-17-14C-10-20 10-20 17-14C12-5 7 5 4 15C2 18-2 18-4 15Z" fill="#DCE2DF"/>
+      <path d="M-17-14C-6-13 2-4 4 10" stroke-width="1.50" fill="none"/>
+    </g>
+    <path d="M11-104C13-90 9-76-1-74L-28-79L-29-89L-7-87C-5-92-5-98-4-102"/>
+    <path d="M-28-90C-35-93-40-89-39-84C-39-79-34-77-28-78Z"/>
+    <path d="M-39-84H-33" stroke-width="1.50"/>
+  </g>
+</svg>
