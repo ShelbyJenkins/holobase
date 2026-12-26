@@ -37,7 +37,7 @@ pub use orderable::Orderable;
 pub use storable::Storable;
 
 pub use self::redb::{KeyAccess, StorableAccess};
-pub use database::{DatabaseErr, Transaction};
+pub use database::{DatabaseBuilder, DatabaseErr, Transaction};
 pub use table::{
     IndexReader, IndexedRecordWriter, MultimapIndexReader, MultimapValues, OwnedRow, RecordReader,
     RecordRow, RecordWriter, TableErr,
@@ -52,7 +52,7 @@ pub use table::{
 #[doc(hidden)]
 pub mod __private {
     pub use super::{
-        database::{Database, ReadTransaction, WriteTransaction},
+        database::{Database, RawDatabaseBuilder, ReadTransaction, WriteTransaction},
         rkyv::{
             Damaged, RkyvAdmitted, StoredPart, assert_archived_size_sum, assert_storable,
             cmp_field_at, cmp_key_field_at, to_bytes,

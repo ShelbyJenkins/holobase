@@ -56,8 +56,7 @@ impl Database {
                 pub fn #function(
                     path: impl ::core::convert::AsRef<::std::path::Path>,
                 ) -> ::core::result::Result<Self, #logical::DatabaseErr> {
-                    #private::Database::#function(path, Self::TABLES)
-                        .map(|database| Self(#private::PrivateField::new(database)))
+                    Self::builder().#function(path)
                 }
             }
         });
@@ -97,6 +96,13 @@ impl Database {
 
                     &[#specs]
                 };
+
+                /// Returns a reusable builder with redb's default cache size.
+                pub fn builder() -> #logical::DatabaseBuilder<Self> {
+                    #private::Database::builder().for_tables(Self::TABLES, |database| {
+                        Self(#private::PrivateField::new(database))
+                    })
+                }
 
                 #(#openers)*
 
