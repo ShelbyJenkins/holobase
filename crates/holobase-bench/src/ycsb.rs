@@ -287,12 +287,12 @@ impl Ycsb {
         let usertable = self.read().unwrap().usertable;
         let record = usertable.get(key).unwrap().unwrap();
 
-        record.to_owned().unwrap().sum()
+        record.to_owned().sum()
     }
 
     fn update(&self, Update { key, field, value }: &Update) {
         self.write(|tx| {
-            let mut record = tx.usertable.get(key)?.unwrap().to_owned()?;
+            let mut record = tx.usertable.get(key)?.unwrap().to_owned();
             record.fields[*field].clone_from(value);
             assert!(tx.usertable.replace(key, &record)?);
 
@@ -316,9 +316,7 @@ impl Ycsb {
                 let usertable = self.read().unwrap().usertable;
                 let keys = (Bound::Included(start.as_str()), Bound::Unbounded);
                 let records = usertable.range(keys).unwrap().take(*limit);
-                records
-                    .map(|row| row.unwrap().1.to_owned().unwrap().sum())
-                    .sum()
+                records.map(|row| row.unwrap().1.to_owned().sum()).sum()
             }
             Operation::ReadModifyWrite(update) => {
                 let sum = self.get(&update.key);
@@ -354,7 +352,7 @@ impl Runs<Operation> for Ycsb {
         let mut hasher = DefaultHasher::new();
         for row in self.read().unwrap().usertable.range(..).unwrap() {
             let (key, record) = row.unwrap();
-            (key.to_owned().unwrap(), record.to_owned().unwrap()).hash(&mut hasher);
+            (key.to_owned(), record.to_owned()).hash(&mut hasher);
         }
 
         hasher.finish()

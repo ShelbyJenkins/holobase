@@ -126,7 +126,7 @@ impl Store for Holobase {
     fn set_teams(&self, teams: &[(u64, u64)]) {
         self.write(|tx| {
             for (id, team) in teams {
-                let mut user = tx.users.get(id)?.unwrap().to_owned()?;
+                let mut user = tx.users.get(id)?.unwrap().to_owned();
                 user.team = *team;
                 assert!(tx.users.replace(id, &user)?);
             }
@@ -144,37 +144,20 @@ impl Store for Holobase {
 
     fn users(&self, ids: &[u64]) -> u64 {
         let users = self.read().users;
-        let user = |id| users.get(id).unwrap().unwrap().to_owned().unwrap();
+        let user = |id| users.get(id).unwrap().unwrap().to_owned();
 
         ids.iter().map(|id| user(id).sum()).sum()
     }
 
     fn scores(&self, ids: &[u64]) -> u64 {
         let users = self.read().users;
-        let score = |id| {
-            users
-                .get(id)
-                .unwrap()
-                .unwrap()
-                .view()
-                .unwrap()
-                .score
-                .to_native()
-        };
+        let score = |id| users.get(id).unwrap().unwrap().view().score();
 
         ids.iter().map(score).sum()
     }
 
     fn users_apart(&self, ids: &[u64]) -> u64 {
-        let user = |id| {
-            self.read()
-                .users
-                .get(id)
-                .unwrap()
-                .unwrap()
-                .to_owned()
-                .unwrap()
-        };
+        let user = |id| self.read().users.get(id).unwrap().unwrap().to_owned();
 
         ids.iter().map(|id| user(id).sum()).sum()
     }
@@ -192,7 +175,7 @@ impl Store for Holobase {
         teams
             .iter()
             .flat_map(|team| users.team().get(team).unwrap())
-            .map(|user| user.unwrap().1.view().unwrap().score.to_native())
+            .map(|user| user.unwrap().1.view().score())
             .sum()
     }
 
@@ -202,7 +185,7 @@ impl Store for Holobase {
 
         (0..times)
             .flat_map(|_| newest())
-            .map(|user| user.unwrap().1.to_owned().unwrap().sum())
+            .map(|user| user.unwrap().1.to_owned().sum())
             .sum()
     }
 
@@ -218,8 +201,8 @@ impl Store for Holobase {
             .flat_map(|channel| newest(*channel))
             .map(|message| {
                 let (key, message) = message.unwrap();
-                let message = black_box(message.to_owned().unwrap());
-                key.to_owned().unwrap().1 + message.author + message.text.len() as u64
+                let message = black_box(message.to_owned());
+                key.to_owned().1 + message.author + message.text.len() as u64
             })
             .sum()
     }
@@ -232,8 +215,7 @@ impl Store for Holobase {
         let users = self.read().users;
         let all = users.range(..).unwrap();
 
-        all.map(|user| user.unwrap().1.view().unwrap().score.to_native())
-            .sum()
+        all.map(|user| user.unwrap().1.view().score()).sum()
     }
 
     fn scan_users(&self) -> u64 {
@@ -242,9 +224,9 @@ impl Store for Holobase {
 
         all.map(|user| {
             let user = user.unwrap().1;
-            let user = black_box(user.view().unwrap());
-            let text = user.email.len() + user.name.len() + user.note.len();
-            user.team.to_native() + user.created.to_native() + user.score.to_native() + text as u64
+            let user = black_box(user.view());
+            let text = user.email().len() + user.name().len() + user.note().len();
+            user.team() + user.created() + user.score() + text as u64
         })
         .sum()
     }
@@ -254,20 +236,20 @@ impl Store for Holobase {
         let mut hasher = DefaultHasher::new();
         for row in users.range(..).unwrap() {
             let (id, user) = row.unwrap();
-            (id.to_owned().unwrap(), user.to_owned().unwrap()).hash(&mut hasher);
+            (id.to_owned(), user.to_owned()).hash(&mut hasher);
         }
         let mut hash_index = |id: u64, user: User| (id, user).hash(&mut hasher);
         for row in users.email().range(..).unwrap() {
             let (id, user) = row.unwrap();
-            hash_index(id.to_owned().unwrap(), user.to_owned().unwrap());
+            hash_index(id.to_owned(), user.to_owned());
         }
         for row in users.team().range(..).unwrap() {
             let (id, user) = row.unwrap();
-            hash_index(id.to_owned().unwrap(), user.to_owned().unwrap());
+            hash_index(id.to_owned(), user.to_owned());
         }
         for row in users.created().range(..).unwrap() {
             let (id, user) = row.unwrap();
-            hash_index(id.to_owned().unwrap(), user.to_owned().unwrap());
+            hash_index(id.to_owned(), user.to_owned());
         }
 
         hasher.finish()

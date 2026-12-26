@@ -357,7 +357,7 @@ impl Tatp {
             Transaction::GetSubscriberData { s_id } => {
                 let subscribers = self.read().unwrap().subscribers;
                 let subscriber = subscribers.get(s_id).unwrap().unwrap();
-                subscriber.to_owned().unwrap().sum()
+                subscriber.to_owned().sum()
             }
             Transaction::GetNewDestination {
                 s_id,
@@ -367,7 +367,7 @@ impl Tatp {
             } => {
                 let read = self.read().unwrap();
                 let facility = read.special_facilities.get(&(*s_id, *sf_type)).unwrap();
-                if !facility.is_some_and(|facility| facility.view().unwrap().is_active) {
+                if !facility.is_some_and(|facility| facility.view().is_active()) {
                     return 0;
                 }
                 let times = (*s_id, *sf_type, 0)..=(*s_id, *sf_type, *start_time);
@@ -376,9 +376,9 @@ impl Tatp {
                     .unwrap()
                     .map(|row| {
                         let forwarding = row.unwrap().1;
-                        let forwarding = forwarding.view().unwrap();
-                        match *end_time < forwarding.end_time {
-                            true => CallForwarding::sum(&forwarding.numberx),
+                        let forwarding = forwarding.view();
+                        match *end_time < forwarding.end_time() {
+                            true => CallForwarding::sum(forwarding.numberx()),
                             false => 0,
                         }
                     })
@@ -387,7 +387,7 @@ impl Tatp {
             Transaction::GetAccessData { s_id, ai_type } => {
                 let access_infos = self.read().unwrap().access_infos;
                 let access_info = access_infos.get(&(*s_id, *ai_type)).unwrap();
-                access_info.map_or(0, |found| found.to_owned().unwrap().sum())
+                access_info.map_or(0, |found| found.to_owned().sum())
             }
             Transaction::UpdateSubscriberData {
                 s_id,
@@ -398,7 +398,7 @@ impl Tatp {
                 self.change(|tx| {
                     // Does not write records that stay the same, as SQLite does not either.
                     let mut is_changed = false;
-                    let mut subscriber = tx.subscribers.get(s_id)?.unwrap().to_owned().unwrap();
+                    let mut subscriber = tx.subscribers.get(s_id)?.unwrap().to_owned();
                     if subscriber.bit[0] != *bit_1 {
                         subscriber.bit[0] = *bit_1;
                         tx.subscribers.replace(s_id, &subscriber)?;
@@ -406,7 +406,7 @@ impl Tatp {
                     }
                     let key = (*s_id, *sf_type);
                     let facility = tx.special_facilities.get(&key)?;
-                    if let Some(mut facility) = facility.map(|found| found.to_owned().unwrap())
+                    if let Some(mut facility) = facility.map(|found| found.to_owned())
                         && facility.data_a != *data_a
                     {
                         facility.data_a = *data_a;
@@ -436,9 +436,9 @@ impl Tatp {
                 forwarding,
             } => self.change(|tx| {
                 let s_id = tx.subscribers.sub_nbr().get_key(sub_nbr);
-                let s_id = s_id.unwrap().unwrap().to_owned().unwrap();
+                let s_id = s_id.unwrap().unwrap().to_owned();
                 let facilities = tx.special_facilities.range((s_id, 0)..=(s_id, u8::MAX))?;
-                let sf_types = facilities.map(|row| row.unwrap().0.to_owned().unwrap().1);
+                let sf_types = facilities.map(|row| row.unwrap().0.to_owned().1);
                 if sf_types.filter(|other| other == sf_type).count() == 0 {
                     return Err(None);
                 }
@@ -453,7 +453,7 @@ impl Tatp {
                 start_time,
             } => self.change(|tx| {
                 let s_id = tx.subscribers.sub_nbr().get_key(sub_nbr);
-                let s_id = s_id.unwrap().unwrap().to_owned().unwrap();
+                let s_id = s_id.unwrap().unwrap().to_owned();
                 match tx.call_forwardings.remove(&(s_id, *sf_type, *start_time))? {
                     true => Ok(()),
                     false => Err(None),
@@ -499,22 +499,22 @@ impl Runs<Transaction> for Tatp {
         let mut hasher = DefaultHasher::new();
         for row in read.subscribers.range(..).unwrap() {
             let (key, record) = row.unwrap();
-            (key.to_owned().unwrap(), record.to_owned().unwrap()).hash(&mut hasher);
+            (key.to_owned(), record.to_owned()).hash(&mut hasher);
         }
         for row in read.subscribers.sub_nbr().range(..).unwrap() {
-            row.unwrap().0.to_owned().unwrap().hash(&mut hasher);
+            row.unwrap().0.to_owned().hash(&mut hasher);
         }
         for row in read.access_infos.range(..).unwrap() {
             let (key, record) = row.unwrap();
-            (key.to_owned().unwrap(), record.to_owned().unwrap()).hash(&mut hasher);
+            (key.to_owned(), record.to_owned()).hash(&mut hasher);
         }
         for row in read.special_facilities.range(..).unwrap() {
             let (key, record) = row.unwrap();
-            (key.to_owned().unwrap(), record.to_owned().unwrap()).hash(&mut hasher);
+            (key.to_owned(), record.to_owned()).hash(&mut hasher);
         }
         for row in read.call_forwardings.range(..).unwrap() {
             let (key, record) = row.unwrap();
-            (key.to_owned().unwrap(), record.to_owned().unwrap()).hash(&mut hasher);
+            (key.to_owned(), record.to_owned()).hash(&mut hasher);
         }
 
         hasher.finish()

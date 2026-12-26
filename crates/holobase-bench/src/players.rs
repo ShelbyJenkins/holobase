@@ -380,15 +380,14 @@ impl Players {
             }
             Step::Read(ids) => {
                 let players = self.read().unwrap().players;
-                let player = |id| players.get(id).unwrap().unwrap().to_owned().unwrap();
+                let player = |id| players.get(id).unwrap().unwrap().to_owned();
                 ids.iter().map(|id| player(id).sum()).sum()
             }
             Step::ReadGameType(ids) => {
                 let players = self.read().unwrap().players;
                 let game_type = |id| {
                     let player = players.get(id).unwrap().unwrap();
-                    let player = player.view().unwrap();
-                    match player.game_type {
+                    match player.view().game_type() {
                         ArchivedGameType::Survival => 0,
                         ArchivedGameType::Creative => 1,
                         ArchivedGameType::Adventure => 2,
@@ -400,7 +399,7 @@ impl Players {
             Step::Respawn(ids, place) => {
                 self.write(|tx| {
                     for id in ids {
-                        let mut player = tx.players.get(id)?.unwrap().to_owned()?;
+                        let mut player = tx.players.get(id)?.unwrap().to_owned();
                         player.game_type = GameType::Survival;
                         player.spawn_x = *place;
                         player.spawn_y = *place;
@@ -438,9 +437,9 @@ impl Runs<Step> for Players {
         let mut hasher = DefaultHasher::new();
         for row in self.read().unwrap().players.range(..).unwrap() {
             let (id, player) = row.unwrap();
-            let player = player.to_owned().unwrap();
+            let player = player.to_owned();
             // Floats have no hash.
-            (id.to_owned().unwrap(), format!("{player:?}")).hash(&mut hasher);
+            (id.to_owned(), format!("{player:?}")).hash(&mut hasher);
         }
 
         hasher.finish()
