@@ -24,19 +24,23 @@
 use super::*;
 use std::borrow::Cow;
 
-/// Writes a length that is read back by [`read_length`].
-///
-/// Short lengths cost one byte, which is the common case for the element
-/// counts and small payloads a frame is made of.
-fn write_length(value: usize, output: &mut Vec<u8>) {
-    if value < 254 {
-        output.push(value as u8);
-    } else if value <= u16::MAX as usize {
-        output.push(254);
-        output.extend_from_slice(&(value as u16).to_le_bytes());
+/// Fixed-width elements have no prefix. Other lengths take one, three or five bytes.
+pub fn prefix<T: Storable>(len: usize, buf: &mut [u8; 5]) -> Result<&[u8], CodecErr> {
+    if let Some(width) = T::FIXED_WIDTH {
+        assert_eq!(len, width, "an element must have its type's width");
+        Ok(&[])
+    } else if len < 254 {
+        buf[0] = len as u8;
+        Ok(&buf[..1])
+    } else if let Ok(len) = u16::try_from(len) {
+        buf[0] = 254;
+        buf[1..3].copy_from_slice(&len.to_le_bytes());
+        Ok(&buf[..3])
     } else {
-        output.push(255);
-        output.extend_from_slice(&(value as u32).to_le_bytes());
+        let len = u32::try_from(len).map_err(|_| CodecErr)?;
+        buf[0] = 255;
+        buf[1..].copy_from_slice(&len.to_le_bytes());
+        Ok(buf)
     }
 }
 
@@ -55,11 +59,7 @@ pub(super) fn push<T: Storable>(value: &T::Input, output: &mut Vec<u8>) -> Resul
     let bytes = T::input_bytes(value)?;
     let bytes = bytes.as_ref();
 
-    match T::FIXED_WIDTH {
-        Some(width) => assert_eq!(bytes.len(), width, "an element must have its type's width"),
-        None => write_length(bytes.len(), output),
-    }
-
+    output.extend_from_slice(prefix::<T>(bytes.len(), &mut [0; 5])?);
     output.extend_from_slice(bytes);
     Ok(())
 }
