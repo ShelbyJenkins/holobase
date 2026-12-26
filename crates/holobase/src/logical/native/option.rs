@@ -121,8 +121,8 @@ where
 
     #[inline(always)]
     fn cmp_key_part(
-        left: &KeyPart<'_, ::rkyv::Archived<Self>>,
-        right: &KeyPart<'_, ::rkyv::Archived<Self>>,
+        left: &StoredPart<'_, ::rkyv::Archived<Self>>,
+        right: &StoredPart<'_, ::rkyv::Archived<Self>>,
     ) -> core::cmp::Ordering {
         // rkyv writes the same tag byte, then the value.
         match (left.part::<u8>(0).bytes(), right.part::<u8>(0).bytes()) {

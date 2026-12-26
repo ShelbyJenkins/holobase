@@ -8,7 +8,7 @@
 //! redb reads comparison equality as identity, so a comparator that cannot
 //! separate two distinct values makes them one entry.
 
-use super::{__private::KeyPart, *};
+use super::{__private::StoredPart, *};
 
 /// How one root is compared, standalone and inside an archive.
 ///
@@ -60,8 +60,8 @@ pub trait Orderable: Storable {
     /// and orders like [`cmp_archived`](Self::cmp_archived).
     #[doc(hidden)]
     fn cmp_key_part(
-        left: &KeyPart<'_, ::rkyv::Archived<Self>>,
-        right: &KeyPart<'_, ::rkyv::Archived<Self>>,
+        left: &StoredPart<'_, ::rkyv::Archived<Self>>,
+        right: &StoredPart<'_, ::rkyv::Archived<Self>>,
     ) -> core::cmp::Ordering {
         Self::cmp_archived(left.check(), right.check())
     }

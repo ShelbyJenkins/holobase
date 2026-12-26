@@ -54,7 +54,7 @@ pub mod __private {
     pub use super::{
         database::{Database, ReadTransaction, WriteTransaction},
         rkyv::{
-            Damaged, KeyPart, RkyvAdmitted, assert_archived_size_sum, assert_storable,
+            Damaged, RkyvAdmitted, StoredPart, assert_archived_size_sum, assert_storable,
             cmp_field_at, cmp_key_field_at, to_bytes,
         },
         sealed::{PrivateField, Sealed},

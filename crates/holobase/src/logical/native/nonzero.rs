@@ -81,8 +81,8 @@ macro_rules! native_nonzero {
 
                 #[inline(always)]
                 fn cmp_key_part(
-                    left: &KeyPart<'_, ::rkyv::Archived<Self>>,
-                    right: &KeyPart<'_, ::rkyv::Archived<Self>>,
+                    left: &StoredPart<'_, ::rkyv::Archived<Self>>,
+                    right: &StoredPart<'_, ::rkyv::Archived<Self>>,
                 ) -> ::core::cmp::Ordering {
                     <$primitive>::cmp_key(left.bytes(), right.bytes())
                 }

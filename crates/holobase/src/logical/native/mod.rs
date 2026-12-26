@@ -15,7 +15,7 @@
 
 use self::frame::Frame;
 use super::{
-    __private::{Damaged, KeyPart, RkyvAdmitted, assert_storable},
+    __private::{Damaged, RkyvAdmitted, StoredPart, assert_storable},
     *,
 };
 

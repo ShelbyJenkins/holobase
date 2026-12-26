@@ -379,8 +379,8 @@ fn expand_newtype(input: &DeriveInput, runtime: &TokenStream2) -> Result<TokenSt
 
             #[inline(always)]
             fn cmp_key_part(
-                left: &#runtime::__private::KeyPart<'_, #rkyv::Archived<Self>>,
-                right: &#runtime::__private::KeyPart<'_, #rkyv::Archived<Self>>,
+                left: &#runtime::__private::StoredPart<'_, #rkyv::Archived<Self>>,
+                right: &#runtime::__private::StoredPart<'_, #rkyv::Archived<Self>>,
             ) -> ::core::cmp::Ordering {
                 #orderable::cmp_key_part(&left.part(0), &right.part(0))
             }
@@ -646,8 +646,8 @@ fn expand_orderable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenSt
         impl #runtime::logical::Orderable for #name {
             fn cmp_key(left: &[u8], right: &[u8]) -> ::core::cmp::Ordering {
                 <Self as #runtime::logical::Orderable>::cmp_key_part(
-                    &#runtime::__private::KeyPart::root(left),
-                    &#runtime::__private::KeyPart::root(right),
+                    &#runtime::__private::StoredPart::root(left),
+                    &#runtime::__private::StoredPart::root(right),
                 )
             }
 
@@ -667,8 +667,8 @@ fn expand_orderable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenSt
 
             #[inline(always)]
             fn cmp_key_part(
-                left: &#runtime::__private::KeyPart<'_, #rkyv::Archived<Self>>,
-                right: &#runtime::__private::KeyPart<'_, #rkyv::Archived<Self>>,
+                left: &#runtime::__private::StoredPart<'_, #rkyv::Archived<Self>>,
+                right: &#runtime::__private::StoredPart<'_, #rkyv::Archived<Self>>,
             ) -> ::core::cmp::Ordering {
                 #cmp_key_part
             }
