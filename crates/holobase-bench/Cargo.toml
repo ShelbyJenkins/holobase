@@ -1,0 +1,24 @@
+[package]
+description="Compares holobase with SQLite."
+edition="2024"
+license="MIT OR Apache-2.0"
+name="holobase-bench"
+publish=false
+rust-version="1.92.0"
+version="0.1.0"
+
+[dependencies]
+holobase={path="../holobase"}
+# Another version is another opponent.
+rusqlite={version="=0.44.0", features=["bundled"]}
+
+[features]
+# Runs the cases of published benchmarks instead of our own. Compiling both takes half as long again.
+published=[]
+
+[profile.release]
+# With more, the same code can take up to 50% longer in the next build.
+codegen-units=1
+
+# A workspace of its own, so that building and testing holobase never compiles SQLite.
+[workspace]

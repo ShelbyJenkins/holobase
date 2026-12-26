@@ -1,0 +1,2 @@
+# The root ignores it, but others need the same versions to get the same numbers.
+!Cargo.lock
