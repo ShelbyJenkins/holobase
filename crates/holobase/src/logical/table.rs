@@ -639,7 +639,6 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
     ) -> Result<(), TableErr> {
         let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
         let record = ValueBytes::<T::Record, TableRecordIdentity<T>>::encode(record)?;
-        let new = Self::archived(record.as_ref());
         let (records, mut indexes) = self.open()?;
 
         records.transaction.attempt(|| {
@@ -649,7 +648,8 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
             if !stored {
                 return Err(TableErr::KeyExists);
             }
-            let updated = Self::update_indexes(indexes.as_mut(), key.as_ref(), None, Some(new));
+            let updated =
+                Self::update_indexes(indexes.as_mut(), key.as_ref(), None, Some(record.as_ref()));
             if let Err(TableErr::Codec(_) | TableErr::ValueExists { .. }) = updated {
                 records
                     .table_mut()?
@@ -670,7 +670,6 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
     ) -> Result<bool, TableErr> {
         let key = ValueBytes::<T::Key, TableKeyIdentity<T>>::encode(key)?;
         let record = ValueBytes::<T::Record, TableRecordIdentity<T>>::encode(record)?;
-        let new = Self::archived(record.as_ref());
         let (records, mut indexes) = self.open()?;
 
         records.transaction.attempt(|| {
@@ -682,8 +681,12 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
                 return Ok(false);
             };
 
-            let old = Self::archived(current.value());
-            Self::update_indexes(indexes.as_mut(), key.as_ref(), Some(old), Some(new))?;
+            Self::update_indexes(
+                indexes.as_mut(),
+                key.as_ref(),
+                Some(current.value()),
+                Some(record.as_ref()),
+            )?;
             current
                 .insert(record.as_ref())
                 .map_err(|error| TableErr::backend("record replace", error))?;
@@ -706,13 +709,8 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
                 return Ok(false);
             };
 
-            // Read before it is removed, so that a damaged record changes nothing.
-            Self::update_indexes(
-                indexes.as_mut(),
-                key.as_ref(),
-                Some(Self::archived(old.value())),
-                None,
-            )?;
+            // The indexes change first, so that none of them ever lists a missing record.
+            Self::update_indexes(indexes.as_mut(), key.as_ref(), Some(old.value()), None)?;
             drop(old);
 
             let old = records
@@ -724,18 +722,12 @@ impl<'write, T: IndexedRecordTable> IndexedRecordWriter<'write, T> {
         })
     }
 
-    fn archived(record: &[u8]) -> &::rkyv::Archived<T::Record> {
-        let Ok(record) = ::rkyv::access::<::rkyv::Archived<T::Record>, Damaged>(record);
-
-        record
-    }
-
     /// Moves a key's entry in every index from its old record to its new one.
     fn update_indexes(
         indexes: &mut [&mut dyn IndexWriter<'write, T>],
         key: &[u8],
-        old: Option<&::rkyv::Archived<T::Record>>,
-        new: Option<&::rkyv::Archived<T::Record>>,
+        old: Option<&[u8]>,
+        new: Option<&[u8]>,
     ) -> Result<(), TableErr> {
         for at in 0..indexes.len() {
             let changed = indexes[at].change(key, old, new);
@@ -1097,13 +1089,13 @@ impl<S: Orderable, I: SchemaIdentity<S>> DoubleEndedIterator for MultimapValues<
 pub trait IndexWriter<'write, T: RecordTable> {
     fn open(&self, write: &'write WriteTransaction) -> Result<(), TableErr>;
 
-    /// Moves a key's entry from its old record's value to its new one's, or
+    /// Moves a key's entry from its old stored record's value to its new one's, or
     /// fails and changes nothing. The index must be open.
     fn change(
         &mut self,
         key: &[u8],
-        old: Option<&::rkyv::Archived<T::Record>>,
-        new: Option<&::rkyv::Archived<T::Record>>,
+        old: Option<&[u8]>,
+        new: Option<&[u8]>,
     ) -> Result<(), TableErr>;
 }
 
@@ -1121,8 +1113,8 @@ where
     fn change(
         &mut self,
         key: &[u8],
-        old: Option<&::rkyv::Archived<T::Record>>,
-        new: Option<&::rkyv::Archived<T::Record>>,
+        old: Option<&[u8]>,
+        new: Option<&[u8]>,
     ) -> Result<(), TableErr> {
         let table = self.table.get_mut().expect("the index is open");
 
@@ -1144,8 +1136,8 @@ where
     fn change(
         &mut self,
         key: &[u8],
-        old: Option<&::rkyv::Archived<T::Record>>,
-        new: Option<&::rkyv::Archived<T::Record>>,
+        old: Option<&[u8]>,
+        new: Option<&[u8]>,
     ) -> Result<(), TableErr> {
         let table = self.table.get_mut().expect("the index is open");
 
@@ -1175,11 +1167,11 @@ where
     fn change(
         &mut self,
         key: &[u8],
-        old: Option<&::rkyv::Archived<T::Record>>,
-        new: Option<&::rkyv::Archived<T::Record>>,
+        old: Option<&[u8]>,
+        new: Option<&[u8]>,
     ) -> Result<(), TableErr> {
-        let old = old.map(<T::Record as FieldSchema<Name>>::project_archived);
-        let new = new.map(<T::Record as FieldSchema<Name>>::project_archived);
+        let old = old.map(<T::Record as FieldSchema<Name>>::read);
+        let new = new.map(<T::Record as FieldSchema<Name>>::read);
         if let (Some(old), Some(new)) = (old, new)
             && IndexedValue::<T, Name>::cmp_archived(old, new).is_eq()
         {
@@ -1236,8 +1228,7 @@ where
 
         for row in records.iter().map_err(backend)? {
             let (key, record) = row.map_err(backend)?;
-            let Ok(record) = ::rkyv::access::<::rkyv::Archived<T::Record>, Damaged>(record.value());
-            let value = <T::Record as FieldSchema<Name>>::project_archived(record);
+            let value = <T::Record as FieldSchema<Name>>::read(record.value());
             let value = IndexedValue::<T, Name>::from_archived(value);
             let value = IndexKey::<T, Name>::encode(value.as_input()).map_err(backend)?;
             let other = match self {

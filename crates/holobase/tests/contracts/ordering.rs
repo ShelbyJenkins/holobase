@@ -4,7 +4,11 @@
 //! Exercises generated comparison behavior from a downstream crate.
 
 use core::{cmp::Ordering, marker::PhantomData, num::NonZero};
-use holobase::{holobase, logical::Orderable};
+use holobase::{
+    __private::{StoredPart, to_bytes},
+    holobase,
+    logical::Orderable,
+};
 
 #[holobase]
 struct DeclaredFields {
@@ -34,11 +38,15 @@ struct NoFields {}
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Newtype(u16);
 
-/// Compares the stored bytes like redb does. Comparing the views must agree.
+/// Compares the stored bytes like redb does. Comparing the archived values, which an
+/// index does, and the views must agree.
 fn compare<T: Orderable>(left: &T, right: &T) -> Ordering {
     let left_bytes = T::bytes(left.as_input()).unwrap();
     let right_bytes = T::bytes(right.as_input()).unwrap();
     let ordering = T::cmp_key(left_bytes.as_ref(), right_bytes.as_ref());
+    let archived = [left, right].map(|value| to_bytes(value).unwrap());
+    let [left, right] = [&archived[0], &archived[1]].map(|bytes| StoredPart::root(bytes).check());
+    assert_eq!(T::cmp_archived(left, right), ordering);
     let left = T::view(left_bytes.as_ref());
     let right = T::view(right_bytes.as_ref());
     assert_eq!(T::cmp_view(&left, &right), ordering);

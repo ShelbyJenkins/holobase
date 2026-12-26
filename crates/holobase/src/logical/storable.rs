@@ -75,7 +75,8 @@ pub trait Storable: crate::__private::RkyvAdmitted + Sealed + 'static {
 
     fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr>;
 
-    /// Panics on malformed bytes, like everything that reads them.
+    /// Panics on malformed bytes, like everything that reads them. The view of a record
+    /// checks a field only when it is read.
     fn view(bytes: &[u8]) -> Self::View<'_>;
 
     fn to_owned(view: Self::View<'_>) -> Self::Owned;

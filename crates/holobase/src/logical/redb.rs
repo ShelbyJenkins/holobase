@@ -130,7 +130,8 @@ impl<'guard, S: Storable + ?Sized, I: SchemaIdentity<S>> StorableAccess<'guard, 
         Self { guard }
     }
 
-    /// Decodes a view borrowing this access, panicking on malformed bytes.
+    /// Decodes a view borrowing this access, panicking on malformed bytes it reads. The
+    /// view of a record has a function for each field, which checks only that field.
     pub fn view(&self) -> S::View<'_> {
         S::view(self.guard.value())
     }
@@ -155,7 +156,8 @@ impl<'guard, S: Storable + ?Sized, I: SchemaIdentity<S>> KeyAccess<'guard, S, I>
         self.guard.value()
     }
 
-    /// Decodes a view borrowing this access, panicking on malformed bytes.
+    /// Decodes a view borrowing this access, panicking on malformed bytes it reads. The
+    /// view of a record has a function for each field, which checks only that field.
     pub fn view(&self) -> S::View<'_> {
         S::view(self.guard.value())
     }

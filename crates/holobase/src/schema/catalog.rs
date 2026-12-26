@@ -19,6 +19,7 @@
 
 use super::render::Schema;
 use crate::{
+    __private::StoredPart,
     identity::Ident,
     logical::{Orderable, Sealed, Storable},
 };
@@ -56,6 +57,13 @@ pub trait FieldSchema<Name: tstr::IsTStr + ?Sized>: Storable {
 
     /// Borrows this field out of an archived record.
     fn project_archived(record: &::rkyv::Archived<Self>) -> &::rkyv::Archived<Self::Value>;
+
+    /// Reads this field of a stored record, after checking it and no other.
+    fn read(record: &[u8]) -> &::rkyv::Archived<Self::Value> {
+        StoredPart::<::rkyv::Archived<Self>>::root(record)
+            .part(Self::ARCHIVED_OFFSET)
+            .check()
+    }
 }
 
 /// The value type of `Owner`'s field named `Name`.
