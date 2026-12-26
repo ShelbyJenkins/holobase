@@ -29,6 +29,7 @@ impl<T: ?Sized + 'static> Storable for PhantomData<T> {
     type Owned = Self;
     type View<'a> = Self;
     type Bytes<'a> = &'a [u8];
+    type FieldView<'a> = Self;
 
     fn as_input(&self) -> &Self::Input {
         self
@@ -48,6 +49,10 @@ impl<T: ?Sized + 'static> Storable for PhantomData<T> {
 
     fn to_owned(view: Self::View<'_>) -> Self::Owned {
         view
+    }
+
+    fn view_field(field: &::rkyv::Archived<Self>) -> Self::FieldView<'_> {
+        *field
     }
 }
 

@@ -52,6 +52,7 @@ macro_rules! native_tuple {
                 type Owned = ($($element::Owned,)+);
                 type View<'a> = &'a [u8];
                 type Bytes<'a> = Vec<u8>;
+                type FieldView<'a> = ($($element::FieldView<'a>,)+);
 
                 fn as_input(&self) -> &Self::Input {
                     self
@@ -81,6 +82,10 @@ macro_rules! native_tuple {
                     let mut frame = Frame::new(view);
 
                     ($($element::to_owned($element::view(frame.take::<$element>())),)+)
+                }
+
+                fn view_field(field: &::rkyv::Archived<Self>) -> Self::FieldView<'_> {
+                    ($($element::view_field(&field.$field),)+)
                 }
             }
 

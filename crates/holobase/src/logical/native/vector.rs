@@ -45,6 +45,7 @@ where
     type Owned = Vec<T::Owned>;
     type View<'a> = &'a [u8];
     type Bytes<'a> = Vec<u8>;
+    type FieldView<'a> = &'a ::rkyv::Archived<Self>;
 
     fn as_input(&self) -> &Self::Input {
         self.as_slice()
@@ -83,6 +84,10 @@ where
         }
 
         owned
+    }
+
+    fn view_field(field: &::rkyv::Archived<Self>) -> Self::FieldView<'_> {
+        field
     }
 }
 

@@ -44,6 +44,7 @@ where
     type Owned = [T::Owned; N];
     type View<'a> = &'a [u8];
     type Bytes<'a> = Vec<u8>;
+    type FieldView<'a> = &'a ::rkyv::Archived<Self>;
 
     fn as_input(&self) -> &Self::Input {
         self
@@ -76,6 +77,10 @@ where
         let mut frame = Frame::new(view);
 
         core::array::from_fn(|_| T::to_owned(T::view(frame.take::<T>())))
+    }
+
+    fn view_field(field: &::rkyv::Archived<Self>) -> Self::FieldView<'_> {
+        field
     }
 }
 

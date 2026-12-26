@@ -397,6 +397,7 @@ fn expand_newtype(input: &DeriveInput, runtime: &TokenStream2) -> Result<TokenSt
             type Owned = #name;
             type View<'a> = #storable::View<'a>;
             type Bytes<'a> = #storable::Bytes<'a>;
+            type FieldView<'a> = Self;
 
             fn as_input(&self) -> &Self::Input {
                 self
@@ -414,6 +415,10 @@ fn expand_newtype(input: &DeriveInput, runtime: &TokenStream2) -> Result<TokenSt
 
             fn to_owned(view: Self::View<'_>) -> Self::Owned {
                 Self { #member: #storable::to_owned(view) }
+            }
+
+            fn view_field(field: &#rkyv::Archived<Self>) -> Self {
+                <Self as #runtime::logical::Storable>::from_archived(field)
             }
         }
     })
@@ -601,6 +606,7 @@ fn expand_storable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenStr
             type Owned = #name;
             type View<'a> = #view_type;
             type Bytes<'a> = #rkyv::util::AlignedVec;
+            type FieldView<'a> = &'a #rkyv::Archived<Self>;
 
             fn as_input(&self) -> &#name {
                 self
@@ -619,6 +625,10 @@ fn expand_storable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenStr
             fn to_owned(view: <Self as #runtime::logical::Storable>::View<'_>) -> #name {
                 <#name as #runtime::logical::Storable>::from_archived(#archived)
             }
+
+            fn view_field(field: &#rkyv::Archived<Self>) -> &#rkyv::Archived<Self> {
+                field
+            }
         }
     }
 }
@@ -634,22 +644,24 @@ fn expand_view(input: &DeriveInput, runtime: &TokenStream2) -> Option<TokenStrea
     };
     let name = &input.ident;
     let vis = &input.vis;
-    let rkyv = rkyv_path(runtime);
     let view = view_name(name);
     let doc = format!("`{name}` as it is stored. Each function checks and returns one field.");
     let functions = data.fields.iter().map(|field| {
         let vis = &field.vis;
         let member = &field.ident;
         let field_name = field_name(field, runtime);
+        let value = quote!(#runtime::__private::FieldValue<#name, #field_name>);
         let mut ty = field.ty.to_token_stream();
         // `Self` would be the view here.
         if ty.to_string().contains("Self") {
-            ty = quote!(#runtime::__private::FieldValue<#name, #field_name>);
+            ty = value.clone();
         }
         quote! {
             /// Checks and returns this field.
-            #vis fn #member(&self) -> &'stored #rkyv::Archived<#ty> {
-                <#name as #runtime::__private::FieldSchema<#field_name>>::read(self.0)
+            #vis fn #member(&self) -> <#ty as #runtime::logical::Storable>::FieldView<'stored> {
+                <#value as #runtime::logical::Storable>::view_field(
+                    <#name as #runtime::__private::FieldSchema<#field_name>>::read(self.0),
+                )
             }
         }
     });

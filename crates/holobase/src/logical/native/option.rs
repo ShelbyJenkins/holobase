@@ -53,6 +53,7 @@ where
     type Owned = Option<T::Owned>;
     type View<'a> = &'a [u8];
     type Bytes<'a> = Vec<u8>;
+    type FieldView<'a> = Option<T::FieldView<'a>>;
 
     fn as_input(&self) -> &Self::Input {
         self
@@ -87,6 +88,10 @@ where
 
     fn to_owned(view: Self::View<'_>) -> Self::Owned {
         split::<T>(view).map(|value| T::to_owned(T::view(value)))
+    }
+
+    fn view_field(field: &::rkyv::Archived<Self>) -> Self::FieldView<'_> {
+        field.as_ref().map(T::view_field)
     }
 }
 

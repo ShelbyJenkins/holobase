@@ -20,6 +20,7 @@ impl Storable for bool {
     type Owned = bool;
     type View<'a> = bool;
     type Bytes<'a> = [u8; 1];
+    type FieldView<'a> = bool;
 
     fn as_input(&self) -> &Self::Input {
         self
@@ -39,6 +40,10 @@ impl Storable for bool {
 
     fn to_owned(view: Self::View<'_>) -> Self::Owned {
         view
+    }
+
+    fn view_field(field: &::rkyv::Archived<Self>) -> Self::FieldView<'_> {
+        *field
     }
 }
 

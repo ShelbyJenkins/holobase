@@ -54,6 +54,7 @@ where
     type Owned = Result<T::Owned, E::Owned>;
     type View<'a> = &'a [u8];
     type Bytes<'a> = Vec<u8>;
+    type FieldView<'a> = Result<T::FieldView<'a>, E::FieldView<'a>>;
 
     fn as_input(&self) -> &Self::Input {
         self
@@ -90,6 +91,10 @@ where
             Ok(value) => Ok(T::to_owned(T::view(value))),
             Err(value) => Err(E::to_owned(E::view(value))),
         }
+    }
+
+    fn view_field(field: &::rkyv::Archived<Self>) -> Self::FieldView<'_> {
+        field.as_ref().map(T::view_field).map_err(E::view_field)
     }
 }
 

@@ -24,6 +24,7 @@ impl Storable for () {
     type Owned = ();
     type View<'a> = ();
     type Bytes<'a> = &'a [u8];
+    type FieldView<'a> = ();
 
     fn as_input(&self) -> &Self::Input {
         self
@@ -40,6 +41,8 @@ impl Storable for () {
     }
 
     fn to_owned(_: Self::View<'_>) -> Self::Owned {}
+
+    fn view_field(_: &::rkyv::Archived<Self>) -> Self::FieldView<'_> {}
 }
 
 impl RkyvAdmitted for () {

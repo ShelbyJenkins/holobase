@@ -41,6 +41,7 @@ macro_rules! native_nonzero {
                 type Owned = $nonzero;
                 type View<'a> = $nonzero;
                 type Bytes<'a> = [u8; ::core::mem::size_of::<$primitive>()];
+                type FieldView<'a> = $nonzero;
 
                 fn as_input(&self) -> &Self::Input {
                     self
@@ -57,6 +58,10 @@ macro_rules! native_nonzero {
 
                 fn to_owned(view: Self::View<'_>) -> Self::Owned {
                     view
+                }
+
+                fn view_field(field: &::rkyv::Archived<Self>) -> Self::FieldView<'_> {
+                    (*field).into()
                 }
             }
 

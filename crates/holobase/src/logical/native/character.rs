@@ -24,6 +24,7 @@ impl Storable for char {
     type Owned = char;
     type View<'a> = char;
     type Bytes<'a> = [u8; 3];
+    type FieldView<'a> = char;
 
     fn as_input(&self) -> &Self::Input {
         self
@@ -45,6 +46,10 @@ impl Storable for char {
 
     fn to_owned(view: Self::View<'_>) -> Self::Owned {
         view
+    }
+
+    fn view_field(field: &::rkyv::Archived<Self>) -> Self::FieldView<'_> {
+        field.to_native()
     }
 }
 

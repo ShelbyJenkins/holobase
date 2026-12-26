@@ -32,6 +32,7 @@ macro_rules! native_scalar_storage {
                 type Owned = $type;
                 type View<'a> = $type;
                 type Bytes<'a> = [u8; ::core::mem::size_of::<$type>()];
+                type FieldView<'a> = $type;
 
                 fn as_input(&self) -> &Self::Input {
                     self
@@ -52,6 +53,10 @@ macro_rules! native_scalar_storage {
 
                 fn to_owned(view: Self::View<'_>) -> Self::Owned {
                     view
+                }
+
+                fn view_field(field: &::rkyv::Archived<Self>) -> Self::FieldView<'_> {
+                    (*field).into()
                 }
             }
 

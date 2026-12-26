@@ -25,6 +25,7 @@ impl Storable for String {
     type Owned = String;
     type View<'a> = &'a str;
     type Bytes<'a> = &'a str;
+    type FieldView<'a> = &'a str;
 
     fn as_input(&self) -> &Self::Input {
         self.as_str()
@@ -40,6 +41,10 @@ impl Storable for String {
 
     fn to_owned(view: Self::View<'_>) -> Self::Owned {
         view.to_owned()
+    }
+
+    fn view_field(field: &::rkyv::Archived<Self>) -> Self::FieldView<'_> {
+        field.as_str()
     }
 }
 

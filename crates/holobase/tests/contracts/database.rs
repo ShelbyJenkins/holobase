@@ -305,7 +305,7 @@ fn only_the_field_that_is_read_is_checked() {
     let database = created_first::AppDatabase::open_existing(&path).unwrap();
     let humans = database.read().unwrap().humans;
     let human = humans.get(&1).unwrap().unwrap();
-    assert_eq!(human.view().created().to_native(), 1);
+    assert_eq!(human.view().created(), 1);
     assert!(panics(|| human.view().email()));
     assert!(panics(|| human.to_owned()));
 

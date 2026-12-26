@@ -37,6 +37,7 @@ where
     type Owned = Box<T::Owned>;
     type View<'a> = T::View<'a>;
     type Bytes<'a> = T::Bytes<'a>;
+    type FieldView<'a> = T::FieldView<'a>;
 
     fn as_input(&self) -> &Self::Input {
         (**self).as_input()
@@ -52,6 +53,10 @@ where
 
     fn to_owned(view: Self::View<'_>) -> Self::Owned {
         Box::new(T::to_owned(view))
+    }
+
+    fn view_field(field: &::rkyv::Archived<Self>) -> Self::FieldView<'_> {
+        T::view_field(field.as_ref())
     }
 }
 
