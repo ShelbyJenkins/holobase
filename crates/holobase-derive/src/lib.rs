@@ -76,12 +76,12 @@ pub fn record_table(input: TokenStream) -> TokenStream {
         .into()
 }
 
-/// Declares a database by its tables.
+/// The database name and nonzero version identify its files.
 ///
 /// ```ignore
 /// // Also declares `AppDatabaseRead` and `AppDatabaseWrite`, with a field for each table.
 /// database! {
-///     pub AppDatabase {
+///     pub AppDatabase<1> {
 ///         humans: Humans<1>,
 ///         humans_indexed: HumansIndexed<1>,
 ///     }

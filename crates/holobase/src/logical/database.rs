@@ -16,6 +16,7 @@ use ::redb::{
 };
 use core::{
     cell::Cell,
+    num::NonZeroU64,
     sync::atomic::{AtomicBool, Ordering},
 };
 use std::{
@@ -36,10 +37,20 @@ pub enum DatabaseErr {
     FileMissing,
     #[error("the database file is damaged: {message}")]
     FileDamaged { message: String },
-    #[error("the database file has tables but no holobase marker")]
+    #[error("the database file has no valid holobase marker")]
     FileForeign,
     #[error("the database file has format {found} instead of {}", Database::FORMAT)]
     FileFormat { found: u64 },
+    #[error("the database file belongs to {found:?} instead of {expected:?}")]
+    FileIdentity {
+        expected: &'static str,
+        found: String,
+    },
+    #[error("the application database has version {stored} instead of {declared}")]
+    DatabaseVersion {
+        stored: NonZeroU64,
+        declared: NonZeroU64,
+    },
     #[error("the database is already open")]
     AlreadyOpen,
     #[error("a stored table differs from its declaration: {message}")]
@@ -113,31 +124,37 @@ pub struct Database {
 }
 
 impl Database {
-    /// Goes up when the encoding or order of values or the naming of tables changes,
-    /// because nothing else in a file shows that.
+    /// Covers Holobase metadata, table naming, encoding and ordering.
     const FORMAT: u64 = 1;
-    /// Marks a file as ours. Its only row is the format.
-    const MARKER: TableDefinition<'static, (), u64> = TableDefinition::new("holobase");
+    /// One row holds the Holobase format, application version and database name.
+    const MARKER: TableDefinition<'static, (), (u64, u64, &'static [u8])> =
+        TableDefinition::new("holobase");
 
     /// Creates a database in a new file.
-    pub fn create_new(path: impl AsRef<Path>, tables: &[TableSpec]) -> Result<Self, DatabaseErr> {
-        Self::open(path.as_ref(), OpenMode::New, tables)
+    pub fn create_new(
+        path: impl AsRef<Path>,
+        id: DatabaseId,
+        tables: &[TableSpec],
+    ) -> Result<Self, DatabaseErr> {
+        Self::open(path.as_ref(), OpenMode::New, id, tables)
     }
 
     /// Opens the database in an existing file.
     pub fn open_existing(
         path: impl AsRef<Path>,
+        id: DatabaseId,
         tables: &[TableSpec],
     ) -> Result<Self, DatabaseErr> {
-        Self::open(path.as_ref(), OpenMode::Existing, tables)
+        Self::open(path.as_ref(), OpenMode::Existing, id, tables)
     }
 
     /// Opens the database in a file, or creates it if the file is missing.
     pub fn open_or_create(
         path: impl AsRef<Path>,
+        id: DatabaseId,
         tables: &[TableSpec],
     ) -> Result<Self, DatabaseErr> {
-        Self::open(path.as_ref(), OpenMode::OpenOrCreate, tables)
+        Self::open(path.as_ref(), OpenMode::OpenOrCreate, id, tables)
     }
 
     /// Opens the database in an existing file, and changes its indexes to the
@@ -146,8 +163,12 @@ impl Database {
     /// New indexes are filled from the records, and those that are not declared any
     /// more are removed. All of it is one commit, so either everything changes or
     /// nothing does.
-    pub fn reconcile(path: impl AsRef<Path>, tables: &[TableSpec]) -> Result<Self, DatabaseErr> {
-        let opened = Self::open_existing(path.as_ref(), tables);
+    pub fn reconcile(
+        path: impl AsRef<Path>,
+        id: DatabaseId,
+        tables: &[TableSpec],
+    ) -> Result<Self, DatabaseErr> {
+        let opened = Self::open_existing(path.as_ref(), id, tables);
         if !matches!(
             opened,
             Err(DatabaseErr::IndexesChanged { .. } | DatabaseErr::IndexMissing { .. })
@@ -156,7 +177,7 @@ impl Database {
         }
 
         // Without the list, because the tables are compared below.
-        let database = Self::open_existing(path, &[])?;
+        let database = Self::open_existing(path, id, &[])?;
         let write = database.write()?;
         let transaction = &write.transaction;
         for table in tables {
@@ -177,6 +198,7 @@ impl Database {
     /// Checks the whole file and the indexes of the listed tables.
     pub fn check_integrity(
         path: impl AsRef<Path>,
+        id: DatabaseId,
         tables: &[TableSpec],
     ) -> Result<(), DatabaseErr> {
         let mut checked = ::redb::Database::builder();
@@ -184,13 +206,16 @@ impl Database {
         catch_unwind(AssertUnwindSafe(|| match checked.open_read_only(&path) {
             // A crash left it open, and only an opening for writing can repair that.
             Err(DatabaseError::RepairAborted) => {
-                let (database, stored) =
-                    OpeningFile::open(path.as_ref(), OpenMode::Existing, &checked)?;
+                let (database, Catalog::Existing(stored)) =
+                    OpeningFile::open(path.as_ref(), OpenMode::Existing, id, &checked)?
+                else {
+                    unreachable!("opening an existing file cannot create a catalog")
+                };
                 Self::check_indexes(&database, tables, &stored)
             }
             opened => {
                 let database = opened.map_err(DatabaseErr::database)?;
-                let stored = Self::stored_tables(&database)?;
+                let stored = Self::stored_tables(&database, id)?;
                 Self::check_indexes(&database, tables, &stored)
             }
         }))
@@ -216,52 +241,60 @@ impl Database {
         Ok(())
     }
 
-    fn open(path: &Path, mode: OpenMode, tables: &[TableSpec]) -> Result<Self, DatabaseErr> {
-        let (database, stored) = OpeningFile::open(path, mode, &::redb::Database::builder())?;
-        Self::new(database, tables, &stored)
+    fn open(
+        path: &Path,
+        mode: OpenMode,
+        id: DatabaseId,
+        tables: &[TableSpec],
+    ) -> Result<Self, DatabaseErr> {
+        let (database, catalog) = OpeningFile::open(path, mode, id, &::redb::Database::builder())?;
+        Self::new(database, tables, catalog)
     }
 
     fn new(
         opened: ::redb::Database,
         tables: &[TableSpec],
-        stored: &[String],
+        catalog: Catalog,
     ) -> Result<Self, DatabaseErr> {
         let database = Self {
             database: Arc::new(opened),
         };
         TableSpec::assert_distinct(tables);
-        database.check_tables(tables, stored)?;
+        database.check_tables(tables, catalog)?;
 
         Ok(database)
     }
 
     /// Returns the names of all stored tables, or fails if they are not ours.
-    fn stored_tables(database: &impl ReadableDatabase) -> Result<Vec<String>, DatabaseErr> {
+    fn stored_tables(
+        database: &impl ReadableDatabase,
+        id: DatabaseId,
+    ) -> Result<Vec<String>, DatabaseErr> {
         let backend = |error| DatabaseErr::backend("open", error);
         let read = database
             .begin_read()
             .map_err(|error| DatabaseErr::backend("open", error))?;
+        let marker = match read.open_table(Self::MARKER) {
+            Ok(marker) => marker,
+            Err(TableError::Storage(error)) => return Err(backend(error)),
+            Err(_) => return Err(DatabaseErr::FileForeign),
+        };
+        let row = marker
+            .get(())
+            .map_err(backend)?
+            .ok_or(DatabaseErr::FileForeign)?;
+        let (found, version, name) = row.value();
+        if found != Self::FORMAT {
+            return Err(DatabaseErr::FileFormat { found });
+        }
+        id.check(name, version)?;
+
+        // An index is only current if the stored primary maintains it.
         let tables = read.list_tables().map_err(backend)?;
         let multimap_tables = read.list_multimap_tables().map_err(backend)?;
         let mut stored: Vec<_> = tables.map(|table| table.name().to_owned()).collect();
         let ordinary = stored.len();
         stored.extend(multimap_tables.map(|table| table.name().to_owned()));
-        if stored.is_empty() {
-            return Ok(stored);
-        }
-
-        let format = match read.open_table(Self::MARKER) {
-            Ok(marker) => marker.get(()).map_err(backend)?.map(|row| row.value()),
-            Err(TableError::Storage(error)) => return Err(backend(error)),
-            Err(_) => None,
-        };
-        match format {
-            Some(Self::FORMAT) => {}
-            Some(found) => return Err(DatabaseErr::FileFormat { found }),
-            None => return Err(DatabaseErr::FileForeign),
-        }
-
-        // An index is only current if the stored primary maintains it.
         const INDEXED: &str =
             const_format::concatcp!(">record:", crate::RecordKind::INDEXED_SET, ":[");
         let mut indexes = HashSet::new();
@@ -288,16 +321,21 @@ impl Database {
 
     /// Compares the listed tables with the stored ones and creates those that are
     /// missing.
-    fn check_tables(&self, tables: &[TableSpec], stored: &[String]) -> Result<(), DatabaseErr> {
+    fn check_tables(&self, tables: &[TableSpec], catalog: Catalog) -> Result<(), DatabaseErr> {
         let backend = |error| DatabaseErr::backend("open", error);
         let write = self.write()?;
         let transaction = &write.transaction;
-        if stored.is_empty() {
-            let mut marker = transaction
-                .open_table(Self::MARKER)
-                .map_err(DatabaseErr::table)?;
-            marker.insert((), Self::FORMAT).map_err(backend)?;
-        }
+        let stored: &[String] = match &catalog {
+            Catalog::New(id) => {
+                let mut marker = transaction
+                    .open_table(Self::MARKER)
+                    .map_err(DatabaseErr::table)?;
+                let value = (Self::FORMAT, id.version.get(), id.name.encode().as_bytes());
+                marker.insert((), value).map_err(backend)?;
+                &[]
+            }
+            Catalog::Existing(stored) => stored,
+        };
         for table in tables {
             table.is_stored(stored)?;
             (table.open_write)(transaction).map_err(DatabaseErr::table)?;
@@ -339,6 +377,51 @@ impl Database {
             has_failed: AtomicBool::new(false),
         })
     }
+}
+
+#[derive(Clone, Copy)]
+pub struct DatabaseId {
+    name: Ident<'static>,
+    version: NonZeroU64,
+}
+
+impl DatabaseId {
+    pub const fn new(name: &'static str, version: u64) -> Self {
+        let Ok(name) = Ident::try_new(name) else {
+            const_panic::concat_panic!("invalid database name: ", name);
+        };
+        let version = NonZeroU64::new(version).expect("database version must be greater than zero");
+        Self { name, version }
+    }
+
+    fn check(self, name: &[u8], version: u64) -> Result<(), DatabaseErr> {
+        let name = str::from_utf8(name)
+            .ok()
+            .and_then(|name| Ident::try_new(name).ok());
+        let (Some(found), Some(stored)) = (name, NonZeroU64::new(version)) else {
+            return Err(DatabaseErr::FileDamaged {
+                message: "invalid application database identity".to_owned(),
+            });
+        };
+        if found != self.name {
+            return Err(DatabaseErr::FileIdentity {
+                expected: self.name.encode(),
+                found: found.encode().to_owned(),
+            });
+        }
+        if stored != self.version {
+            return Err(DatabaseErr::DatabaseVersion {
+                stored,
+                declared: self.version,
+            });
+        }
+        Ok(())
+    }
+}
+
+enum Catalog {
+    New(DatabaseId),
+    Existing(Vec<String>),
 }
 
 /// What a table is read in: a read, or a write with the changes it has made.
@@ -529,13 +612,19 @@ mod tests {
 
         /// Opens the database without a cache, so it reads everything from the disk.
         fn open(&self) -> Result<Database, DatabaseErr> {
+            let id = DatabaseId::new("Humans", 1);
+            let new = self.bytes.len().unwrap() == 0;
             let opened = ::redb::Database::builder()
                 .set_cache_size(0)
                 .create_with_backend(self.clone())
                 .map_err(DatabaseErr::database)?;
-            let stored = Database::stored_tables(&opened)?;
+            let catalog = if new {
+                Catalog::New(id)
+            } else {
+                Catalog::Existing(Database::stored_tables(&opened, id)?)
+            };
 
-            Database::new(opened, &[Humans::<1>::SPEC], &stored)
+            Database::new(opened, &[Humans::<1>::SPEC], catalog)
         }
 
         fn step(&self) -> Result<(), BackendError> {

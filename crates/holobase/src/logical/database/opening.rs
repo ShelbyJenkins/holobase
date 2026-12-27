@@ -38,8 +38,9 @@ impl OpeningFile {
     pub fn open(
         path: &Path,
         mode: OpenMode,
+        id: DatabaseId,
         builder: &Builder,
-    ) -> Result<(::redb::Database, Vec<String>), DatabaseErr> {
+    ) -> Result<(::redb::Database, Catalog), DatabaseErr> {
         let file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -65,19 +66,19 @@ impl OpeningFile {
         let len = opening
             .original_len()
             .map_err(|error| DatabaseErr::backend("open", error))?;
-        match (mode, len) {
+        let catalog = match (mode, len) {
             (OpenMode::New, 1..) => return Err(DatabaseErr::FileExists),
             (OpenMode::Existing, 0) => {
                 return Err(DatabaseErr::backend("open", "the file is empty"));
             }
-            _ => {}
-        }
-        let stored = Database::stored_tables(&database)?;
+            (_, 0) => Catalog::New(id),
+            _ => Catalog::Existing(Database::stored_tables(&database, id)?),
+        };
         opening
             .accept()
             .map_err(|error| DatabaseErr::backend("open", error))?;
 
-        Ok((database, stored))
+        Ok((database, catalog))
     }
 
     // Sample the length only after redb has acquired its lock.

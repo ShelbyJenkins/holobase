@@ -7,7 +7,7 @@
 use super::*;
 use proc_macro2::Span;
 use syn::{
-    Attribute, Visibility,
+    Attribute, LitInt, Visibility,
     parse::{Parse, ParseStream},
 };
 
@@ -15,6 +15,7 @@ pub struct Database {
     docs: Vec<Attribute>,
     vis: Visibility,
     name: Ident,
+    version: LitInt,
     tables: Punctuated<DatabaseTable, Token![,]>,
 }
 
@@ -39,9 +40,11 @@ impl Database {
             docs,
             vis,
             name,
+            version,
             tables,
         } = self;
         let runtime = resolve_runtime_path()?;
+        let stored_name = name.unraw().to_string();
         let logical = quote!(#runtime::logical);
         let private = quote!(#runtime::__private);
         let read = format_ident!("{name}Read");
@@ -56,7 +59,7 @@ impl Database {
                 pub fn #function(
                     path: impl ::core::convert::AsRef<::std::path::Path>,
                 ) -> ::core::result::Result<Self, #logical::DatabaseErr> {
-                    #private::Database::#function(path, Self::TABLES)
+                    #private::Database::#function(path, Self::ID, Self::TABLES)
                         .map(|database| Self(#private::PrivateField::new(database)))
                 }
             }
@@ -92,6 +95,7 @@ impl Database {
             #vis struct #name(#private::PrivateField<Self, #private::Database>);
 
             impl #name {
+                const ID: #private::DatabaseId = #private::DatabaseId::new(#stored_name, #version);
                 const TABLES: &'static [#private::TableSpec; #table_count] = {
                     use #private::{IndexedRecordTable as _, UnindexedRecordTable as _};
 
@@ -105,7 +109,7 @@ impl Database {
                 pub fn check_integrity(
                     path: impl ::core::convert::AsRef<::std::path::Path>,
                 ) -> ::core::result::Result<(), #logical::DatabaseErr> {
-                    #private::Database::check_integrity(path, Self::TABLES)
+                    #private::Database::check_integrity(path, Self::ID, Self::TABLES)
                 }
 
                 /// Starts a read transaction. It sees the database as it is now, whatever is
@@ -154,7 +158,8 @@ impl Database {
                 }
             }
 
-            // Lets `cargo check` report a table that is listed twice.
+            // Check the declaration even if the database is never opened.
+            const _: #private::DatabaseId = #name::ID;
             const _: () = #private::TableSpec::assert_distinct(#name::TABLES);
         })
     }
@@ -165,6 +170,9 @@ impl Parse for Database {
         let docs = table_attributes(input)?;
         let vis = input.parse()?;
         let name = input.parse()?;
+        input.parse::<Token![<]>()?;
+        let version = input.parse()?;
+        input.parse::<Token![>]>()?;
         let list;
         syn::braced!(list in input);
         if list.is_empty() {
@@ -176,6 +184,7 @@ impl Parse for Database {
             docs,
             vis,
             name,
+            version,
             tables,
         })
     }

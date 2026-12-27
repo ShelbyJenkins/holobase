@@ -52,7 +52,7 @@ pub use table::{
 #[doc(hidden)]
 pub mod __private {
     pub use super::{
-        database::{Database, ReadTransaction, WriteTransaction},
+        database::{Database, DatabaseId, ReadTransaction, WriteTransaction},
         rkyv::{
             Damaged, RkyvAdmitted, StoredPart, assert_archived_size_sum, assert_storable,
             cmp_field_at, cmp_key_field_at, to_bytes,

@@ -51,7 +51,7 @@ macro_rules! declare {
             record_table!($($table)*);
 
             database! {
-                pub AppDatabase {
+                pub AppDatabase<1> {
                     humans: Humans<1>,
                 }
             }
@@ -131,50 +131,123 @@ fn a_new_file_has_every_table_and_opens_again() {
     );
     drop((read, database));
 
+    // A new version of a table can coexist with the old one in the same database.
+    use holobase::{database, record_table};
+
+    record_table!(u64, HumanWithName, Humans, 2);
+    database! {
+        AppDatabase<1> {
+            humans: indexed::Humans<1>,
+            with_names: Humans<2>,
+        }
+    }
+    let extended = AppDatabase::open_existing(&path).unwrap();
+    assert_eq!(extended.read().unwrap().with_names.len().unwrap(), 0);
+    drop(extended);
     assert!(indexed::AppDatabase::open_or_create(&path).is_ok());
 }
 
 #[test]
 fn other_files_are_refused_and_stay_as_they_are() {
+    use holobase::{database, record_table};
+
+    record_table!(u64, Human, Visitors, 1);
+    database! { OtherDatabase<1> { visitors: Visitors<1> } }
+    database! { AppDatabase<2> { humans: plain::Humans<1> } }
+
     let refused = |path: &Path| {
         let before = fs::read(path).unwrap();
-        let error = plain::AppDatabase::open_existing(path).err().unwrap();
-        assert!(plain::AppDatabase::open_or_create(path).is_err());
-        assert!(plain::AppDatabase::reconcile(path).is_err());
-        assert!(plain::AppDatabase::check_integrity(path).is_err());
+        let errors = [
+            plain::AppDatabase::open_existing(path).map(drop),
+            plain::AppDatabase::open_or_create(path).map(drop),
+            plain::AppDatabase::reconcile(path).map(drop),
+            plain::AppDatabase::check_integrity(path),
+        ]
+        .map(Result::unwrap_err);
         assert!(fs::read(path).unwrap() == before);
 
-        error
+        errors
     };
 
     let path = new_path("text.redb");
     fs::write(&path, "not a database").unwrap();
-    assert!(matches!(refused(&path), DatabaseErr::Backend { .. }));
+    assert!(matches!(refused(&path)[0], DatabaseErr::Backend { .. }));
+
+    let unidentified = new_path("unidentified.redb");
+    change(&unidentified, |write| {
+        let marker = TableDefinition::<(), u64>::new("holobase");
+        write.open_table(marker).unwrap().insert((), 1).unwrap();
+    });
+    for error in refused(&unidentified) {
+        assert!(matches!(error, DatabaseErr::FileForeign));
+    }
 
     let path = new_path("foreign.redb");
+    drop(redb::Database::create(&path).unwrap());
+    assert!(matches!(refused(&path)[0], DatabaseErr::FileForeign));
     change(&path, |write| {
         let numbers = TableDefinition::<u64, u64>::new("numbers");
         write.open_table(numbers).unwrap();
     });
-    assert!(matches!(refused(&path), DatabaseErr::FileForeign));
-    crash(&path);
-    assert!(matches!(refused(&path), DatabaseErr::FileForeign));
 
-    let path = new_path("format.redb");
-    drop(plain::AppDatabase::create_new(&path).unwrap());
-    change(&path, |write| {
-        let marker = TableDefinition::<(), u64>::new("holobase");
-        write.open_table(marker).unwrap().insert((), 2).unwrap();
+    let format = new_path("format.redb");
+    let marker = TableDefinition::<(), (u64, u64, &[u8])>::new("holobase");
+    change(&format, |write| {
+        let mut table = write.open_table(marker).unwrap();
+        table.insert((), (2, 1, b"AppDatabase".as_slice())).unwrap();
     });
-    assert!(matches!(
-        refused(&path),
-        DatabaseErr::FileFormat { found: 2 }
-    ));
-    crash(&path);
-    assert!(matches!(
-        refused(&path),
-        DatabaseErr::FileFormat { found: 2 }
-    ));
+    let other = new_path("other.redb");
+    drop(OtherDatabase::create_new(&other).unwrap());
+    let newer = new_path("newer.redb");
+    drop(AppDatabase::open_or_create(&newer).unwrap());
+    for crashed in [false, true] {
+        if crashed {
+            for file in [&path, &format, &other, &newer] {
+                crash(file);
+            }
+        }
+        for error in refused(&path) {
+            assert!(matches!(error, DatabaseErr::FileForeign));
+        }
+        for error in refused(&format) {
+            assert!(matches!(error, DatabaseErr::FileFormat { found: 2 }));
+        }
+        for error in refused(&other) {
+            assert!(
+                matches!(error, DatabaseErr::FileIdentity { expected: "AppDatabase", found }
+                if found == "OtherDatabase")
+            );
+        }
+        for error in refused(&newer) {
+            assert!(
+                matches!(error, DatabaseErr::DatabaseVersion { stored, declared }
+                if stored.get() == 2 && declared.get() == 1)
+            );
+        }
+    }
+    AppDatabase::check_integrity(&newer).unwrap();
+    OtherDatabase::open_existing(&other).unwrap();
+
+    let older = new_path("older.redb");
+    drop(plain::AppDatabase::create_new(&older).unwrap());
+    let before = fs::read(&older).unwrap();
+    assert!(matches!(AppDatabase::open_or_create(&older),
+        Err(DatabaseErr::DatabaseVersion { stored, declared })
+        if stored.get() == 1 && declared.get() == 2));
+    assert!(fs::read(&older).unwrap() == before);
+
+    for (version, name) in [(0, b"AppDatabase".as_slice()), (1, b""), (1, b"\xff")] {
+        change(&format, |write| {
+            write
+                .open_table(marker)
+                .unwrap()
+                .insert((), (1, version, name))
+                .unwrap();
+        });
+        for error in refused(&format) {
+            assert!(matches!(error, DatabaseErr::FileDamaged { .. }));
+        }
+    }
 }
 
 #[test]
