@@ -10,9 +10,9 @@ use self::opening::{OpenMode, OpeningFile};
 use super::{Sealed, TableErr, table::TableSpec};
 use crate::identity::Ident;
 use ::redb::{
-    DatabaseError, Key, MultimapTableDefinition, MultimapTableHandle, ReadableDatabase,
-    ReadableMultimapTable, ReadableTable, StorageError, TableDefinition, TableError, TableHandle,
-    Value, backends::FileBackend,
+    ConcurrencyMode, DatabaseError, Key, MultimapTableDefinition, MultimapTableHandle,
+    ReadableDatabase, ReadableMultimapTable, ReadableTable, StorageError, TableDefinition,
+    TableError, TableHandle, Value, backends::FileBackend,
 };
 use core::{
     cell::Cell,
@@ -413,20 +413,22 @@ impl<D> DatabaseBuilder<D> {
         let path = path.as_ref();
         let mut checked = self.redb_builder();
         checked.set_check_integrity_on_open(true);
-        catch_unwind(AssertUnwindSafe(|| match checked.open_read_only(path) {
-            // A crash left it open, and only an opening for writing can repair that.
-            Err(DatabaseError::RepairAborted) => {
-                let (database, Catalog::Existing(stored)) =
-                    OpeningFile::open(path, OpenMode::Existing, self.id, &checked)?
-                else {
-                    unreachable!("opening an existing file cannot create a catalog")
-                };
-                Database::check_indexes(&database, self.tables, &stored)
-            }
-            opened => {
-                let database = opened.map_err(DatabaseErr::database)?;
-                let stored = Database::stored_tables(&database, self.id)?;
-                Database::check_indexes(&database, self.tables, &stored)
+        catch_unwind(AssertUnwindSafe(|| {
+            match OpeningFile::open_read_only(path, &checked) {
+                // A crash left it open, and only an opening for writing can repair that.
+                Err(DatabaseError::RepairAborted) => {
+                    let (database, Catalog::Existing(stored)) =
+                        OpeningFile::open(path, OpenMode::Existing, self.id, &checked)?
+                    else {
+                        unreachable!("opening an existing file cannot create a catalog")
+                    };
+                    Database::check_indexes(&database, self.tables, &stored)
+                }
+                opened => {
+                    let database = opened.map_err(DatabaseErr::database)?;
+                    let stored = Database::stored_tables(&database, self.id)?;
+                    Database::check_indexes(&database, self.tables, &stored)
+                }
             }
         }))
         // Either redb or a field decoder can panic on damaged data.
@@ -437,6 +439,8 @@ impl<D> DatabaseBuilder<D> {
 
     fn redb_builder(&self) -> ::redb::Builder {
         let mut builder = ::redb::Database::builder();
+        // The writer must keep exclusive ownership through catalog validation and replay.
+        builder.set_concurrency_mode(ConcurrencyMode::ExclusiveWriter);
         if let Some(bytes) = self.cache_size {
             builder.set_cache_size(bytes);
         }

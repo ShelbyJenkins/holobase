@@ -2,9 +2,10 @@
 //! Hold those writes under redb's file lock until the catalog has been checked.
 
 use super::*;
-use ::redb::{BackendError, Builder, StorageBackend};
+use ::redb::{BackendError, Builder, ReadOnlyDatabase, StorageBackend};
 use core::ops::Bound;
 use std::{
+    fs::File,
     io,
     sync::{Mutex, OnceLock},
 };
@@ -36,6 +37,25 @@ enum Change {
 }
 
 impl OpeningFile {
+    fn new(file: File) -> Self {
+        Self(Arc::new(Opening {
+            file: FileBackend::new(file),
+            original_len: OnceLock::new(),
+            accepted: AtomicBool::new(false),
+            changes: Mutex::new(Vec::new()),
+        }))
+    }
+
+    pub fn open_read_only(
+        path: &Path,
+        builder: &Builder,
+    ) -> Result<ReadOnlyDatabase, DatabaseError> {
+        let opening = Self::new(File::open(path)?);
+        // Read-only checks need the same locking policy but have no writes to buffer.
+        opening.accept()?;
+        builder.open_read_only_with_backend(opening)
+    }
+
     pub fn open(
         path: &Path,
         mode: OpenMode,
@@ -54,12 +74,7 @@ impl OpeningFile {
                 (OpenMode::New, _) => DatabaseErr::backend("create", error),
                 _ => DatabaseErr::database(error.into()),
             })?;
-        let opening = Self(Arc::new(Opening {
-            file: FileBackend::new(file),
-            original_len: OnceLock::new(),
-            accepted: AtomicBool::new(false),
-            changes: Mutex::new(Vec::new()),
-        }));
+        let opening = Self::new(file);
         let database = builder
             .create_with_backend(opening.clone())
             .map_err(DatabaseErr::database)?;
@@ -105,6 +120,19 @@ impl OpeningFile {
         }
         self.0.accepted.store(true, Ordering::Release);
         Ok(())
+    }
+
+    fn lock_error(start: Bound<u64>, end: Bound<u64>, error: BackendError) -> BackendError {
+        // redb retries unsupported ranges with a whole-file lock. If that too is
+        // unsupported, it would open the file unlocked.
+        if !matches!(start, Bound::Unbounded | Bound::Included(0)) || end != Bound::Unbounded {
+            return error;
+        }
+        let error = io::Error::from(error);
+        if error.kind() == ErrorKind::Unsupported {
+            return io::Error::other("holobase requires file locking").into();
+        }
+        error.into()
     }
 }
 
@@ -185,11 +213,37 @@ impl StorageBackend for OpeningFile {
     }
 
     fn try_lock_range(&self, start: Bound<u64>, end: Bound<u64>) -> Result<bool, BackendError> {
-        self.0.file.try_lock_range(start, end)
+        self.0
+            .file
+            .try_lock_range(start, end)
+            .map_err(|error| Self::lock_error(start, end, error))
+    }
+
+    fn try_lock_shared_range(
+        &self,
+        start: Bound<u64>,
+        end: Bound<u64>,
+    ) -> Result<bool, BackendError> {
+        self.0
+            .file
+            .try_lock_shared_range(start, end)
+            .map_err(|error| Self::lock_error(start, end, error))
+    }
+
+    fn lock_range(&self, start: Bound<u64>, end: Bound<u64>) -> Result<(), BackendError> {
+        self.0.file.lock_range(start, end)
+    }
+
+    fn lock_shared_range(&self, start: Bound<u64>, end: Bound<u64>) -> Result<(), BackendError> {
+        self.0.file.lock_shared_range(start, end)
     }
 
     fn unlock_range(&self, start: Bound<u64>, end: Bound<u64>) -> Result<(), BackendError> {
         self.0.file.unlock_range(start, end)
+    }
+
+    fn query_lock_range(&self, start: Bound<u64>, end: Bound<u64>) -> Result<bool, BackendError> {
+        self.0.file.query_lock_range(start, end)
     }
 
     fn close(&self) -> Result<(), BackendError> {
