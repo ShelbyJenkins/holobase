@@ -130,11 +130,17 @@ where
     const REDB_TYPE_NAME: &'static str = <T as IndexSchemaIdentity<Name>>::SCHEMA_ID;
 }
 
+#[derive(Clone, Copy)]
+pub enum TableCheck {
+    Schema,
+    Integrity,
+}
+
 /// One declared table and its indexes, with their types erased.
 pub struct TableSpec {
-    id: RecordIdentifier<'static>,
+    pub(crate) id: RecordIdentifier<'static>,
     physical_name: &'static str,
-    pub(crate) check: fn(&::redb::ReadTransaction) -> Result<(), DatabaseErr>,
+    pub(crate) check: fn(&::redb::ReadTransaction, TableCheck) -> Result<(), DatabaseErr>,
     /// Creates the tables that are missing and compares the types of the others.
     pub(crate) open_write: fn(&::redb::WriteTransaction) -> Result<(), ::redb::TableError>,
     /// Adds the records to the indexes that have no entries yet.
@@ -146,7 +152,7 @@ impl TableSpec {
         Self {
             id: T::ID,
             physical_name: T::PHYSICAL_NAME,
-            check: |read| Self::check::<T>(read, &[]),
+            check: |read, check| Self::check::<T>(read, &[], check),
             open_write: |write| Self::open_records::<T>(write).map(drop),
             fill_indexes: |_| Ok(()),
         }
@@ -156,7 +162,7 @@ impl TableSpec {
         Self {
             id: T::ID,
             physical_name: T::PHYSICAL_NAME,
-            check: |read| Self::check::<T>(read, T::INDEXES),
+            check: |read, check| Self::check::<T>(read, T::INDEXES, check),
             open_write: |write| {
                 Self::open_records::<T>(write)?;
                 for index in T::INDEXES {
@@ -197,12 +203,13 @@ impl TableSpec {
     fn check<T: RecordTable>(
         read: &::redb::ReadTransaction,
         indexes: &[IndexSpec<T>],
+        check: TableCheck,
     ) -> Result<(), DatabaseErr> {
         let records = read
             .open_table(::redb::TableDefinition::new(T::PHYSICAL_NAME))
             .map_err(DatabaseErr::table)?;
         for index in indexes {
-            (index.check)(index, read, &records)?;
+            (index.check)(index, read, &records, check)?;
         }
         Ok(())
     }
@@ -284,7 +291,8 @@ impl TableSpec {
 pub struct IndexSpec<T: RecordTable> {
     name: Ident<'static>,
     kind: MapKind,
-    check: fn(&Self, &::redb::ReadTransaction, &ReadRecords<T>) -> Result<(), DatabaseErr>,
+    check:
+        fn(&Self, &::redb::ReadTransaction, &ReadRecords<T>, TableCheck) -> Result<(), DatabaseErr>,
     open_write: fn(&::redb::WriteTransaction) -> Result<FillIndex<'_, T>, ::redb::TableError>,
 }
 
@@ -349,6 +357,7 @@ impl<T: RecordTable> IndexSpec<T> {
         &self,
         read: &::redb::ReadTransaction,
         records: &ReadRecords<T>,
+        check: TableCheck,
     ) -> Result<(), DatabaseErr>
     where
         T: IndexSchemaIdentity<Name>,
@@ -385,6 +394,9 @@ impl<T: RecordTable> IndexSpec<T> {
                 let index = read
                     .open_table(Index::<T, Name>::DEFINITION)
                     .map_err(DatabaseErr::table)?;
+                if matches!(check, TableCheck::Schema) {
+                    return Ok(());
+                }
                 for entry in index.iter().map_err(backend)? {
                     let (field, key) = entry.map_err(backend)?;
                     check_entry(field.value(), key.value())?;
@@ -394,6 +406,9 @@ impl<T: RecordTable> IndexSpec<T> {
                 let index = read
                     .open_multimap_table(MultimapIndex::<T, Name>::DEFINITION)
                     .map_err(DatabaseErr::table)?;
+                if matches!(check, TableCheck::Schema) {
+                    return Ok(());
+                }
                 for entry in index.iter().map_err(backend)? {
                     let (field, keys) = entry.map_err(backend)?;
                     for key in keys {

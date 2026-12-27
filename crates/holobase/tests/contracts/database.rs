@@ -142,10 +142,69 @@ fn a_new_file_has_every_table_and_opens_again() {
             with_names: Humans<2>,
         }
     }
+    #[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
+    {
+        let before = fs::read(&path).unwrap();
+        assert!(matches!(
+            AppDatabase::builder().open_shared_existing(&path),
+            Err(holobase::logical::SharedOpenErr::TableMissing { table: "Humans:2" })
+        ));
+        assert!(fs::read(&path).unwrap() == before);
+    }
     let extended = AppDatabase::open_existing(&path).unwrap();
     assert_eq!(extended.read().unwrap().with_names.len().unwrap(), 0);
     drop(extended);
     assert!(indexed::AppDatabase::open_or_create(&path).is_ok());
+}
+
+#[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
+#[test]
+fn shared_handles_see_commits_and_keep_the_catalog_fixed() {
+    use holobase::logical::SharedOpenErr;
+
+    let path = new_path("shared.redb");
+    let builder = indexed::AppDatabase::builder().cache_size(0);
+    let exclusive = builder.create_new(&path).unwrap();
+    assert!(matches!(
+        builder.open_shared_existing(&path),
+        Err(SharedOpenErr::Database(DatabaseErr::AlreadyOpen))
+    ));
+    drop(exclusive);
+
+    let first = builder.open_shared_existing(&path).unwrap();
+    let second = builder.open_shared_existing(&path).unwrap();
+    let old = first.read().unwrap();
+    second
+        .write(|tx| tx.humans.insert(&1, &Human::new(7, "a@x")))
+        .unwrap();
+    assert_eq!(old.humans.len().unwrap(), 0);
+    let current = first.read().unwrap();
+    assert_eq!(
+        current.humans.email().get_owned("a@x").unwrap(),
+        Some((1, Human::new(7, "a@x")))
+    );
+    assert_eq!(current.humans.created().get_owned(&7).unwrap().len(), 1);
+    assert!(matches!(
+        first.write(|tx| tx.humans.insert(&2, &Human::new(8, "a@x"))),
+        Err(TableErr::ValueExists { .. })
+    ));
+    drop((first, second, current));
+    assert!(matches!(
+        plain::AppDatabase::reconcile(&path),
+        Err(DatabaseErr::AlreadyOpen)
+    ));
+    drop(old);
+    builder.check_integrity(&path).unwrap();
+
+    crash(&path);
+    let before = fs::read(&path).unwrap();
+    assert!(matches!(
+        builder.open_shared_existing(&path),
+        Err(SharedOpenErr::RecoveryRequired)
+    ));
+    assert!(fs::read(&path).unwrap() == before);
+    drop(builder.open_existing(&path).unwrap());
+    assert!(builder.open_shared_existing(&path).is_ok());
 }
 
 #[test]
@@ -159,6 +218,7 @@ fn other_files_are_refused_and_stay_as_they_are() {
     let builder = plain::AppDatabase::builder().cache_size(4096);
     let refused = |path: &Path| {
         let before = fs::read(path).unwrap();
+        assert!(builder.open_shared_existing(path).is_err());
         let errors = [
             plain::AppDatabase::open_existing(path).map(drop),
             plain::AppDatabase::open_or_create(path).map(drop),

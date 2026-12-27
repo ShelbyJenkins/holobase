@@ -37,7 +37,7 @@ pub use orderable::Orderable;
 pub use storable::Storable;
 
 pub use self::redb::{KeyAccess, StorableAccess};
-pub use database::{DatabaseBuilder, DatabaseErr, Transaction};
+pub use database::{DatabaseBuilder, DatabaseErr, SharedOpenErr, Transaction};
 pub use table::{
     IndexReader, IndexedRecordWriter, MultimapIndexReader, MultimapValues, OwnedRow, RecordReader,
     RecordRow, RecordWriter, TableErr,

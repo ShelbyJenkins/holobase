@@ -5,9 +5,13 @@
 //! tables are read and written in.
 
 mod opening;
+mod shared;
 
 use self::opening::{OpenMode, OpeningFile};
-use super::{Sealed, TableErr, table::TableSpec};
+use super::{
+    Sealed, TableErr,
+    table::{TableCheck, TableSpec},
+};
 use crate::identity::Ident;
 use ::redb::{
     ConcurrencyMode, DatabaseError, Key, MultimapTableDefinition, MultimapTableHandle,
@@ -27,6 +31,8 @@ use std::{
     path::Path,
     sync::Arc,
 };
+
+pub use shared::SharedOpenErr;
 
 /// A database operation failure.
 #[derive(Debug, thiserror::Error)]
@@ -116,8 +122,8 @@ impl DatabaseErr {
 
 /// An open database file.
 ///
-/// It is opened with the list of all its tables. Those that the file does not have
-/// yet are created, and one that is stored with other types or indexes is an error.
+/// Exclusive opens create missing declared tables. Shared opens require them all
+/// to exist. A table stored with other types or indexes is an error.
 /// Stored tables that are not listed are left alone.
 pub struct Database {
     database: Arc<::redb::Database>,
@@ -153,7 +159,7 @@ impl Database {
             .map_err(|error| DatabaseErr::backend("check", error))?;
         for table in tables {
             if table.is_stored(stored)? {
-                (table.check)(&read)?;
+                (table.check)(&read, TableCheck::Integrity)?;
             }
         }
         Ok(())
@@ -197,10 +203,17 @@ impl Database {
         database: &impl ReadableDatabase,
         id: DatabaseId,
     ) -> Result<Vec<String>, DatabaseErr> {
-        let backend = |error| DatabaseErr::backend("open", error);
         let read = database
             .begin_read()
             .map_err(|error| DatabaseErr::backend("open", error))?;
+        Self::snapshot_tables(&read, id)
+    }
+
+    fn snapshot_tables(
+        read: &::redb::ReadTransaction,
+        id: DatabaseId,
+    ) -> Result<Vec<String>, DatabaseErr> {
+        let backend = |error| DatabaseErr::backend("open", error);
         let marker = match read.open_table(Self::MARKER) {
             Ok(marker) => marker,
             Err(TableError::Storage(error)) => return Err(backend(error)),
@@ -411,7 +424,7 @@ impl<D> DatabaseBuilder<D> {
     /// Checks the whole file and the indexes of the listed tables.
     pub fn check_integrity(&self, path: impl AsRef<Path>) -> Result<(), DatabaseErr> {
         let path = path.as_ref();
-        let mut checked = self.redb_builder();
+        let mut checked = self.redb_builder(ConcurrencyMode::ExclusiveWriter);
         checked.set_check_integrity_on_open(true);
         catch_unwind(AssertUnwindSafe(|| {
             match OpeningFile::open_read_only(path, &checked) {
@@ -437,10 +450,9 @@ impl<D> DatabaseBuilder<D> {
         })?
     }
 
-    fn redb_builder(&self) -> ::redb::Builder {
+    fn redb_builder(&self, mode: ConcurrencyMode) -> ::redb::Builder {
         let mut builder = ::redb::Database::builder();
-        // The writer must keep exclusive ownership through catalog validation and replay.
-        builder.set_concurrency_mode(ConcurrencyMode::ExclusiveWriter);
+        builder.set_concurrency_mode(mode);
         if let Some(bytes) = self.cache_size {
             builder.set_cache_size(bytes);
         }
@@ -448,7 +460,9 @@ impl<D> DatabaseBuilder<D> {
     }
 
     fn open(&self, path: &Path, mode: OpenMode) -> Result<D, DatabaseErr> {
-        let (database, catalog) = OpeningFile::open(path, mode, self.id, &self.redb_builder())?;
+        // The writer must keep exclusive ownership through catalog validation and replay.
+        let builder = self.redb_builder(ConcurrencyMode::ExclusiveWriter);
+        let (database, catalog) = OpeningFile::open(path, mode, self.id, &builder)?;
         Database::new(database, self.tables, catalog, mode).map(self.wrap)
     }
 }
