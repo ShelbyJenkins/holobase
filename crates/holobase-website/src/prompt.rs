@@ -31,7 +31,7 @@ record_table!(
 );
 
 database! {
-    pub Library {
+    pub Library<1> {
         books: Books<1>,
     }
 }

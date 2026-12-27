@@ -1,10 +1,10 @@
-/* Red is the building, and nothing else on the page. */
 :root {
     --paper: #EAEEEB;
     --white: #FFFFFF;
     --ink: #15181A;
     --quiet: #555D5B;
     --line: #C3CBC7;
+    --red: #C22F1C;
     --sans: "Familjen Grotesk", "Segoe UI", system-ui, sans-serif;
     --mono: "DM Mono", Consolas, monospace;
     --between-halves: clamp(20px, 6cqi, 76px);
@@ -27,12 +27,13 @@ body {
 
 /* Text */
 
-h1, h2, h3, p, ul, dl, dd, pre, figure {
+h1, h2, h3, h4, p, ul, dl, dd, pre {
     margin: 0;
 }
 
-h1, h2, h3 {
+h1, h2, h3, .small-heading, .last-words {
     font-weight: 700;
+    text-wrap: balance;
 }
 
 p {
@@ -43,36 +44,23 @@ h1 {
     font-size: clamp(44px, 7.6cqi, 98px);
     line-height: 1;
     letter-spacing: -0.025em;
-    text-wrap: balance;
 }
 
 h2, .last-words {
     font-size: clamp(34px, 4.4cqi, 56px);
     line-height: 1.02;
-    font-weight: 700;
     letter-spacing: -0.02em;
-    text-wrap: balance;
 }
 
-h3 {
+h3, .small-heading {
     font-size: clamp(23px, 2.2cqi, 28px);
     line-height: 1.12;
     letter-spacing: -0.01em;
-    text-wrap: balance;
 }
 
-.hook {
-    font-size: clamp(23px, 2.2cqi, 28px);
-    line-height: 1.2;
-    font-weight: 700;
-    letter-spacing: -0.01em;
-    text-wrap: balance;
-}
-
-.hook code {
-    font-size: 0.86em;
-    line-height: 1;
-    font-weight: 500;
+h4 {
+    font-size: 20px;
+    line-height: 26px;
 }
 
 ul {
@@ -85,6 +73,24 @@ a {
     text-decoration: underline 1px;
     text-underline-offset: 3px;
 }
+
+.caption {
+    font-size: 20px;
+    font-weight: 500;
+}
+
+.quiet {
+    color: var(--quiet);
+    font-size: 15px;
+    line-height: 22px;
+}
+
+:focus-visible {
+    outline: 3px solid var(--ink);
+    outline-offset: 3px;
+}
+
+/* Code */
 
 code, pre {
     font-family: var(--mono);
@@ -99,23 +105,38 @@ pre {
     white-space: pre-wrap;
 }
 
-pre strong {
+code.block {
+    display: block;
+}
+
+.answer {
     font-weight: 500;
 }
 
-.caption {
-    font-size: 20px;
-    font-weight: 500;
+.block + .answer {
+    margin-top: 8px;
 }
 
-.quiet {
+/* Code that gets smaller where its longest line would not fit. */
+.listing {
+    --fit: 4.2cqi;
+    container-type: inline-size;
+    padding: 14px 12px;
+    background: var(--white);
+}
+
+.listing code {
+    display: block;
+    font-size: min(15px, var(--fit));
+    white-space: pre-wrap;
+}
+
+.listing .second {
+    margin-top: 12px;
+}
+
+.comment {
     color: var(--quiet);
-    font-size: 15px;
-    line-height: 22px;
-}
-
-.narrow {
-    max-width: 640px;
 }
 
 .marked {
@@ -123,9 +144,16 @@ pre strong {
     color: var(--white);
 }
 
-:focus-visible {
-    outline: 3px solid var(--ink);
-    outline-offset: 3px;
+.listing .marked {
+    margin-left: -4px;
+    padding: 2px 4px;
+    font-weight: 500;
+}
+
+.quiet code {
+    font-size: 13px;
+    line-height: inherit;
+    white-space: nowrap;
 }
 
 /* Buttons */
@@ -180,9 +208,10 @@ button {
     margin: 0 auto;
     padding: 14px clamp(16px, 4.7cqi, 60px);
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
+    gap: 0 12px;
 }
 
 .top strong {
@@ -193,7 +222,8 @@ button {
 
 nav {
     display: flex;
-    gap: clamp(14px, 2cqi, 26px);
+    gap: clamp(10px, 2cqi, 26px);
+    white-space: nowrap;
 }
 
 nav a {
@@ -220,8 +250,16 @@ nav a {
     gap: 16px;
 }
 
+.stack.snug {
+    gap: 14px;
+}
+
 .stack.close {
     gap: 10px;
+}
+
+.stack.closer {
+    gap: 6px;
 }
 
 /* Two halves side by side, or one below the other where there is no room for two. */
@@ -237,11 +275,12 @@ nav a {
     min-width: 0;
 }
 
-/* The same halves with a tall picture on the left, beside two things on the right. Where
-   there is no room for two, the picture stands between them. */
+/* The same halves with something tall on the left, beside two things on the right. Where
+   there is no room for two, it stands between them. */
 .grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--half)), 1fr));
+    grid-template-rows: auto auto 1fr;
     grid-auto-flow: dense;
     gap: clamp(20px, 2.6cqi, 32px) var(--between-halves);
 }
@@ -276,81 +315,84 @@ nav a {
     width: 100%;
 }
 
-/* The wrong room, and the desk */
+/* The opening */
 
-.at-end .caption {
-    min-height: 52px;
+.stack.headline {
+    gap: clamp(14px, 1.8cqi, 22px);
 }
 
-.after-button {
-    margin-top: 12px;
-}
-
-pre s {
-    color: var(--quiet);
-    text-decoration-thickness: 1px;
-}
-
-pre .note {
-    font-family: var(--sans);
-    font-size: 16px;
-    font-weight: 700;
-}
-
-pre .marked {
-    margin-left: -4px;
-    padding: 2px 4px;
-}
-
-.called {
-    min-height: 48px;
-    padding: 12px;
-    background: var(--white);
-}
-
-.called code {
-    display: block;
-}
-
-.called .answer {
+.lead {
+    font-size: clamp(20px, 2.2cqi, 28px);
+    line-height: 1.3;
     font-weight: 500;
+    text-wrap: balance;
 }
 
-.second-story {
-    margin-top: clamp(12px, 2cqi, 24px);
-}
-
-/* Two readers, and the crash */
-
-.readers {
+.facts {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, max(300px, 40%)), 1fr));
-    gap: 28px var(--between-halves);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+    gap: 14px clamp(20px, 3cqi, 40px);
+    padding-top: 14px;
+    border-top: 2px solid var(--ink);
 }
 
-figure {
+.facts p + p {
+    margin-top: 4px;
+}
+
+.small-heading code {
+    font-size: 0.86em;
+    line-height: inherit;
+    font-weight: 500;
+    letter-spacing: 0;
+}
+
+/* Two columns whose rows line up. */
+.compared {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(5, auto);
+    column-gap: clamp(10px, 2.4cqi, 30px);
+}
+
+.compared > div {
+    display: grid;
+    grid-row: span 5;
+    grid-template-rows: subgrid;
+    row-gap: 12px;
+}
+
+.compared p {
+    text-wrap: balance;
+}
+
+.compared .listing {
+    --fit: 8.6cqi;
+    padding: 10px clamp(6px, 1cqi, 12px);
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    justify-content: space-between;
 }
 
-.crash {
-    grid-template-rows: auto 1fr;
-    row-gap: 16px;
-    margin-top: clamp(16px, 2.6cqi, 32px);
+.compared .answer {
+    margin-top: 8px;
 }
 
-.rooms {
-    grid-column: -2 / -1;
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: clamp(8px, 1.6cqi, 20px);
+.compared .caption {
+    font-size: clamp(17px, 1.6cqi, 20px);
+    line-height: 1.3;
 }
 
-.rooms figure {
-    gap: 8px;
-    font-size: 15px;
-    line-height: 20px;
+.stack.differences {
+    gap: 22px;
+}
+
+.differences .listing {
+    padding: 8px 12px;
+}
+
+.differences a {
+    font-weight: 700;
 }
 
 /* 58 bytes */
@@ -373,7 +415,7 @@ figure {
 }
 
 .bytes .read {
-    background: var(--ink);
+    background: var(--red);
     color: var(--white);
 }
 
@@ -382,7 +424,7 @@ figure {
 }
 
 .answered {
-    min-height: 92px;
+    min-height: 118px;
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -390,6 +432,39 @@ figure {
 
 .value {
     font: clamp(22px, 2.4cqi, 30px)/1.25 var(--mono);
+}
+
+.just-rkyv {
+    margin-top: 12px;
+}
+
+/* Keys */
+
+.quiet-code {
+    color: var(--quiet);
+}
+
+.quiet-code.second {
+    margin-top: 12px;
+}
+
+mark {
+    padding: 2px 5px;
+    background: var(--red);
+    color: var(--white);
+}
+
+mark.letter {
+    padding: 2px 1px;
+}
+
+/* Questions that do not compile */
+
+.titled-choices {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 24px;
 }
 
 /* The struct */
@@ -400,7 +475,6 @@ figure {
 
 .lines code {
     display: block;
-    margin: 0;
     padding: 0 12px;
 }
 
@@ -429,25 +503,130 @@ figure {
     font-weight: 500;
 }
 
-/* Not in this hotel */
+/* The build and the memory */
 
-.missing {
-    gap: 24px;
+.tried {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px;
+    background: var(--white);
 }
 
-.rows {
-    border-top: 2px solid var(--ink);
-    font-size: 20px;
+.tried code:first-child {
     font-weight: 500;
-    text-wrap: balance;
 }
 
-.rows li {
-    padding: 12px 0;
-    border-bottom: 1px solid var(--line);
+.failed {
+    color: var(--red);
 }
 
-/* The benchmark */
+.bars {
+    display: grid;
+    grid-template-columns: 74px minmax(0, 1fr);
+    align-items: center;
+    gap: 5px 10px;
+    line-height: 24px;
+}
+
+.bars h4 {
+    grid-column: 1 / -1;
+    font-size: 17px;
+    line-height: 24px;
+}
+
+.bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+/* The longest one leaves room for its number. */
+.bar span {
+    flex: none;
+    width: calc((100% - 68px) * var(--share));
+    min-width: 2px;
+    height: 22px;
+    background: var(--ink);
+}
+
+.bar.ours span {
+    background: var(--red);
+}
+
+/* Lists of terms, in the guide and about the server */
+
+dl {
+    border-top: 2px solid var(--ink);
+}
+
+dl div {
+    padding: 9px 0 10px;
+}
+
+dl div + div {
+    border-top: 1px solid var(--line);
+}
+
+dt code {
+    white-space: pre-wrap;
+}
+
+dd {
+    line-height: 24px;
+}
+
+.address {
+    container-type: inline-size;
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    padding: 8px 12px;
+    border: 0;
+    background: var(--white);
+}
+
+.address div {
+    display: contents;
+}
+
+.address dt, .address dd {
+    padding: 5px 0;
+}
+
+.address dt {
+    padding-right: 12px;
+    font: 500 min(15px, 4.4cqi)/24px var(--mono);
+}
+
+.address div + div > * {
+    border-top: 1px solid #DCE2DF;
+}
+
+.later div {
+    display: grid;
+    grid-template-columns: 92px minmax(0, 1fr);
+    gap: 0 12px;
+    line-height: 24px;
+}
+
+.later dt {
+    font-weight: 700;
+}
+
+.in-return {
+    padding-top: 14px;
+    border-top: 2px solid var(--ink);
+}
+
+/* The desk */
+
+.at-end .caption {
+    min-height: 78px;
+}
+
+/* The tables */
 
 table {
     width: 100%;
@@ -456,46 +635,84 @@ table {
 }
 
 th, td {
-    padding: 6px 8px 6px 0;
+    padding: 9px 8px 9px 0;
     border-bottom: 1px solid var(--line);
-    line-height: 20px;
+    line-height: 24px;
+    font-weight: 400;
     text-align: left;
     vertical-align: top;
 }
 
-th {
-    font-size: 15px;
-    font-weight: 400;
-    text-wrap: balance;
-}
-
 thead th {
-    width: 18%;
     padding: 0 8px 8px 0;
     border-bottom: 2px solid var(--ink);
-    font-size: clamp(13px, 1.3cqi, 15px);
+    font-size: 15px;
     line-height: 18px;
     font-weight: 700;
     vertical-align: bottom;
 }
 
-thead th:first-child {
+.fixed th:first-child {
+    width: 44%;
+}
+
+.cases thead th {
+    width: 18%;
+    font-size: clamp(13px, 1.3cqi, 15px);
+}
+
+.cases thead th:first-child {
     width: 31%;
 }
 
-thead th:last-child {
+.cases thead th:last-child {
     width: 33%;
 }
 
-td {
+.cases tbody :is(th, td) {
+    padding: 6px 8px 6px 0;
+    line-height: 20px;
+}
+
+.cases tbody th {
+    font-size: 15px;
+    text-wrap: balance;
+}
+
+.cases td {
     font-family: var(--mono);
     font-size: 13px;
 }
 
-td:last-child {
+.cases tbody td:last-child {
     padding-right: 0;
     font-family: inherit;
     font-size: 14px;
+}
+
+/* holobase or SQLite */
+
+.uses h3 {
+    margin-bottom: 4px;
+    padding-bottom: 8px;
+    border-bottom: 6px solid var(--ink);
+}
+
+.uses.ours h3 {
+    border-color: var(--red);
+}
+
+.uses li {
+    padding: 11px 0 12px;
+}
+
+.uses li + li {
+    border-top: 1px solid var(--line);
+}
+
+.uses strong {
+    display: block;
+    font-size: 20px;
 }
 
 /* Getting started */
@@ -517,22 +734,6 @@ td:last-child {
 .topic {
     min-width: 0;
     gap: 8px;
-}
-
-dl {
-    border-top: 2px solid var(--ink);
-}
-
-dl div {
-    padding: 9px 0 10px;
-}
-
-dl div + div {
-    border-top: 1px solid var(--line);
-}
-
-dd {
-    line-height: 24px;
 }
 
 .unsaid {
@@ -577,7 +778,7 @@ dd {
 
 /* What stands out by its background, where backgrounds are left out */
 
-button, .marked, .bytes .read, .badge.refused {
+button, mark, .marked, .bar span, .bytes .read, .badge.refused {
     print-color-adjust: exact;
 }
 
@@ -586,7 +787,7 @@ button, .marked, .bytes .read, .badge.refused {
         border: 2px solid;
     }
 
-    button[aria-pressed="true"], .marked, .bytes .read, .badge.refused {
+    button[aria-pressed="true"], mark, .marked, .bar span, .bytes .read, .badge.refused {
         forced-color-adjust: none;
         background: Highlight;
         color: HighlightText;

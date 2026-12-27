@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -2 172 209" role="img" aria-label="A bed from above. All 58 squares of the blanket are red, and the book lies open on the pillow." fill="#FFFFFF" stroke="#15181A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" font-family="'Familjen Grotesk', 'Segoe UI', system-ui, sans-serif">
+<path d="M20 12C17 4 24 3 31 5C67 10 105 10 141 5C148 3 155 4 152 12C147 28 147 42 152 60H20C25 42 25 28 20 12Z"/>
+<path d="M30 58V16H142V58Z" fill="#15181A"/>
+<path d="M86 58V19C76 13 52 12 35 15V58Z" fill="#FFFFFF" stroke-width="1.5"/><path d="M86 58V19C96 13 120 12 137 15V58Z" fill="#FFFFFF" stroke-width="1.5"/>
+<path d="M42 23h36M42 29h36M42 35h36M42 41h36M42 47h22M94 23h36M94 29h36M94 35h24M94 41h36M94 47h36" fill="none" stroke-width="1.5"/>
+<path d="M1 62V52C40 49 130 49 171 52V62Z" stroke-linejoin="miter"/>
+<path d="M0 62h172v144h-172Z" stroke="none"/>
+<path d="M0 62h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M21.5 62h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M43 62h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M64.5 62h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M86 62h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M107.5 62h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M129 62h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M150.5 62h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M0 80h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M21.5 80h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M43 80h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M64.5 80h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M86 80h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M107.5 80h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M129 80h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M150.5 80h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M0 98h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M21.5 98h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M43 98h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M64.5 98h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M86 98h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M107.5 98h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M129 98h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M150.5 98h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M0 116h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M21.5 116h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M43 116h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M64.5 116h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M86 116h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M107.5 116h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M129 116h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M150.5 116h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M0 134h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M21.5 134h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M43 134h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M64.5 134h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M86 134h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M107.5 134h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M129 134h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M150.5 134h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M0 152h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M21.5 152h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M43 152h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M64.5 152h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M86 152h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M107.5 152h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M129 152h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M150.5 152h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M0 170h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M21.5 170h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M43 170h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M64.5 170h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M86 170h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M107.5 170h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M129 170h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M150.5 170h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M0 188h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M21.5 188h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M1 62h170v144h-170Z" fill="none" stroke-linejoin="miter"/>
+
+</svg>

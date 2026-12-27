@@ -8,17 +8,17 @@ pub fn Bytes() -> Element {
     let now = &Ask::ALL[at()];
 
     rsx! {
-        section { class: "part",
+        section { id: "bytes", class: "part",
             div { class: "halves",
-                h2 { "Do not wake the book." }
+                h2 { "Only the bytes you ask for." }
                 p {
-                    "This is Pride and Prejudice as it lies in the file, 58\u{a0}bytes. To answer a question, holobase does not unpack it. It looks at the bytes it needs."
+                    "SQL could always fetch one column. A struct stored with serde comes back whole. holobase fetches one field, and a whole Book only if you ask for one."
                 }
             }
             div { class: "halves",
                 div {
                     role: "img",
-                    aria_label: "The 58 stored bytes. {now.call} looks at {now.line}",
+                    aria_label: "The 58 stored bytes. {now.name} decodes {now.line}",
                     Picture { scene: Scene::Pillow }
                     div { class: "bytes",
                         for (at, byte) in Ask::STORED.iter().enumerate() {
@@ -42,17 +42,22 @@ pub fn Bytes() -> Element {
                                 r#type: "button",
                                 aria_pressed: i == at(),
                                 onclick: move |_| at.set(i),
-                                "{ask.call}"
+                                "{ask.name}"
                             }
                         }
                     }
                     div { class: "answered", aria_live: "polite",
+                        code { "{now.call}" }
                         p { class: "value", "{now.answer}" }
                         p { class: "caption", "{now.line}" }
                     }
-                    p { class: "quiet",
-                        "How fast is that? "
-                        a { href: "#inspection", "Ask the inspector." }
+                    div { class: "stack closer just-rkyv",
+                        h3 { "Is this just rkyv?" }
+                        p {
+                            "Half of it. rkyv lays the bytes out so that they can be read in place, and it does the checking. Its usual safe call, "
+                            code { "access" }
+                            ", checks the whole record first, here 48 of the 58\u{a0}bytes. It can also check one field, if you work out where that field is. holobase works it out."
+                        }
                     }
                 }
             }
@@ -62,6 +67,7 @@ pub fn Bytes() -> Element {
 
 /// A question, and the bytes that answer it.
 struct Ask {
+    name: &'static str,
     call: &'static str,
     answer: &'static str,
     line: &'static str,
@@ -78,35 +84,40 @@ impl Ask {
 
     const ALL: [Self; 5] = [
         Self {
-            call: "year()",
+            name: "year()",
+            call: "book.view().year()",
             answer: "1813",
-            line: "2 bytes. 1813 is 0715 in hex, and the low byte comes first.",
+            line: "2 bytes: 0715 in hex, low byte first.",
             value: 56..58,
             place: None,
         },
         Self {
-            call: "author()",
+            name: "author()",
+            call: "book.view().author()",
             answer: "AuthorId(7)",
             line: "8 bytes, for a 7. There is room for more authors.",
             value: 48..56,
             place: None,
         },
         Self {
-            call: "isbn()",
+            name: "isbn()",
+            call: "book.view().isbn()",
             answer: r#""9780141439518""#,
             line: "21 bytes: 13 of isbn, and 8 that say where it is.",
             value: 19..32,
             place: Some(40..48),
         },
         Self {
-            call: "title()",
+            name: "title()",
+            call: "book.view().title()",
             answer: r#""Pride and Prejudice""#,
             line: "27 bytes: 19 of title, and 8 that say where it is.",
             value: 0..19,
             place: Some(32..40),
         },
         Self {
-            call: "to_owned()",
+            name: "to_owned()",
+            call: "book.to_owned()",
             answer: "Book { .. }",
             line: "All 58. Now it is awake, and there are two.",
             value: 0..58,

@@ -11,6 +11,9 @@ pub fn Guide() -> Element {
                     Call { code: "Library::open_existing(path)?",
                         "The same, but a missing file is an error."
                     }
+                    Call { code: "Library::builder()\n    .cache_size(50_000_000)\n    .open_or_create(path)?",
+                        "The same, but it keeps at most 50\u{a0}MB of what it has read, not 1\u{a0}GB."
+                    }
                 }
                 Topic { title: "Write",
                     Call { code: "library.write(|tx| ...)?", "All of it, or nothing." }
@@ -50,13 +53,11 @@ pub fn Guide() -> Element {
                     li {
                         "One write at a time, the next one waits. A write inside a write waits for itself, forever."
                     }
+                    li { "Nothing is async. A commit waits for the disk." }
                     li {
                         "A new index: "
                         code { "Library::reconcile(path)?" }
                         " adds it and fills it."
-                    }
-                    li {
-                        "The file stores an AuthorId as a plain u64. Make it a ReaderId, and the old file still opens."
                     }
                     li {
                         "Reading damaged bytes can panic, or give you a wrong value. "
@@ -84,7 +85,7 @@ fn Call(code: &'static str, children: Element) -> Element {
     rsx! {
         div {
             dt {
-                code { "{code}" }
+                code { class: if code.contains('\n') { "block" }, "{code}" }
             }
             dd { {children} }
         }

@@ -23,7 +23,7 @@ pub fn Benchmark() -> Element {
         ["insert: commit of 1 record with 3 indexes", "924.53 µs", "362.84 µs", "2.55 times slower", "2.46 to 2.58"],
         ["insert: bytes written by such a commit", "66.6 kB", "24.7 kB", "2.70 times larger", "2.70 to 2.70"],
         ["load: record with 3 indexes", "4.03 µs", "2.53 µs", "1.59 times slower", "1.55 to 1.61"],
-        ["load: small record with a random 32-byte key", "816 ns", "825 ns", "about the same", "1.00 to 1.02 times faster"],
+        ["load: small record with a random 32-\u{2060}byte key", "816 ns", "825 ns", "about the same", "1.00 to 1.02 times faster"],
         ["change: one indexed field, 1000 per commit", "25.59 µs", "42.89 µs", "1.68 times faster", "1.68 to 1.69"],
         ["remove: record with 3 indexes, 1000 per commit", "36.78 µs", "71.55 µs", "2.04 times faster", "1.95 to 2.21"],
         ["file: open, get one record, close", "5.73 ms", "1.70 ms", "3.61 times slower", "3.32 to 4.72"],
@@ -38,7 +38,7 @@ pub fn Benchmark() -> Element {
                 div { class: "stack",
                     h2 { "The inspector has been." }
                     p {
-                        "Worse in 8, about the same in 3, better in 9. The inspection compares holobase with SQLite. Same records, same promise: a commit is on the disk when it returns."
+                        "Against SQLite: worse in 8, about the same in 3, better in 9. Same records, same promise: a commit is on the disk when it returns."
                     }
                 }
                 Picture { scene: Scene::Inspected }
@@ -49,7 +49,7 @@ pub fn Benchmark() -> Element {
                     ("Insert, load, change, remove and file", WRITES),
                 ]
                 {
-                    table { aria_label: label,
+                    table { class: "cases", aria_label: label,
                         thead {
                             tr {
                                 th { scope: "col", "case" }
@@ -80,10 +80,10 @@ pub fn Benchmark() -> Element {
                 ul { class: "stack close",
                     li { "SQLite can sum a column itself. With holobase your program does the adding." }
                     li {
-                        "After a crash, or any end that does not close the file, the next open reads every record. SQLite reads only its log."
+                        "After a crash, or any end that does not close the file, the next open reads every record. SQLite reads only its log. redb has a setting for this that makes commits slower. holobase does not use it."
                     }
                     li {
-                        "A holobase file doubles when it is full, so it can be 2 to 3 times as large as SQLite’s."
+                        "A holobase file doubles when it is full, so it can be 2 to 3 times as large as SQLite’s. redb can compact a file. holobase has no function for it."
                     }
                 }
             }
@@ -91,7 +91,7 @@ pub fn Benchmark() -> Element {
                 h3 { "What the inspector did" }
                 div { class: "stack close",
                     p {
-                        "He took 100,000 records, small enough to stay in memory, on one quiet computer with Windows 11, on 25 December 2026. redb was 5.0.1. SQLite was 3.55.0, in WAL mode with synchronous=FULL."
+                        "He took 100,000 records, for the file size 20,000. Both databases could keep up to 1\u{a0}GB in memory, so everything fit. It was one quiet computer with Windows 11, on 25 December 2026. redb was 5.0.1. SQLite was 3.55.0, in WAL mode with synchronous=FULL."
                     }
                     p {
                         "Every number is the middle of three visits, and the brackets hold the lowest and the highest ratio of the three. The ratio is taken in every round, so it is not exactly one time divided by the other. Within 10% counts as about the same."

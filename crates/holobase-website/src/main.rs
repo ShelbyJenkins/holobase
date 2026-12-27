@@ -14,15 +14,21 @@
 //! to be published.
 
 mod benchmark;
+mod by_hand;
 mod bytes;
 mod declaration;
 mod desk;
 mod guide;
+mod keys;
+mod opening;
 mod page;
 mod prompt;
+mod question;
 mod scene;
-mod visitors;
-mod wrong_room;
+mod server;
+mod ship;
+mod versions;
+mod which;
 
 use page::Page;
 

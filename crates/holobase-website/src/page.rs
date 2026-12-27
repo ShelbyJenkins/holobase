@@ -1,6 +1,7 @@
 use crate::{
-    benchmark::Benchmark, bytes::Bytes, declaration::Declaration, desk::Desk, guide::Guide,
-    prompt::Prompt, scene::*, visitors::Visitors, wrong_room::WrongRoom,
+    benchmark::Benchmark, by_hand::ByHand, bytes::Bytes, declaration::Declaration, desk::Desk,
+    guide::Guide, keys::Keys, opening::Opening, prompt::Prompt, question::Question, scene::*,
+    server::Server, ship::Ship, versions::Versions, which::Which,
 };
 use dioxus::prelude::*;
 
@@ -38,38 +39,22 @@ pub fn Page() -> Element {
             }
         }
         main {
-            WrongRoom {}
-            Desk {}
-            Visitors {}
+            Opening {}
             Bytes {}
+            Keys {}
+            ByHand {}
+            Question {}
             Declaration {}
-            NotHere {}
+            Versions {}
+            Ship {}
+            Server {}
+            Desk {}
             Benchmark {}
+            Which {}
             Prompt {}
             Guide {}
         }
         Night {}
-    }
-}
-
-#[component]
-fn NotHere() -> Element {
-    rsx! {
-        section { id: "not-here", class: "part halves",
-            h2 { "Not in this hotel" }
-            div { class: "stack missing",
-                ul { class: "rows",
-                    li { "SQL" }
-                    li { "Joins, filters, a query planner" }
-                    li { "Async" }
-                    li { "Migrations that run by themselves" }
-                    li { "A second program in the same file. Threads are welcome." }
-                }
-                p {
-                    "If you need SQL, joins or a second program in the same file, stay at SQLite. It is very good."
-                }
-            }
-        }
     }
 }
 
