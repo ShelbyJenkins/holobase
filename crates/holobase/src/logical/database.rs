@@ -180,8 +180,7 @@ impl Database {
         tables: &[TableSpec],
     ) -> Result<(), DatabaseErr> {
         let mut checked = ::redb::Database::builder();
-        // Filling redb's cache takes longer than reading the file again.
-        checked.set_check_integrity_on_open(true).set_cache_size(0);
+        checked.set_check_integrity_on_open(true);
         catch_unwind(AssertUnwindSafe(|| match checked.open_read_only(&path) {
             // A crash left it open, and only an opening for writing can repair that.
             Err(DatabaseError::RepairAborted) => {
