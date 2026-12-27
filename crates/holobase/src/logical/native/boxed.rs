@@ -32,6 +32,7 @@ where
     Self: ::rkyv::Archive<Archived = ::rkyv::boxed::ArchivedBox<::rkyv::Archived<T>>>,
 {
     const SCHEMA: &'static Schema = &Schema::Boxed(T::SCHEMA);
+    const HAS_ZERO_WIDTH_SEQUENCE: bool = T::HAS_ZERO_WIDTH_SEQUENCE;
     const FIXED_WIDTH: Option<usize> = T::FIXED_WIDTH;
     type Input = T::Input;
     type Owned = Box<T::Owned>;

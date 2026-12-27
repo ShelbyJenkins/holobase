@@ -108,6 +108,12 @@ impl FieldDesc {
 }
 
 /// A record's fields in declaration order.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be used as a table record",
+    label = "expected a struct declared with plain `#[holobase]`",
+    note = "pass a record struct as the second argument of `record_table!`. Enums and \
+            `#[holobase(newtype)]` wrappers can be keys or fields"
+)]
 pub trait FieldsSchema: Sealed + 'static {
     const FIELDS: &'static [FieldDesc];
 }

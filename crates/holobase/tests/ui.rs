@@ -11,8 +11,10 @@ const FAIL_CASES: &[(&str, usize)] = &[
     ("fail_clean_item", 1),
     ("fail_unsupported_item", 1),
     ("fail_newtype_shapes", 8),
-    ("fail_table_syntax", 11),
+    ("fail_table_syntax", 16),
+    ("fail_table_keys", 4),
     ("fail_table_twice", 1),
+    ("fail_declarations", 5),
 ];
 
 #[test]
@@ -35,6 +37,16 @@ fn holobase_attribute_compile_fail_ui() {
             "compile-fail case `{case}`\n{}",
             command_output(&output),
         );
+        if case == "fail_declarations" {
+            for message in [
+                "cannot store a reference",
+                "at most 256 variants",
+                "cannot be used as a table record",
+                "no table was declared for `Rows<2>`",
+            ] {
+                assert!(stderr.contains(message), "missing `{message}` in {stderr}");
+            }
+        }
     }
 }
 

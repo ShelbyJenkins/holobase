@@ -48,6 +48,7 @@ where
     Self: ::rkyv::Archive<Archived = ::rkyv::option::ArchivedOption<::rkyv::Archived<T>>>,
 {
     const SCHEMA: &'static Schema = &Schema::Optional(T::SCHEMA);
+    const HAS_ZERO_WIDTH_SEQUENCE: bool = T::HAS_ZERO_WIDTH_SEQUENCE;
     const FIXED_WIDTH: Option<usize> = match T::FIXED_WIDTH {
         Some(width) => Some(width + 1),
         None => None,

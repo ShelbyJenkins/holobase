@@ -140,7 +140,7 @@ pub(super) fn cmp_next<T: Orderable>(
 /// `((), ())` stay legal; only `Vec<()>` is refused.
 pub(super) const fn assert_nonzero_width<T: Storable>() {
     assert!(
-        !matches!(T::FIXED_WIDTH, Some(0)),
+        !Vec::<T>::HAS_ZERO_WIDTH_SEQUENCE,
         "a sequence cannot record its length in zero-width elements"
     );
 }

@@ -36,6 +36,7 @@ where
         item: T::SCHEMA,
         length: N,
     };
+    const HAS_ZERO_WIDTH_SEQUENCE: bool = T::HAS_ZERO_WIDTH_SEQUENCE;
     const FIXED_WIDTH: Option<usize> = match T::FIXED_WIDTH {
         Some(width) => Some(width * N),
         None => None,

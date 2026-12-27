@@ -27,6 +27,27 @@ fn path_is_unraw_ident(path: &syn::Path, expected: &str) -> bool {
         .is_some_and(|identifier| identifier.unraw() == expected)
 }
 
+struct Version(syn::LitInt);
+
+impl syn::parse::Parse for Version {
+    fn parse(input: syn::parse::ParseStream<'_>) -> Result<Self, Error> {
+        let literal = input.parse::<syn::LitInt>()?;
+        if !matches!(literal.suffix(), "" | "u64") {
+            return Err(Error::new(
+                literal.span(),
+                "use an unsuffixed version or a `u64`",
+            ));
+        }
+        if literal.base10_parse::<core::num::NonZeroU64>().is_err() {
+            return Err(Error::new(
+                literal.span(),
+                "version must be a nonzero `u64`",
+            ));
+        }
+        Ok(Self(literal))
+    }
+}
+
 #[proc_macro_attribute]
 pub fn holobase(args: TokenStream, item: TokenStream) -> TokenStream {
     let original_item = TokenStream2::from(item.clone());
@@ -388,6 +409,7 @@ fn expand_newtype(input: &DeriveInput, runtime: &TokenStream2) -> Result<TokenSt
 
         impl #runtime::logical::Storable for #name {
             const SCHEMA: &'static #runtime::__private::Schema = #storable::SCHEMA;
+            const HAS_ZERO_WIDTH_SEQUENCE: bool = #storable::HAS_ZERO_WIDTH_SEQUENCE;
             const FIXED_WIDTH: ::core::option::Option<usize> = #storable::FIXED_WIDTH;
             type Input = #name;
             type Owned = #name;
@@ -847,17 +869,19 @@ fn comparison_chain(mut comparisons: impl Iterator<Item = TokenStream2>) -> Toke
 fn collect_member_types(input: &DeriveInput) -> Result<Vec<Type>, Error> {
     let mut types = Vec::new();
 
-    let mut push_fields = |fields: &Fields| {
+    let mut push_fields = |fields: &Fields| -> Result<(), Error> {
         for field in fields {
+            reject_borrowed(&field.ty)?;
             types.push(field.ty.clone());
         }
+        Ok(())
     };
 
     match &input.data {
-        Data::Struct(data) => push_fields(&data.fields),
+        Data::Struct(data) => push_fields(&data.fields)?,
         Data::Enum(data) => {
             for variant in &data.variants {
-                push_fields(&variant.fields);
+                push_fields(&variant.fields)?;
             }
         }
         Data::Union(_) => {
@@ -869,6 +893,22 @@ fn collect_member_types(input: &DeriveInput) -> Result<Vec<Type>, Error> {
     }
 
     Ok(types)
+}
+
+fn reject_borrowed(ty: &Type) -> Result<(), Error> {
+    match ty {
+        Type::Reference(_) => Err(Error::new_spanned(
+            ty,
+            "holobase cannot store a reference. Use an owned type such as `String` for `&str` \
+             or `Vec<T>` for `&[T]`",
+        )),
+        Type::Group(group) => reject_borrowed(&group.elem),
+        Type::Paren(paren) => reject_borrowed(&paren.elem),
+        Type::Array(array) => reject_borrowed(&array.elem),
+        Type::Tuple(tuple) => tuple.elems.iter().try_for_each(reject_borrowed),
+        // Generic arguments need not be stored, as in PhantomData<&'static str>.
+        _ => Ok(()),
+    }
 }
 
 fn validate_admitted_shape(input: &DeriveInput) -> Result<(), Error> {
@@ -924,6 +964,12 @@ fn validate_structural_shape(input: &DeriveInput) -> Result<(), Error> {
                 return Err(Error::new_spanned(
                     &input.ident,
                     "an enum without variants has no value to store",
+                ));
+            }
+            if let Some(variant) = data.variants.iter().nth(usize::from(u8::MAX) + 1) {
+                return Err(Error::new_spanned(
+                    &variant.ident,
+                    "holobase enums support at most 256 variants because the stored tag is one byte",
                 ));
             }
             let hidden = hidden_names(data);

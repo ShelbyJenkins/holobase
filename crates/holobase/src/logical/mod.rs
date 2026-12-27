@@ -60,7 +60,7 @@ pub mod __private {
         sealed::{PrivateField, Sealed},
         table::{
             Index, IndexSchemaIdentity, IndexSpec, IndexWriter, IndexedRecordTable, MultimapIndex,
-            ReaderInWrite, RecordTable, TableSpec, UnindexedRecordTable,
+            ReaderInWrite, RecordTable, TableReference, TableSpec, UnindexedRecordTable,
         },
     };
     pub use crate::identity::{Ident, IdentErr};
