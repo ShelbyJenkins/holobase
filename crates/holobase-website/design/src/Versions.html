@@ -1,0 +1,44 @@
+{"title": "Versions"}
+===
+<section id="versions" style="$ROOT">
+<div style="$IN">
+<div style="$ROW">
+<h2 style="$H2; $L">Old and new in one file.</h2>
+<p style="$P; $R; display: block">To change a struct, keep the old one in a module and declare the new one as version&nbsp;2. Both live in the same file, each with its own type, and an old program still finds its books. Nothing moves by itself. You write the loop.</p>
+</div>
+<div style="$ROW">
+<div style="$L; display: flex; flex-direction: column; gap: 10px">
+<div style="container-type: inline-size; background: #FFFFFF; padding: 14px 12px">
+<code style="$CODE; font-size: min(15px, 3.6cqi); display: block; white-space: pre-wrap">mod old { /* Book, Books, version 1 */ }
+
+record_table!(
+    u64, Book, pub Books, 2,
+    indexes(unique isbn, many author)
+);
+
+database! {
+    pub Library&lt;1&gt; {
+        <strong style="font-weight: 500; background: #15181A; color: #FFFFFF; padding: 2px 4px; margin-left: -4px">old: old::Books&lt;1&gt;,</strong>
+        books: Books&lt;2&gt;,
+    }
+}</code>
+</div>
+<p style="$CAP">Leave out the marked line, and the program opens with no books. They are still in the file.</p>
+<p style="$P">Library keeps its 1. With a 2, or another name, holobase refuses the old file.</p>
+</div>
+<div style="$L; display: flex; flex-direction: column; gap: 10px">
+<div style="container-type: inline-size; background: #FFFFFF; padding: 14px 12px">
+<code style="$CODE; font-size: min(15px, 3.6cqi); display: block; white-space: pre-wrap">library.write(|tx| {
+    for row in tx.old.range(..)? {
+        let (id, old) = row?;
+        let new = Book::from(old.to_owned());
+        tx.books.insert(&amp;id.view(), &amp;new)?;
+    }
+    Ok::&lt;_, TableErr&gt;(())
+})?;</code>
+</div>
+<p style="$CAP">The compiler checks both ends. All books are copied, or none. Run it once: the second time, the ids are taken.</p>
+</div>
+</div>
+</div>
+</section>

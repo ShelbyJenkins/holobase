@@ -1,0 +1,29 @@
+{"title": "holobase or SQLite"}
+===
+<section id="which" style="$ROOT">
+<div style="$IN">
+<div style="$ROW">
+<h2 style="$H2; $L">holobase or SQLite?</h2>
+<p style="$P; $R; display: block">holobase is for one Rust program that knows its questions. SQLite is for everyone else. It is very good.</p>
+</div>
+<div style="$ROW">
+<div style="$L; display: flex; flex-direction: column; gap: 4px">
+<h3 style="$H3; border-bottom: 6px solid #C22F1C; padding-bottom: 8px">Take holobase for</h3>
+<ul style="margin: 0; padding: 0; list-style: none"><li style="padding: 11px 0 12px"><strong style="display: block; font-size: 20px; line-height: 26px; font-weight: 700">A game server</strong>Four threads fetch players while a fifth one saves: 20 times faster in the test.</li>
+<li style="padding: 11px 0 12px; border-top: 1px solid #C3CBC7"><strong style="display: block; font-size: 20px; line-height: 26px; font-weight: 700">A catalogue</strong>Fetched by number or by isbn all day, changed now and then. Lookups are 1.4 to 3 times faster.</li>
+<li style="padding: 11px 0 12px; border-top: 1px solid #C3CBC7"><strong style="display: block; font-size: 20px; line-height: 26px; font-weight: 700">Data made of structs, enums and lists</strong>They stay what they are in Rust, as keys too.</li>
+<li style="padding: 11px 0 12px; border-top: 1px solid #C3CBC7"><strong style="display: block; font-size: 20px; line-height: 26px; font-weight: 700">A program that is never finished</strong>A renamed field, a wrong id or a missing index does not compile. Old files need a <a href="#versions" style="$A">new version</a>, though.</li>
+<li style="padding: 11px 0 12px; border-top: 1px solid #C3CBC7"><strong style="display: block; font-size: 20px; line-height: 26px; font-weight: 700">One program for many systems</strong>No C compiler to set up for each of them.</li></ul>
+</div>
+<div style="$L; display: flex; flex-direction: column; gap: 4px">
+<h3 style="$H3; border-bottom: 6px solid #15181A; padding-bottom: 8px">Take SQLite for</h3>
+<ul style="margin: 0; padding: 0; list-style: none"><li style="padding: 11px 0 12px"><strong style="display: block; font-size: 20px; line-height: 26px; font-weight: 700">A report</strong>Joins, sums, and questions nobody had when the program was written.</li>
+<li style="padding: 11px 0 12px; border-top: 1px solid #C3CBC7"><strong style="display: block; font-size: 20px; line-height: 26px; font-weight: 700">Searching text</strong>SQLite has full-text search built in. With holobase you add a search library, and then two things need love and care.</li>
+<li style="padding: 11px 0 12px; border-top: 1px solid #C3CBC7"><strong style="display: block; font-size: 20px; line-height: 26px; font-weight: 700">A file that others open</strong>Other programs, other languages, ready-made tools, all at the same time. holobase lets one program in.</li>
+<li style="padding: 11px 0 12px; border-top: 1px solid #C3CBC7"><strong style="display: block; font-size: 20px; line-height: 26px; font-weight: 700">Many small saves</strong>One record per commit takes SQLite 0.36&nbsp;ms and holobase 0.92.</li>
+<li style="padding: 11px 0 12px; border-top: 1px solid #C3CBC7"><strong style="display: block; font-size: 20px; line-height: 26px; font-weight: 700">A small device</strong>SQLite’s file is smaller. holobase’s can be <a href="#inspection" style="$A">2 to 3 times as large</a>.</li>
+<li style="padding: 11px 0 12px; border-top: 1px solid #C3CBC7"><strong style="display: block; font-size: 20px; line-height: 26px; font-weight: 700">Data that has to outlive you</strong>SQLite still reads files from 2004 and plans to be here in 2050. holobase is version 0.1, and its file format can still change.</li></ul>
+</div>
+</div>
+</div>
+</section>

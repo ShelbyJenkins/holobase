@@ -1,0 +1,60 @@
+{"title": "The benchmark"}
+===
+<section id="inspection" style="$ROOT">
+<div style="$IN">
+<div style="$ROW">
+<div style="$R">
+<h2 style="$H2">The inspector has been.</h2>
+<p style="$P">Against SQLite: worse in 8, about the same in 3, better in 9. Same records, same promise: a commit is on the disk when it returns.</p>
+</div>
+<div style="$L; aspect-ratio: 360 / 200"><dc-import name="SceneInspected"></dc-import></div>
+</div>
+<div style="$ROW">
+<div style="$L">
+<table aria-label="Get, list, scan and threads" style="width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0"><thead><tr><th scope="col" style="width: 31%; padding: 0 8px 8px 0; border-bottom: 2px solid #15181A; text-align: left; vertical-align: bottom; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700">case</th><th scope="col" style="width: 18%; padding: 0 8px 8px 0; border-bottom: 2px solid #15181A; text-align: left; vertical-align: bottom; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700">holobase</th><th scope="col" style="width: 18%; padding: 0 8px 8px 0; border-bottom: 2px solid #15181A; text-align: left; vertical-align: bottom; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700">SQLite</th><th scope="col" style="width: 33%; padding: 0 8px 8px 0; border-bottom: 2px solid #15181A; text-align: left; vertical-align: bottom; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700">holobase is</th></tr></thead><tbody>
+<tr><th scope="row" style="$CASE">get: whole record by id</th><td style="$TIME">439 ns</td><td style="$TIME">652 ns</td><td style="$RESULT">1.49 times faster<br>(1.42 to 1.60)</td></tr>
+<tr><th scope="row" style="$CASE">get: one field by id</th><td style="$TIME">276 ns</td><td style="$TIME">389 ns</td><td style="$RESULT">1.44 times faster<br>(1.37 to 1.71)</td></tr>
+<tr><th scope="row" style="$CASE">get: whole record, a transaction each</th><td style="$TIME">1.10 µs</td><td style="$TIME">3.25 µs</td><td style="$RESULT">3.03 times faster<br>(2.93 to 3.10)</td></tr>
+<tr><th scope="row" style="$CASE">get: whole record by unique index</th><td style="$TIME">850 ns</td><td style="$TIME">1.23 µs</td><td style="$RESULT">1.41 times faster<br>(1.38 to 1.44)</td></tr>
+<tr><th scope="row" style="$CASE">list: scores of a team of 100</th><td style="$TIME">26.21 µs</td><td style="$TIME">28.38 µs</td><td style="$RESULT">about the same<br>(1.03 to 1.23 times faster)</td></tr>
+<tr><th scope="row" style="$CASE">list: newest 20 by index</th><td style="$TIME">6.74 µs</td><td style="$TIME">6.54 µs</td><td style="$RESULT">about the same<br>(1.02 to 1.04 times slower)</td></tr>
+<tr><th scope="row" style="$CASE">list: newest 50 of a channel</th><td style="$TIME">5.58 µs</td><td style="$TIME">6.59 µs</td><td style="$RESULT">1.19 times faster<br>(1.16 to 1.31)</td></tr>
+<tr><th scope="row" style="$CASE">scan: every field, per user</th><td style="$TIME">82 ns</td><td style="$TIME">159 ns</td><td style="$RESULT">1.94 times faster<br>(1.92 to 1.97)</td></tr>
+<tr><th scope="row" style="$CASE">scan: sum of one field, per user</th><td style="$TIME">56 ns</td><td style="$TIME">34 ns</td><td style="$RESULT">1.69 times slower<br>(1.49 to 1.76)</td></tr>
+<tr><th scope="row" style="$CASE">threads: get by id, 4 threads beside a writer</th><td style="$TIME">132 ns</td><td style="$TIME">2.70 µs</td><td style="$RESULT">20.90 times faster<br>(20.51 to 24.92)</td></tr>
+</tbody></table>
+</div>
+<div style="$L">
+<table aria-label="Insert, load, change, remove and file" style="width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0"><thead><tr><th scope="col" style="width: 31%; padding: 0 8px 8px 0; border-bottom: 2px solid #15181A; text-align: left; vertical-align: bottom; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700">case</th><th scope="col" style="width: 18%; padding: 0 8px 8px 0; border-bottom: 2px solid #15181A; text-align: left; vertical-align: bottom; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700">holobase</th><th scope="col" style="width: 18%; padding: 0 8px 8px 0; border-bottom: 2px solid #15181A; text-align: left; vertical-align: bottom; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700">SQLite</th><th scope="col" style="width: 33%; padding: 0 8px 8px 0; border-bottom: 2px solid #15181A; text-align: left; vertical-align: bottom; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700">holobase is</th></tr></thead><tbody>
+<tr><th scope="row" style="$CASE">insert: commit of 1 record with 3 indexes</th><td style="$TIME">924.53 µs</td><td style="$TIME">362.84 µs</td><td style="$RESULT">2.55 times slower<br>(2.46 to 2.58)</td></tr>
+<tr><th scope="row" style="$CASE">insert: bytes written by such a commit</th><td style="$TIME">66.6 kB</td><td style="$TIME">24.7 kB</td><td style="$RESULT">2.70 times larger<br>(2.70 to 2.70)</td></tr>
+<tr><th scope="row" style="$CASE">load: record with 3 indexes</th><td style="$TIME">4.03 µs</td><td style="$TIME">2.53 µs</td><td style="$RESULT">1.59 times slower<br>(1.55 to 1.61)</td></tr>
+<tr><th scope="row" style="$CASE">load: small record with a random <span style="white-space: nowrap">32-byte</span> key</th><td style="$TIME">816 ns</td><td style="$TIME">825 ns</td><td style="$RESULT">about the same<br>(1.00 to 1.02 times faster)</td></tr>
+<tr><th scope="row" style="$CASE">change: one indexed field, 1000 per commit</th><td style="$TIME">25.59 µs</td><td style="$TIME">42.89 µs</td><td style="$RESULT">1.68 times faster<br>(1.68 to 1.69)</td></tr>
+<tr><th scope="row" style="$CASE">remove: record with 3 indexes, 1000 per commit</th><td style="$TIME">36.78 µs</td><td style="$TIME">71.55 µs</td><td style="$RESULT">2.04 times faster<br>(1.95 to 2.21)</td></tr>
+<tr><th scope="row" style="$CASE">file: open, get one record, close</th><td style="$TIME">5.73 ms</td><td style="$TIME">1.70 ms</td><td style="$RESULT">3.61 times slower<br>(3.32 to 4.72)</td></tr>
+<tr><th scope="row" style="$CASE">file: open after a crash, get one record</th><td style="$TIME">67.35 ms</td><td style="$TIME">2.00 ms</td><td style="$RESULT">33.79 times slower<br>(27.33 to 33.92)</td></tr>
+<tr><th scope="row" style="$CASE">file: open and add an index, per record</th><td style="$TIME">1.67 µs</td><td style="$TIME">468 ns</td><td style="$RESULT">3.49 times slower<br>(3.48 to 3.58)</td></tr>
+<tr><th scope="row" style="$CASE">file: size per record after replacing half of them</th><td style="$TIME">890 B</td><td style="$TIME">322 B</td><td style="$RESULT">2.76 times larger<br>(2.76 to 2.76)</td></tr>
+</tbody></table>
+</div>
+</div>
+<div style="$ROW">
+<h3 style="$H3; $L">Known before the visit, and not in our favour</h3>
+<ul style="margin: 0; padding: 0; list-style: none; $R; gap: 10px">
+<li>SQLite can sum a column itself. With holobase your program does the adding.</li>
+<li>After a crash, or any end that does not close the file, the next open reads every record. SQLite reads only its log. redb has a setting for this that makes commits slower. holobase does not use it.</li>
+<li>A holobase file doubles when it is full, so it can be 2 to 3 times as large as SQLite’s. redb can compact a file. holobase has no function for it.</li>
+</ul>
+</div>
+<div style="$ROW">
+<h3 style="$H3; $L">What the inspector did</h3>
+<div style="$R; gap: 10px">
+<p style="$P">He took 100,000 records, for the file size 20,000. Both databases could keep up to 1&nbsp;GB in memory, so everything fit. It was one quiet computer with Windows 11, on 25 December 2026. redb was 5.0.1. SQLite was 3.55.0, in WAL mode with synchronous=FULL.</p>
+<p style="$P">Every number is the middle of three visits, and the brackets hold the lowest and the highest ratio of the three. The ratio is taken in every round, so it is not exactly one time divided by the other. Within 10% counts as about the same.</p>
+<p style="$P">SQLite has faster settings. Locked to one program, it needs 1.79 µs for a transaction each: holobase is then 1.71 times faster, not 3.03. With its file mapped into memory, it needs 1.14 µs beside a writer: 8.75 times faster, not 20.90.</p>
+<p style="$P">He did not look at memory use, at files larger than the memory, or at several threads that write at once.</p>
+</div>
+</div>
+</div>
+</section>

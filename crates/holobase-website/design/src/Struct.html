@@ -1,0 +1,57 @@
+{"title": "The struct"}
+===
+<section id="struct" style="$ROOT">
+<div style="$IN">
+<div style="$ROW">
+<h2 style="$H2; $L">The file remembers the struct.</h2>
+<p style="$P; $R; display: block">Your program changes. The file does not. holobase tells redb every field, and redb refuses what does not fit. Edit the struct, then open the old file:</p>
+</div>
+<div style="$ROW">
+<div style="$L; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<sc-for list="{{ edits }}" as="edit" hint-placeholder-count="4">
+<button type="button" onClick="{{ edit.pick }}" aria-pressed="{{ edit.on }}" style="appearance: none; border: 2px solid #15181A; border-radius: 0; min-height: 48px; padding: 9px 10px; font-family: 'Familjen Grotesk', 'Segoe UI', system-ui, sans-serif; font-size: 16px; line-height: 22px; font-weight: 500; cursor: pointer; background: {{ edit.back }}; color: {{ edit.ink }}">{{ edit.name }}</button>
+</sc-for>
+</div>
+<div style="background: #FFFFFF; padding: 14px 0">
+<sc-for list="{{ lines }}" as="row" hint-placeholder-count="11">
+<code style="$CODE; display: block; white-space: pre-wrap; padding: 0 12px; min-height: 1.6em; background: {{ row.back }}; color: {{ row.ink }}">{{ row.text }}</code>
+</sc-for>
+</div>
+</div>
+<div style="$R">
+<p style="margin: 0" aria-live="polite"><span style="display: inline-block; background: #15181A; color: #FFFFFF; font-weight: 700; font-size: 20px; line-height: 24px; padding: 5px 10px; background: {{ badge }}; color: {{ badgeInk }}; border: 2px solid {{ badge }}">{{ result }}</span></p>
+<sc-if value="{{ refused }}" hint-placeholder-val="{{ true }}"><p style="margin: 0; font-family: 'DM Mono', Consolas, monospace; font-size: 14px; line-height: 21px; color: #555D5B; overflow-wrap: anywhere"><sc-for list="{{ message }}" as="part" hint-placeholder-count="5"><span style="color: {{ part.ink }}; font-weight: {{ part.weight }}">{{ part.text }}</span></sc-for></p></sc-if>
+<p style="$CAP" aria-live="polite">{{ line }}</p>
+</div>
+</div>
+</div>
+</section>
+===
+class Component extends DCLogic {
+  state = { on: 0 };
+  renderVals() {
+    const text = (rows, marked) => rows.map((t, i) => ({ text: t, back: marked.includes(i) ? '#15181A' : 'transparent', ink: marked.includes(i) ? '#FFFFFF' : '#15181A' }));
+    const code = (o = {}) => ['#[holobase]', 'pub struct Book {', ...(o.fields || ['title: String,', 'isbn: String,', 'author: AuthorId,', 'year: u16,']).map((f) => '    pub ' + f), '}', '', 'record_table!(', '    u64, Book, pub Books, 1,', ...(o.indexes || ['    indexes(unique isbn, many author)']), ');'];
+    const start = 'a stored table differs from its declaration: <Books:1>record:indexed_set:[author:map,isbn:set] has key type u64 and value type <';
+    const middle = '>, but was opened with key type u64 and value type <';
+    const edits = [
+      { name: 'year: u32', rows: text(code({ fields: ['title: String,', 'isbn: String,', 'author: AuthorId,', 'year: u32,'] }), [5]), result: 'Refused',
+        line: 'That is a long way to say that u16 is not\u00a0u32. Without the check, the year would be 118816768: two bytes of the author, then the year.',
+        message: [start + '(title:string),(isbn:string),(author:u64),(year:', '*u16', ')' + middle + '(title:string),(isbn:string),(author:u64),(year:', '*u32', ')>'] },
+      { name: 'swap two fields', rows: text(code({ fields: ['isbn: String,', 'title: String,', 'author: AuthorId,', 'year: u16,'] }), [2, 3]), result: 'Refused',
+        line: 'Without the check, the title would be 9780141439518.',
+        message: [start, '*(title:string),(isbn:string)', ',(author:u64),(year:u16)' + middle, '*(isbn:string),(title:string)', ',(author:u64),(year:u16)>'] },
+      { name: 'index the year', rows: text(code({ indexes: ['    indexes(unique isbn, many author,', '            many year)'] }), [11]), result: 'Refused',
+        line: 'It does not guess. Library::reconcile(path) adds the index and fills it.',
+        message: ['<Books:1>record:indexed_set:[author:map,isbn:set] is now declared as <Books:1>record:indexed_set:[author:map,isbn:set', '*,year:map', '], ', '*opening with `reconcile` changes its indexes'] },
+      { name: 'author: ReaderId', rows: text(code({ fields: ['title: String,', 'isbn: String,', 'author: ReaderId,', 'year: u16,'] }), [4]), result: 'Opens. 2 books.', line: 'The file has a u64 there, and no idea whose.' },
+    ];
+    const now = edits[this.state.on], refused = !!now.message;
+    return {
+      result: now.result, line: now.line, lines: now.rows, refused, badge: refused ? '#15181A' : '#FFFFFF', badgeInk: refused ? '#FFFFFF' : '#15181A',
+      message: (now.message || []).map((t) => t[0] === '*' ? { text: t.slice(1), ink: '#15181A', weight: 500 } : { text: t, ink: '#555D5B', weight: 400 }),
+      edits: edits.map((e, i) => ({ name: e.name, on: e === now ? 'true' : 'false', back: e === now ? '#15181A' : 'transparent', ink: e === now ? '#FFFFFF' : '#15181A', pick: () => this.setState({ on: i }) })),
+    };
+  }
+}

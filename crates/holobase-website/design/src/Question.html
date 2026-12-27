@@ -1,0 +1,72 @@
+{"title": "Questions"}
+===
+<section id="question" style="$ROOT">
+<div style="$IN">
+<div style="$GRID; grid-template-rows: auto auto 1fr">
+<h2 style="$H2; $ALL">Some questions do not compile.</h2>
+<p style="$P; $LAST; display: block">A query is a Rust call. The compiler reads it before the database does.</p>
+<pre style="$PRE; $FIRST; $BIG">#[holobase(newtype)]
+pub struct AuthorId(pub u64);
+
+#[holobase]
+pub struct Book {
+    pub title: String,
+    pub isbn: String,
+    pub author: AuthorId,
+    pub year: u16,
+}</pre>
+<div style="$LAST; gap: 10px">
+<h3 style="$H3">These compile.</h3>
+<div style="container-type: inline-size; background: #FFFFFF; padding: 14px 12px">
+<code style="$CODE; font-size: min(15px, 4.2cqi); display: block; white-space: pre-wrap">read.books.isbn().get("9780141439518")?</code>
+<code style="$CODE; font-size: min(15px, 4.2cqi); display: block; white-space: pre-wrap; font-weight: 500">1, Pride and Prejudice</code>
+<code style="$CODE; font-size: min(15px, 4.2cqi); display: block; white-space: pre-wrap; margin-top: 12px">read.books.author().get(&amp;AuthorId(7))?</code>
+<code style="$CODE; font-size: min(15px, 4.2cqi); display: block; white-space: pre-wrap; font-weight: 500">1, Pride and Prejudice
+2, Emma</code>
+</div>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px">
+<h3 style="$H3">These do not.</h3>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<sc-for list="{{ mistakes }}" as="mistake" hint-placeholder-count="2">
+<button type="button" onClick="{{ mistake.pick }}" aria-pressed="{{ mistake.on }}" style="appearance: none; border: 2px solid #15181A; border-radius: 0; min-height: 48px; padding: 9px 10px; font-family: 'Familjen Grotesk', 'Segoe UI', system-ui, sans-serif; font-size: 16px; line-height: 22px; font-weight: 500; cursor: pointer; background: {{ mistake.back }}; color: {{ mistake.ink }}">{{ mistake.name }}</button>
+</sc-for>
+</div>
+</div>
+<div style="$ROW" aria-live="polite">
+<div style="$L; display: flex; flex-direction: column; gap: 10px">
+<h4 style="margin: 0; font-size: 20px; line-height: 26px; font-weight: 700">SQLite answers.</h4>
+<div style="background: #FFFFFF; padding: 14px 12px">
+<code style="$CODE; display: block; white-space: pre-wrap">{{ sql }}</code>
+<code style="$CODE; display: block; white-space: pre-wrap; font-weight: 500; margin-top: 8px">{{ rows }}</code>
+</div>
+<p style="$CAP">{{ sqlLine }}</p>
+</div>
+<div style="$L; display: flex; flex-direction: column; gap: 10px">
+<h4 style="margin: 0; font-size: 20px; line-height: 26px; font-weight: 700">With holobase, the compiler answers.</h4>
+<div style="background: #FFFFFF; padding: 14px 12px">
+<code style="$CODE; display: block; white-space: pre-wrap">{{ rust }}</code>
+<code style="$CODE; display: block; white-space: pre-wrap; font-weight: 500; margin-top: 8px">{{ error }}</code>
+</div>
+<p style="$CAP">{{ rustLine }}</p>
+</div>
+</div>
+</div>
+</div>
+</section>
+===
+class Component extends DCLogic {
+  state = { on: 0 };
+  renderVals() {
+    const mistakes = [
+      { name: 'The wrong id', sql: "SELECT title FROM books\nWHERE author = 7 -- a reader's id", rows: 'Pride and Prejudice\nEmma', sqlLine: 'Two books by author 7. You had the id of reader 7.',
+        rust: 'let reader = ReaderId(7);\nread.books.author().get(&reader)?', error: 'expected `&AuthorId`, found `&ReaderId`', rustLine: 'In the file, both are a 7. In your program, they are not.' },
+      { name: 'No index', sql: "SELECT id FROM books\nWHERE title = 'Emma'", rows: '2', sqlLine: 'Right, and it read every book to find out.',
+        rust: 'read.books.title().get("Emma")?', error: 'no method named `title` found for struct `BooksReader<1>`', rustLine: 'You can still read every book, but then you write the loop.' },
+    ];
+    const now = mistakes[this.state.on];
+    return { ...now, mistakes: mistakes.map((m, i) => ({ name: m.name, on: m === now ? 'true' : 'false', back: m === now ? '#15181A' : 'transparent', ink: m === now ? '#FFFFFF' : '#15181A', pick: () => this.setState({ on: i }) })) };
+  }
+}

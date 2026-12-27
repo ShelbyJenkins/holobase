@@ -1,0 +1,70 @@
+{"title": "The opening"}
+===
+<section style="$ROOT">
+<div style="$IN; padding-top: clamp(16px, 2.4cqi, 30px)">
+<div style="$GRID; grid-template-rows: auto auto 1fr">
+<div style="$ALL; display: flex; flex-direction: column; gap: clamp(14px, 1.8cqi, 22px)">
+<h1 style="$H1">Read the field, not the record.</h1>
+<p style="margin: 0; font-size: clamp(20px, 2.2cqi, 28px); line-height: 1.3; font-weight: 500; text-wrap: balance">holobase is a database for Rust structs. One file, <a href="#server" style="$A">no&nbsp;server</a>, <a href="#which" style="$A">no&nbsp;SQL</a>.</p>
+</div>
+<div style="$ALL; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 14px clamp(20px, 3cqi, 40px); border-top: 2px solid #15181A; padding-top: 14px">
+<div><p style="$H3">1.4 to 3 times faster</p><p style="$P; margin-top: 4px">than SQLite at a lookup, and 20&nbsp;times while another thread writes. <a href="#inspection" style="$A">Slower elsewhere.</a></p></div>
+<div><p style="$H3">No C dependency</p><p style="$P; margin-top: 4px">Cargo builds all of it. <a href="#ship" style="$A">More memory, if you let it.</a></p></div>
+<div><p style="$H3"><code style="font-family: 'DM Mono', Consolas, monospace; font-size: 0.86em; font-weight: 500; letter-spacing: 0">cargo add holobase</code></p><p style="$P; margin-top: 4px">From crates.io. Rust 1.92 or newer.</p></div>
+</div>
+<div style="$FIRST; $BIG; display: flex; flex-direction: column; gap: 16px">
+<div><h2 style="$H3">What year is Pride and Prejudice?</h2><p style="$P; margin-top: 6px">The blanket is the record: 58&nbsp;bytes, one square each. Red ones get decoded.</p></div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(5, auto); column-gap: clamp(10px, 2.4cqi, 30px)">
+<div style="display: grid; grid-row: span 5; grid-template-rows: subgrid; row-gap: 12px">
+<h3 style="margin: 0; font-size: 20px; line-height: 26px; font-weight: 700">serde + bincode</h3>
+<div style="container-type: inline-size; background: #FFFFFF; padding: 10px clamp(6px, 1cqi, 12px)">
+<code style="$CODE; font-size: min(15px, 8.6cqi); display: block; white-space: pre-wrap">deserialize::&lt;Book&gt;<wbr>(bytes)?.year</code>
+<code style="$CODE; font-size: min(15px, 8.6cqi); display: block; font-weight: 500; margin-top: 8px">1813</code>
+</div>
+<p style="$CAP; font-size: clamp(17px, 1.6cqi, 20px); line-height: 1.3; text-wrap: balance">58 bytes decoded.</p>
+<div><dc-import name="SceneAwake"></dc-import></div>
+<p style="$P; text-wrap: balance">You wanted a year and got a book.</p>
+</div>
+<div style="display: grid; grid-row: span 5; grid-template-rows: subgrid; row-gap: 12px">
+<h3 style="margin: 0; font-size: 20px; line-height: 26px; font-weight: 700">holobase</h3>
+<div style="container-type: inline-size; background: #FFFFFF; padding: 10px clamp(6px, 1cqi, 12px); display: flex; flex-direction: column; justify-content: space-between">
+<code style="$CODE; font-size: min(15px, 8.6cqi); display: block; white-space: pre-wrap">book.view().year()</code>
+<code style="$CODE; font-size: min(15px, 8.6cqi); display: block; font-weight: 500; margin-top: 8px">1813</code>
+</div>
+<p style="$CAP; font-size: clamp(17px, 1.6cqi, 20px); line-height: 1.3; text-wrap: balance">2 bytes decoded.</p>
+<div><dc-import name="SceneAsleep"></dc-import></div>
+<p style="$P; text-wrap: balance">The book sleeps on.</p>
+</div>
+</div>
+</div>
+<div style="$LAST; gap: 22px">
+<div><h2 style="$H3">What holobase does differently</h2><p style="$P; margin-top: 6px">redb looks after the file. rkyv lays out the bytes so that they can be read in place. On top of that:</p></div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<p style="$P"><a href="#keys" style="$A; font-weight: 700">Keys are compared as stored.</a></p>
+<div style="container-type: inline-size; background: #FFFFFF; padding: 8px 12px"><code style="$CODE; font-size: min(15px, 4.2cqi); display: block">{ year: 1813, .. } &lt; { year: 1815, .. }</code></div>
+<p style="$P">The year decides. The title is never decoded.</p>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<p style="$P"><a href="#index" style="$A; font-weight: 700">An index is one line.</a></p>
+<div style="container-type: inline-size; background: #FFFFFF; padding: 8px 12px"><code style="$CODE; font-size: min(15px, 4.2cqi); display: block">indexes(unique isbn, many author)</code></div>
+<p style="$P">Every write keeps both up to date. With redb, that is your job.</p>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<p style="$P"><a href="#question" style="$A; font-weight: 700">An index is a function.</a></p>
+<div style="container-type: inline-size; background: #FFFFFF; padding: 8px 12px"><code style="$CODE; font-size: min(15px, 4.2cqi); display: block">read.books.isbn().get("9780141439518")?</code></div>
+<p style="$P">No index, no function. The wrong type of id does not compile.</p>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<p style="$P"><a href="#struct" style="$A; font-weight: 700">The file knows the struct.</a></p>
+<div style="container-type: inline-size; background: #FFFFFF; padding: 8px 12px"><code style="$CODE; font-size: min(15px, 4.2cqi); display: block">pub year: u32,  // was u16</code></div>
+<p style="$P">holobase tells redb every field, and redb refuses the old file.</p>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<p style="$P"><a href="#versions" style="$A; font-weight: 700">Old and new in one file.</a></p>
+<div style="container-type: inline-size; background: #FFFFFF; padding: 8px 12px"><code style="$CODE; font-size: min(15px, 4.2cqi); display: block">old: old::Books&lt;1&gt;, books: Books&lt;2&gt;</code></div>
+<p style="$P">Each version has its own struct. You copy, the compiler checks.</p>
+</div>
+</div>
+</div>
+</div>
+</section>

@@ -1,0 +1,61 @@
+{"title": "58 bytes"}
+===
+<section id="bytes" style="$ROOT">
+<div style="$IN">
+<div style="$ROW">
+<h2 style="$H2; $L">Only the bytes you ask for.</h2>
+<p style="$P; $R; display: block">SQL could always fetch one column. A struct stored with serde comes back whole. holobase fetches one field, and a whole Book only if you ask for one.</p>
+</div>
+<div style="$ROW">
+<div style="$L">
+<div role="img" aria-label="{{ label }}">
+<dc-import name="ScenePillow"></dc-import>
+<div style="display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); background: #FFFFFF; border: 2px solid #15181A">
+<sc-for list="{{ cells }}" as="cell" hint-placeholder-count="58">
+<div style="height: clamp(38px, 4.6cqi, 54px); box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: 'DM Mono', Consolas, monospace; font-size: clamp(14px, 1.3cqi, 17px); line-height: 1.15; background: {{ cell.back }}; color: {{ cell.ink }}"><span>{{ cell.hex }}</span><span style="font-size: 12px">{{ cell.letter }}</span></div>
+</sc-for>
+</div>
+</div>
+</div>
+<div style="$R">
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<sc-for list="{{ asks }}" as="ask" hint-placeholder-count="5">
+<button type="button" onClick="{{ ask.pick }}" aria-pressed="{{ ask.on }}" style="appearance: none; border: 2px solid #15181A; border-radius: 0; min-height: 48px; padding: 9px 12px; font-family: 'DM Mono', Consolas, monospace; font-size: 16px; line-height: 22px; cursor: pointer; background: {{ ask.back }}; color: {{ ask.ink }}">{{ ask.name }}</button>
+</sc-for>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px; min-height: 118px" aria-live="polite">
+<code style="$CODE; display: block">{{ call }}</code>
+<p style="margin: 0; font-family: 'DM Mono', Consolas, monospace; font-size: clamp(22px, 2.4cqi, 30px); line-height: 1.25">{{ answer }}</p>
+<p style="$CAP">{{ line }}</p>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px; margin-top: 12px">
+<h3 style="$H3">Is this just rkyv?</h3>
+<p style="$P">Half of it. rkyv lays the bytes out so that they can be read in place, and it does the checking. Its usual safe call, <code style="$CODE">access</code>, checks the whole record first, here 48 of the 58&nbsp;bytes. It can also check one field, if you work out where that field is. holobase works it out.</p>
+</div>
+</div>
+</div>
+</div>
+</section>
+===
+class Component extends DCLogic {
+  state = { on: 'year()' };
+  renderVals() {
+    const bytes = '507269646520616e64205072656a75646963653937383031343134333935313893000000e0ffffff8d000000ebffffff07000000000000001507'.match(/../g);
+    const asks = [
+      { name: 'year()', answer: '1813', line: '2 bytes: 0715 in hex, low byte first.', lit: [[56, 57]] },
+      { name: 'author()', answer: 'AuthorId(7)', line: '8 bytes, for a 7. There is room for more authors.', lit: [[48, 55]] },
+      { name: 'isbn()', answer: '"9780141439518"', line: '21 bytes: 13 of isbn, and 8 that say where it is.', lit: [[19, 31], [40, 47]] },
+      { name: 'title()', answer: '"Pride and Prejudice"', line: '27 bytes: 19 of title, and 8 that say where it is.', lit: [[0, 18], [32, 39]] },
+      { name: 'to_owned()', answer: 'Book { .. }', line: 'All 58. Now it is awake, and there are two.', lit: [[0, 57]] },
+    ];
+    const now = asks.find((a) => a.name === this.state.on);
+    return {
+      call: now.name === 'to_owned()' ? 'book.to_owned()' : 'book.view().' + now.name, answer: now.answer, line: now.line, label: 'The 58 stored bytes. ' + now.name + ' decodes ' + now.line,
+      asks: asks.map((a) => ({ name: a.name, on: a === now ? 'true' : 'false', back: a === now ? '#15181A' : 'transparent', ink: a === now ? '#FFFFFF' : '#15181A', pick: () => this.setState({ on: a.name }) })),
+      cells: bytes.map((hex, i) => {
+        const lit = now.lit.some(([from, to]) => i >= from && i <= to);
+        return { hex, letter: i < 32 ? String.fromCharCode(parseInt(hex, 16)).replace(' ', '\u00a0') : '\u00a0', back: lit ? '#C22F1C' : 'transparent', ink: lit ? '#FFFFFF' : '#555D5B' };
+      }),
+    };
+  }
+}

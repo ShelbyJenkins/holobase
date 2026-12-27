@@ -1,0 +1,95 @@
+{"title": "Getting started"}
+===
+<section id="start" style="$ROOT">
+<div style="$IN">
+<div style="$ROW">
+<h2 style="$H2; $L">Getting started</h2>
+<div style="$R">
+<p style="$P">Paste this into your coding agent, or follow it yourself.</p>
+<button type="button" onClick="{{ copy }}" style="$BTN">{{ button }}</button>
+</div>
+</div>
+<pre style="$PRE; padding: 20px clamp(12px, 2cqi, 24px); columns: 2 420px; column-gap: 48px">Add holobase, a typed database layer on top of redb, to this Rust project.
+
+1. Find out what the project stores and how. If it already has a database, stop and ask me.
+2. Show me the structs, keys and indexes you plan. Wait for my yes.
+3. Run `cargo add holobase`. It needs Rust 1.92 or newer.
+4. Declare everything like this:
+
+use holobase::{
+    database, holobase, record_table,
+    logical::TableErr,
+};
+
+#[holobase(newtype)]
+pub struct AuthorId(pub u64);
+
+#[holobase]
+pub struct Book {
+    pub title: String,
+    pub isbn: String,
+    pub author: AuthorId,
+    pub year: u16,
+}
+
+record_table!(
+    u64, Book, pub Books, 1,
+    indexes(unique isbn, many author)
+);
+
+database! {
+    pub Library&lt;1&gt; {
+        books: Books&lt;1&gt;,
+    }
+}
+
+5. Open the file once, at the start:
+
+let library =
+    Library::open_or_create(path)?;
+
+6. Write and read like this:
+
+library.write(|tx| {
+    tx.books.insert(&amp;1, &amp;emma)?;
+    Ok::&lt;_, TableErr&gt;(())
+})?;
+
+let read = library.read()?;
+let found = read.books.isbn()
+    .get("9780141439587")?;
+if let Some((id, book)) = found {
+    println!("{}", id.view());
+    println!("{}", book.view().title());
+}
+
+7. Never start a write inside a write. It waits forever.
+8. There is no SQL, no join, no async and no automatic migration. Do not invent them.
+9. Finish with a test: in one write, insert two records with the same unique value. The write must fail, and neither record may be in the file.</pre>
+</div>
+</section>
+===
+class Component extends DCLogic {
+  state = { said: 'Copy the prompt' };
+  renderVals() {
+    return {
+      button: this.state.said,
+      copy: (event) => {
+        const pre = event.currentTarget.closest('section').querySelector('pre');
+        const copied = () => this.setState({ said: 'Copied. Do not go far, it will ask.' });
+        // Without a clipboard: select the text, so that the visitor can copy it.
+        const byHand = () => {
+          const range = document.createRange(), chosen = getSelection();
+          range.selectNodeContents(pre);
+          chosen.removeAllRanges();
+          chosen.addRange(range);
+          let done = false;
+          try { done = document.execCommand('copy'); } catch (e) {}
+          if (done) copied(); else this.setState({ said: 'Selected. Now copy it.' });
+        };
+        if (!navigator.clipboard) return byHand();
+        navigator.clipboard.writeText(pre.innerText).then(copied, byHand);
+      },
+    };
+  }
+}

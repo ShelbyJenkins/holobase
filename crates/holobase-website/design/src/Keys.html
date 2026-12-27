@@ -1,0 +1,28 @@
+{"title": "Keys"}
+===
+<section id="keys" style="$ROOT">
+<div style="$IN">
+<div style="$ROW">
+<h2 style="$H2; $L">Keys are compared as stored.</h2>
+<p style="$P; $R; display: block">A key can be a struct. Every lookup, insert and range compares it with many others. holobase compares the stored bytes, field by field, and stops at the first that differs. redb does the same for its own tuples. For a struct, its derive decodes both sides first.</p>
+</div>
+<div style="$ROW">
+<div style="$L; display: flex; flex-direction: column; gap: 10px">
+<pre style="$PRE">#[holobase]
+pub struct Shelf {
+    pub year: u16,
+    pub title: String,
+}</pre>
+<p style="$CAP">By year, then by title, as derive(Ord) would sort it. Enums and lists work, too.</p>
+</div>
+<div style="$L; display: flex; flex-direction: column; gap: 10px">
+<pre style="$PRE"><span style="background: #C22F1C; color: #FFFFFF; padding: 2px 5px">1813</span> <span style="color: #555D5B">Pride and Prejudice</span>
+<span style="background: #C22F1C; color: #FFFFFF; padding: 2px 5px">1815</span> <span style="color: #555D5B">Emma</span></pre>
+<p style="$CAP">Red decides: 1813 comes first. Nobody looked at the titles.</p>
+<pre style="$PRE; margin-top: 12px"><span style="background: #C22F1C; color: #FFFFFF; padding: 2px 5px">1847</span> <span style="background: #C22F1C; color: #FFFFFF; padding: 2px 1px">A</span><span style="color: #555D5B">gnes Grey</span>
+<span style="background: #C22F1C; color: #FFFFFF; padding: 2px 5px">1847</span> <span style="background: #C22F1C; color: #FFFFFF; padding: 2px 1px">J</span><span style="color: #555D5B">ane Eyre</span></pre>
+<p style="$CAP">Same year, so the titles decide. The first letter is enough.</p>
+</div>
+</div>
+</div>
+</section>

@@ -1,0 +1,36 @@
+{"title": "In your program, or next to it"}
+===
+<section id="server" style="$ROOT">
+<div style="$IN">
+<div style="$ROW">
+<h2 style="$H2; $L">There is no server.</h2>
+<p style="$P; $R; display: block">holobase and SQLite are libraries. They run inside your program and stop when it stops. PostgreSQL is a program of its own. Somebody has to look after it, or be paid to.</p>
+</div>
+<div style="$ROW">
+<div style="$L; display: flex; flex-direction: column; gap: 14px">
+<h3 style="$H3">Inside your program</h3>
+<dl style="margin: 0; container-type: inline-size; background: #FFFFFF; padding: 8px 12px"><div style="display: grid; grid-template-columns: max-content minmax(0, 1fr); line-height: 24px"><div style="display: contents"><dt style="min-width: 0; padding: 5px 12px 5px 0"><code style="$CODE; font-size: min(15px, 4.4cqi); font-weight: 500; line-height: 1; overflow-wrap: normal">library.redb</code></dt><dd style="margin: 0; padding: 5px 0; line-height: 24px">a file</dd></div></div></dl>
+<p style="$CAP">One address, one thing that has to be right.</p>
+<dl style="margin: 0; border-top: 2px solid #15181A"><div style="display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 0 12px; padding: 9px 0 10px; line-height: 24px"><dt style="font-weight: 700">In Docker</dt><dd style="margin: 0">One container, yours. The file needs a volume.</dd></div>
+<div style="display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 0 12px; padding: 9px 0 10px; border-top: 1px solid #C3CBC7; line-height: 24px"><dt style="font-weight: 700">Updates</dt><dd style="margin: 0">Come with your program.</dd></div>
+<div style="display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 0 12px; padding: 9px 0 10px; border-top: 1px solid #C3CBC7; line-height: 24px"><dt style="font-weight: 700">Backups</dt><dd style="margin: 0">Close the program and copy the file. SQLite also has VACUUM INTO, which works while the program runs.</dd></div>
+<div style="display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 0 12px; padding: 9px 0 10px; border-top: 1px solid #C3CBC7; line-height: 24px"><dt style="font-weight: 700">If it stops</dt><dd style="margin: 0">So has your program. After a crash, holobase reads every record at the next start. SQLite does not have to.</dd></div></dl>
+</div>
+<div style="$L; display: flex; flex-direction: column; gap: 14px">
+<h3 style="$H3">Next to your program</h3>
+<dl style="margin: 0; container-type: inline-size; background: #FFFFFF; padding: 8px 12px"><div style="display: grid; grid-template-columns: max-content minmax(0, 1fr); line-height: 24px"><div style="display: contents"><dt style="min-width: 0; padding: 5px 12px 5px 0"><code style="$CODE; font-size: min(15px, 4.4cqi); font-weight: 500; line-height: 1; overflow-wrap: normal">postgresql://</code></dt><dd style="margin: 0; padding: 5px 0; line-height: 24px">a server that is running</dd></div>
+<div style="display: contents"><dt style="min-width: 0; border-top: 1px solid #DCE2DF; padding: 5px 12px 5px 0"><code style="$CODE; font-size: min(15px, 4.4cqi); font-weight: 500; line-height: 1; overflow-wrap: normal">app</code></dt><dd style="margin: 0; border-top: 1px solid #DCE2DF; padding: 5px 0; line-height: 24px">a user</dd></div>
+<div style="display: contents"><dt style="min-width: 0; border-top: 1px solid #DCE2DF; padding: 5px 12px 5px 0"><code style="$CODE; font-size: min(15px, 4.4cqi); font-weight: 500; line-height: 1; overflow-wrap: normal">:password</code></dt><dd style="margin: 0; border-top: 1px solid #DCE2DF; padding: 5px 0; line-height: 24px">a better password</dd></div>
+<div style="display: contents"><dt style="min-width: 0; border-top: 1px solid #DCE2DF; padding: 5px 12px 5px 0"><code style="$CODE; font-size: min(15px, 4.4cqi); font-weight: 500; line-height: 1; overflow-wrap: normal">@localhost</code></dt><dd style="margin: 0; border-top: 1px solid #DCE2DF; padding: 5px 0; line-height: 24px">a computer</dd></div>
+<div style="display: contents"><dt style="min-width: 0; border-top: 1px solid #DCE2DF; padding: 5px 12px 5px 0"><code style="$CODE; font-size: min(15px, 4.4cqi); font-weight: 500; line-height: 1; overflow-wrap: normal">:5432</code></dt><dd style="margin: 0; border-top: 1px solid #DCE2DF; padding: 5px 0; line-height: 24px">a port</dd></div>
+<div style="display: contents"><dt style="min-width: 0; border-top: 1px solid #DCE2DF; padding: 5px 12px 5px 0"><code style="$CODE; font-size: min(15px, 4.4cqi); font-weight: 500; line-height: 1; overflow-wrap: normal">/library</code></dt><dd style="margin: 0; border-top: 1px solid #DCE2DF; padding: 5px 0; line-height: 24px">a database</dd></div></div></dl>
+<p style="$CAP">One address, up to six things that have to be right. Docker can set them up. Then somebody sets up Docker.</p>
+<dl style="margin: 0; border-top: 2px solid #15181A"><div style="display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 0 12px; padding: 9px 0 10px; line-height: 24px"><dt style="font-weight: 700">In Docker</dt><dd style="margin: 0">Two containers. Yours has to find the other one and wait for it.</dd></div>
+<div style="display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 0 12px; padding: 9px 0 10px; border-top: 1px solid #C3CBC7; line-height: 24px"><dt style="font-weight: 700">Updates</dt><dd style="margin: 0">A job of their own. A major version is supported for five years, then the data has to be upgraded, too.</dd></div>
+<div style="display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 0 12px; padding: 9px 0 10px; border-top: 1px solid #C3CBC7; line-height: 24px"><dt style="font-weight: 700">Backups</dt><dd style="margin: 0">With pg_dump, while it runs.</dd></div>
+<div style="display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 0 12px; padding: 9px 0 10px; border-top: 1px solid #C3CBC7; line-height: 24px"><dt style="font-weight: 700">If it stops</dt><dd style="margin: 0">Your program has to notice, wait and connect again.</dd></div></dl>
+</div>
+</div>
+<p style="$P; border-top: 2px solid #15181A; padding-top: 14px">What you get for it: several computers share the data, many can write at once, and every user has rights of their own. holobase does none of that.</p>
+</div>
+</section>

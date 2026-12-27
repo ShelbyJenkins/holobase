@@ -1,0 +1,49 @@
+{"title": "Why not just redb?"}
+===
+<section id="index" style="$ROOT">
+<div style="$IN">
+<div style="$ROW">
+<h2 style="$H2; $L">Why not just redb?</h2>
+<p style="$P; $R; display: block">redb does the hard part: one file, transactions, crash recovery, and reads that see the file as it was when they began. But it has no indexes. You keep one more table for each, by hand.</p>
+</div>
+<div style="$ROW">
+<div style="$L; display: flex; flex-direction: column; gap: 10px">
+<h3 style="$H3">redb, by hand</h3>
+<div style="container-type: inline-size; background: #FFFFFF; padding: 14px 12px">
+<code style="$CODE; font-size: min(15px, 3.35cqi); display: block; white-space: pre-wrap">fn replace(
+    tx: &amp;WriteTransaction, id: u64, new: &amp;Book,
+) -> Result&lt;(), Error&gt; {
+    let mut isbns = tx.open_table(ISBNS)?;
+    let mut authors =
+        tx.open_multimap_table(AUTHORS)?;
+
+    let old = tx.open_table(BOOKS)?
+        .insert(id, new)?
+        .ok_or(Error::Missing)?.value();
+    <strong style="font-weight: 500; background: #15181A; color: #FFFFFF; padding: 2px 4px; margin-left: -4px">isbns.remove(&amp;*old.isbn)?;</strong>
+    if isbns.insert(&amp;*new.isbn, id)?.is_some() {
+        return Err(Error::Taken);
+    }
+    authors.remove(old.author.0, id)?;
+    authors.insert(new.author.0, id)?;
+    Ok(())
+}
+<span style="color: #555D5B">// and one each for insert and remove</span></code>
+</div>
+<p style="$CAP">Forget the marked line, and the old isbn still finds the book. It compiles.</p>
+</div>
+<div style="$L; display: flex; flex-direction: column; gap: 10px">
+<h3 style="$H3">holobase</h3>
+<div style="container-type: inline-size; background: #FFFFFF; padding: 14px 12px">
+<code style="$CODE; font-size: min(15px, 3.35cqi); display: block; white-space: pre-wrap">record_table!(
+    u64, Book, pub Books, 1,
+    <strong style="font-weight: 500; background: #15181A; color: #FFFFFF; padding: 2px 4px; margin-left: -4px">indexes(unique isbn, many author)</strong>
+);
+
+let found = tx.books.replace(&amp;2, &amp;emma)?;</code>
+</div>
+<p style="$CAP">The indexes have no line to forget.</p>
+</div>
+</div>
+</div>
+</section>

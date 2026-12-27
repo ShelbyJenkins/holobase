@@ -1,0 +1,54 @@
+{"title": "Guide"}
+===
+<section id="guide" style="$ROOT">
+<div style="$IN">
+<h2 style="$H2">Guide</h2>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 28px clamp(20px, 6cqi, 76px)">
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<h3 style="$H3">Open</h3>
+<dl style="margin: 0; border-top: 2px solid #15181A">
+<div style="display: flex; flex-wrap: wrap; gap: 0 24px; padding: 9px 0 10px"><dt style="flex: 1 1 100%; min-width: 0"><code style="$CODE">Library::open_or_create(path)?</code></dt><dd style="flex: 1 1 100%; min-width: 0; margin: 0; line-height: 24px">The library. Threads can share it.</dd></div>
+<div style="display: flex; flex-wrap: wrap; gap: 0 24px; padding: 9px 0 10px; border-top: 1px solid #C3CBC7"><dt style="flex: 1 1 100%; min-width: 0"><code style="$CODE">Library::open_existing(path)?</code></dt><dd style="flex: 1 1 100%; min-width: 0; margin: 0; line-height: 24px">The same, but a missing file is an error.</dd></div>
+<div style="display: flex; flex-wrap: wrap; gap: 0 24px; padding: 9px 0 10px; border-top: 1px solid #C3CBC7"><dt style="flex: 1 1 100%; min-width: 0"><code style="$CODE; display: block; white-space: pre-wrap">Library::builder()
+    .cache_size(50_000_000)
+    .open_or_create(path)?</code></dt><dd style="flex: 1 1 100%; min-width: 0; margin: 0; line-height: 24px">The same, but it keeps at most 50&nbsp;MB of what it has read, not 1&nbsp;GB.</dd></div>
+</dl>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<h3 style="$H3">Write</h3>
+<dl style="margin: 0; border-top: 2px solid #15181A">
+<div style="display: flex; flex-wrap: wrap; gap: 0 24px; padding: 9px 0 10px"><dt style="flex: 1 1 100%; min-width: 0"><code style="$CODE">library.write(|tx| ...)?</code></dt><dd style="flex: 1 1 100%; min-width: 0; margin: 0; line-height: 24px">All of it, or nothing.</dd></div>
+<div style="display: flex; flex-wrap: wrap; gap: 0 24px; padding: 9px 0 10px; border-top: 1px solid #C3CBC7"><dt style="flex: 1 1 100%; min-width: 0"><code style="$CODE">tx.books.insert(&amp;1, &amp;emma)?</code></dt><dd style="flex: 1 1 100%; min-width: 0; margin: 0; line-height: 24px">Refused if the key or a unique value is taken.</dd></div>
+<div style="display: flex; flex-wrap: wrap; gap: 0 24px; padding: 9px 0 10px; border-top: 1px solid #C3CBC7"><dt style="flex: 1 1 100%; min-width: 0"><code style="$CODE">tx.books.replace(&amp;1, &amp;emma)?</code></dt><dd style="flex: 1 1 100%; min-width: 0; margin: 0; line-height: 24px">false if there is no book 1. Refused if a unique value is taken.</dd></div>
+<div style="display: flex; flex-wrap: wrap; gap: 0 24px; padding: 9px 0 10px; border-top: 1px solid #C3CBC7"><dt style="flex: 1 1 100%; min-width: 0"><code style="$CODE">tx.books.remove(&amp;1)?</code></dt><dd style="flex: 1 1 100%; min-width: 0; margin: 0; line-height: 24px">false if there was none.</dd></div>
+</dl>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<h3 style="$H3">Read</h3>
+<dl style="margin: 0; border-top: 2px solid #15181A">
+<div style="display: flex; flex-wrap: wrap; gap: 0 24px; padding: 9px 0 10px"><dt style="flex: 1 1 100%; min-width: 0"><code style="$CODE">let read = library.read()?;</code></dt><dd style="flex: 1 1 100%; min-width: 0; margin: 0; line-height: 24px">The file as it is now, until you drop it.</dd></div>
+<div style="display: flex; flex-wrap: wrap; gap: 0 24px; padding: 9px 0 10px; border-top: 1px solid #C3CBC7"><dt style="flex: 1 1 100%; min-width: 0"><code style="$CODE">read.books.get(&amp;1)?</code></dt><dd style="flex: 1 1 100%; min-width: 0; margin: 0; line-height: 24px">A book or None.</dd></div>
+<div style="display: flex; flex-wrap: wrap; gap: 0 24px; padding: 9px 0 10px; border-top: 1px solid #C3CBC7"><dt style="flex: 1 1 100%; min-width: 0"><code style="$CODE">book.view().title()</code></dt><dd style="flex: 1 1 100%; min-width: 0; margin: 0; line-height: 24px">One field.</dd></div>
+<div style="display: flex; flex-wrap: wrap; gap: 0 24px; padding: 9px 0 10px; border-top: 1px solid #C3CBC7"><dt style="flex: 1 1 100%; min-width: 0"><code style="$CODE">book.to_owned()</code></dt><dd style="flex: 1 1 100%; min-width: 0; margin: 0; line-height: 24px">The whole struct.</dd></div>
+</dl>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<h3 style="$H3">Find</h3>
+<dl style="margin: 0; border-top: 2px solid #15181A">
+<div style="display: flex; flex-wrap: wrap; gap: 0 24px; padding: 9px 0 10px"><dt style="flex: 1 1 100%; min-width: 0"><code style="$CODE">read.books.isbn().get("...")?</code></dt><dd style="flex: 1 1 100%; min-width: 0; margin: 0; line-height: 24px">The key and the book, or None.</dd></div>
+<div style="display: flex; flex-wrap: wrap; gap: 0 24px; padding: 9px 0 10px; border-top: 1px solid #C3CBC7"><dt style="flex: 1 1 100%; min-width: 0"><code style="$CODE">read.books.author().get(&amp;AuthorId(7))?</code></dt><dd style="flex: 1 1 100%; min-width: 0; margin: 0; line-height: 24px">Every book by author 7, each with its key. Every row needs its own <code style="$CODE">?</code>.</dd></div>
+<div style="display: flex; flex-wrap: wrap; gap: 0 24px; padding: 9px 0 10px; border-top: 1px solid #C3CBC7"><dt style="flex: 1 1 100%; min-width: 0"><code style="$CODE">read.books.range(1..10)?</code></dt><dd style="flex: 1 1 100%; min-width: 0; margin: 0; line-height: 24px">Keys 1 to 9 in order, with their books. The same <code style="$CODE">?</code> for every row.</dd></div>
+</dl>
+</div>
+</div>
+<div style="$ROW; gap: 8px clamp(20px, 6cqi, 76px); border-top: 2px solid #15181A; padding-top: 14px">
+<h3 style="$H3; $L">What the desk does not mention</h3>
+<ul style="margin: 0; padding: 0; list-style: none; $R; gap: 10px">
+<li>One write at a time, the next one waits. A write inside a write waits for itself, forever.</li>
+<li>Nothing is async. A commit waits for the disk.</li>
+<li>A new index: <code style="$CODE">Library::reconcile(path)?</code> adds it and fills it.</li>
+<li>Reading damaged bytes can panic, or give you a wrong value. <code style="$CODE">Library::check_integrity(path)?</code> reads the whole file and finds damage. Call it before you open the library: it needs the file for itself, and a later write can hide the damage.</li>
+</ul>
+</div>
+</div>
+</section>
