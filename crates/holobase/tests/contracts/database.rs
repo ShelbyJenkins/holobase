@@ -7,6 +7,8 @@
 
 use super::new_path;
 use core::num::NonZeroU64;
+#[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
+use holobase::logical::SharedOpenErr;
 use holobase::{
     holobase,
     logical::{DatabaseErr, TableErr},
@@ -147,7 +149,7 @@ fn a_new_file_has_every_table_and_opens_again() {
         let before = fs::read(&path).unwrap();
         assert!(matches!(
             AppDatabase::builder().open_shared_existing(&path),
-            Err(holobase::logical::SharedOpenErr::TableMissing { table: "Humans:2" })
+            Err(SharedOpenErr::TableMissing { table: "Humans:2" })
         ));
         assert!(fs::read(&path).unwrap() == before);
     }
@@ -160,8 +162,6 @@ fn a_new_file_has_every_table_and_opens_again() {
 #[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
 #[test]
 fn shared_handles_see_commits_and_keep_the_catalog_fixed() {
-    use holobase::logical::SharedOpenErr;
-
     let path = new_path("shared.redb");
     let builder = indexed::AppDatabase::builder().cache_size(0);
     let exclusive = builder.create_new(&path).unwrap();
@@ -172,6 +172,10 @@ fn shared_handles_see_commits_and_keep_the_catalog_fixed() {
     drop(exclusive);
 
     let first = builder.open_shared_existing(&path).unwrap();
+    assert!(matches!(
+        plain::AppDatabase::builder().open_shared_existing(&path),
+        Err(SharedOpenErr::Database(DatabaseErr::IndexesChanged { .. }))
+    ));
     let second = builder.open_shared_existing(&path).unwrap();
     let old = first.read().unwrap();
     second
@@ -330,6 +334,25 @@ fn a_table_with_other_types_is_refused() {
     let path = new_path("types.redb");
     drop(plain::AppDatabase::open_or_create(&path).unwrap());
 
+    #[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
+    {
+        let before = fs::read(&path).unwrap();
+        for result in [
+            nonzero_key::AppDatabase::builder()
+                .open_shared_existing(&path)
+                .map(drop),
+            with_name::AppDatabase::builder()
+                .open_shared_existing(&path)
+                .map(drop),
+        ] {
+            assert!(matches!(
+                result,
+                Err(SharedOpenErr::Database(DatabaseErr::TableChanged { .. }))
+            ));
+        }
+        assert!(fs::read(&path).unwrap() == before);
+    }
+
     for refused in [
         nonzero_key::AppDatabase::check_integrity(&path).err(),
         nonzero_key::AppDatabase::open_existing(&path).err(),
@@ -389,6 +412,15 @@ fn reconcile_gives_a_file_the_declared_indexes() {
     let email = TableDefinition::<(), ()>::new("<Humans:1>index:email:set");
     let backup = TableDefinition::<(), ()>::new("backup");
     change(&path, |write| write.rename_table(email, backup).unwrap());
+    #[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
+    {
+        let before = fs::read(&path).unwrap();
+        assert!(matches!(
+            builder.open_shared_existing(&path),
+            Err(SharedOpenErr::Database(DatabaseErr::IndexMissing { .. }))
+        ));
+        assert!(fs::read(&path).unwrap() == before);
+    }
     let refused = indexed::AppDatabase::open_existing(&path);
     assert!(matches!(refused, Err(DatabaseErr::IndexMissing { .. })));
     assert!(matches!(check(), Err(DatabaseErr::IndexMissing { .. })));
