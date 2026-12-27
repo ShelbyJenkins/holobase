@@ -603,18 +603,21 @@ impl<'data, S: Store + 'static> Bench<'data, S> {
                         return 0;
                     }
                     let mut gets = 0;
+                    let mut concurrent = 0;
                     let mut answer = 0;
                     // A new transaction after 100 gets sees what was written.
                     for ids in ids.chunks(100).cycle() {
+                        answer += store.users(ids);
+                        gets += ids.len();
+                        // Check every batch, but count only those finished before the stop.
                         if writing.strong_count() == 0 {
                             break;
                         }
-                        answer += store.users(ids);
-                        gets += ids.len();
+                        concurrent = gets;
                     }
                     let expected = full * (gets / ids.len()) as u64 + sum(&ids[..gets % ids.len()]);
                     assert_eq!(answer, expected, "wrong concurrent read");
-                    gets
+                    concurrent
                 })
             });
             drop(ready);
@@ -627,8 +630,8 @@ impl<'data, S: Store + 'static> Bench<'data, S> {
             users
                 .iter()
                 .for_each(|user| writer.insert_users(slice::from_ref(user)));
-            let time = start.elapsed();
             drop(writing);
+            let time = start.elapsed();
             let gets = threads.map(|thread| thread.join().unwrap());
             assert!(!gets.contains(&0), "a reader completed no concurrent reads");
 

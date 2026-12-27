@@ -126,7 +126,8 @@ pub enum Step {
 impl Step {
     pub fn insert(data: &Data, round: usize, count: usize) -> Work<Self> {
         let rng = &mut Rng::new(1, round);
-        let ids = Player::count(data)..Player::count(data) + count as u64;
+        let first = Player::count(data.rows);
+        let ids = first..first + count as u64;
 
         Work {
             steps: vec![Self::Insert(
@@ -155,7 +156,7 @@ impl Step {
 
     pub fn respawn(data: &Data, round: usize, count: usize) -> Work<Self> {
         // Updating the same player twice would leave the coordinates unchanged.
-        let mut ids = Vec::from_iter(0..Player::count(data));
+        let mut ids = Vec::from_iter(0..Player::count(data.rows));
         assert!(count <= ids.len());
         Rng::new(2, round).shuffle(&mut ids);
         ids.truncate(count);
@@ -170,7 +171,7 @@ impl Step {
     fn ids(data: &Data, round: usize, count: usize) -> Vec<u64> {
         let ids = data.ids(round, count).iter();
 
-        ids.map(|id| id % Player::count(data)).collect()
+        ids.map(|id| id % Player::count(data.rows)).collect()
     }
 }
 
@@ -295,14 +296,14 @@ impl Player {
     const DIMENSIONS: [&'static str; 3] = ["overworld", "nether", "end"];
 
     /// One needs about 50 rows in SQLite.
-    fn count(data: &Data) -> u64 {
-        data.rows / 10
+    pub fn count(rows: u64) -> u64 {
+        rows / 10
     }
 
     fn all(data: &Data) -> impl Iterator<Item = (u64, Self)> {
         let mut rng = Rng::new(0, 0);
 
-        (0..Self::count(data)).map(move |id| (id, Self::new(&mut rng)))
+        (0..Self::count(data.rows)).map(move |id| (id, Self::new(&mut rng)))
     }
 
     fn new(rng: &mut Rng) -> Self {

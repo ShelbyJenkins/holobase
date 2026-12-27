@@ -703,7 +703,13 @@ impl Runs<Transaction> for Sqlite {
             } => {
                 begin.run([]);
                 let s_id = get_id.one([sub_nbr], Self::number);
-                black_box(get_types.each([s_id as i64], Self::number));
+                let matches = get_types.each([s_id as i64], |row| {
+                    Ok(u64::from(row.get::<_, u8>(0)? == *sf_type))
+                });
+                if matches == 0 {
+                    rollback.run([]);
+                    return 0;
+                }
                 let inserted = insert.statement.execute(params![
                     s_id as i64,
                     sf_type,

@@ -3,7 +3,7 @@
 //!
 //! Turns the times of all rounds into something to read.
 
-use crate::{data::Data, store::Setup};
+use crate::{data::Data, players::Player, store::Setup};
 use std::{fmt::Write, fs, path::Path};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -129,13 +129,14 @@ impl Run {
     /// The first line of the file. Only runs that did the same can be compared.
     pub fn workload(rows: u64) -> String {
         let (version, sqlite) = (Data::VERSION, rusqlite::version());
-        let suite = if cfg!(feature = "published") {
-            "published"
+        let workload = if cfg!(feature = "published") {
+            let players = Player::count(rows);
+            format!("(published) at scale {rows} ({players} initial players)")
         } else {
-            "own"
+            format!("(own) with {rows} records")
         };
 
-        format!("workload {version} ({suite}) with {rows} records and SQLite {sqlite}\n")
+        format!("workload {version} {workload} and SQLite {sqlite}\n")
     }
 
     pub fn load(path: &Path, rows: u64) -> Result<Self, &'static str> {

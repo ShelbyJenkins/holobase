@@ -76,15 +76,16 @@ promise the same: a commit has reached the disk when it returns.
 cargo run --release -- [WORD] [OPTIONS]
 
   WORD               run only the cases that have this in their name
-  --quick            for a look while working on holobase: only 3 rounds, 20000 records and
+  --quick            for a look while working on holobase: only 3 rounds, --rows 20000 and
                      one set-up of SQLite. With a WORD like `get` it takes a few seconds.
   --against PROGRAM  run an older build of this program and this one in turns, 7 times
                      each, and fail if a case got over 5% slower (or 2% larger) every
                      time. Copy the old one out of `target` first. Goes with --quick.
-  --rows N           records in each table, at least 20000 (100000)
+  --rows N           workload scale, at least 20000 (100000). Player cases start with
+                     one player per ten rows.
   --dir FOLDER       where to put the databases (the system's temporary folder). Ctrl+C
                      leaves them there.
-  --save FILE        write the value of every round to a file
+  --save FILE        write every round to a file. Cannot be used with --against.
 
 With `cargo run --release --features published -- [WORD] [OPTIONS]` it runs the cases of
 published benchmarks instead of our own: TATP, YCSB, and the player of the Rust serialization
@@ -116,6 +117,10 @@ with one file, large values.";
                 _ => parsed.word = arg,
             }
         }
+        if parsed.against.is_some() && parsed.save.is_some() {
+            eprintln!("--save cannot be used with --against.");
+            return None;
+        }
         if parsed.is_quick {
             parsed.rows = Data::MIN_ROWS;
         }
@@ -139,6 +144,9 @@ with one file, large values.";
     fn run(&self) {
         let folder = Folder::new(&self.dir);
         let mut file = Run::workload(self.rows);
+        if self.is_quick {
+            print!("{file}");
+        }
         file += &format!("{}\n{}\n", System::describe(), Holobase::describe());
         file += &format!("{}\n", Sqlite::describe(&folder.0));
         let flush = System::flush_time(&folder.0);
@@ -231,6 +239,7 @@ with one file, large values.";
             Ok(pair)
         };
         let pairs = (0..PAIRS).map(pair).collect::<Result<Vec<_>, String>>()?;
+        print!("{}", Run::workload(self.rows));
         Pair::print_head();
 
         let (mut compared, mut skipped, mut worse) = (0, 0, 0);

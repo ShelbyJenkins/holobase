@@ -60,7 +60,7 @@ impl Data {
     /// Goes up when the data, a case or what holobase promises changes, because times from
     /// before cannot be compared then. A new case does not count if it is the last one and
     /// needs no other data, and a comparison leaves it out.
-    pub const VERSION: u32 = 3;
+    pub const VERSION: u32 = 4;
     pub const CHANNELS: Range<u64> = 1000..1200;
     /// A tenth of the users are in it. The teams after it have about 100.
     pub const LARGE_TEAM: u64 = 1000;
