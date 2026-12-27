@@ -181,6 +181,17 @@ impl Database {
         Ok(database)
     }
 
+    fn has_no_tables(database: &impl ReadableDatabase) -> Result<bool, DatabaseErr> {
+        let backend = |error| DatabaseErr::backend("open", error);
+        let read = database
+            .begin_read()
+            .map_err(|error| DatabaseErr::backend("open", error))?;
+        let tables = read.list_tables().map_err(backend)?.count();
+        let multimap_tables = read.list_multimap_tables().map_err(backend)?.count();
+
+        Ok(tables + multimap_tables == 0)
+    }
+
     /// Returns the names of all stored tables, or fails if they are not ours.
     fn stored_tables(
         database: &impl ReadableDatabase,

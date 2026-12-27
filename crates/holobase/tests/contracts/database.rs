@@ -187,12 +187,23 @@ fn other_files_are_refused_and_stay_as_they_are() {
     }
 
     let path = new_path("foreign.redb");
-    drop(redb::Database::create(&path).unwrap());
-    assert!(matches!(refused(&path)[0], DatabaseErr::FileForeign));
     change(&path, |write| {
         let numbers = TableDefinition::<u64, u64>::new("numbers");
         write.open_table(numbers).unwrap();
     });
+
+    // What an interrupted creation leaves. Only `open_or_create` finishes it.
+    let unfinished = new_path("unfinished.redb");
+    drop(redb::Database::create(&unfinished).unwrap());
+    for error in [
+        plain::AppDatabase::open_existing(&unfinished).err(),
+        plain::AppDatabase::reconcile(&unfinished).err(),
+        plain::AppDatabase::check_integrity(&unfinished).err(),
+    ] {
+        assert!(matches!(error, Some(DatabaseErr::FileForeign)));
+    }
+    drop(plain::AppDatabase::open_or_create(&unfinished).unwrap());
+    plain::AppDatabase::check_integrity(&unfinished).unwrap();
 
     let format = new_path("format.redb");
     let marker = TableDefinition::<(), (u64, u64, &[u8])>::new("holobase");

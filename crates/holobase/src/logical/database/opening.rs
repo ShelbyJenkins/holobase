@@ -73,6 +73,8 @@ impl OpeningFile {
                 return Err(DatabaseErr::backend("open", "the file is empty"));
             }
             (_, 0) => Catalog::New(id),
+            // A creation that was interrupted leaves a file without any table.
+            (OpenMode::OpenOrCreate, _) if Database::has_no_tables(&database)? => Catalog::New(id),
             _ => Catalog::Existing(Database::stored_tables(&database, id)?),
         };
         opening
