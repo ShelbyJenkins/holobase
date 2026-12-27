@@ -130,99 +130,17 @@ impl Database {
     const MARKER: TableDefinition<'static, (), (u64, u64, &'static [u8])> =
         TableDefinition::new("holobase");
 
-    /// Creates a database in a new file.
-    pub fn create_new(
-        path: impl AsRef<Path>,
+    pub fn builder<D>(
         id: DatabaseId,
-        tables: &[TableSpec],
-    ) -> Result<Self, DatabaseErr> {
-        Self::open(path.as_ref(), OpenMode::New, id, tables)
-    }
-
-    /// Opens the database in an existing file.
-    pub fn open_existing(
-        path: impl AsRef<Path>,
-        id: DatabaseId,
-        tables: &[TableSpec],
-    ) -> Result<Self, DatabaseErr> {
-        Self::open(path.as_ref(), OpenMode::Existing, id, tables)
-    }
-
-    /// Opens the database in a file, or creates it if the file is missing.
-    pub fn open_or_create(
-        path: impl AsRef<Path>,
-        id: DatabaseId,
-        tables: &[TableSpec],
-    ) -> Result<Self, DatabaseErr> {
-        Self::open(path.as_ref(), OpenMode::OpenOrCreate, id, tables)
-    }
-
-    /// Opens the database in an existing file, and changes its indexes to the
-    /// declared ones if they differ.
-    ///
-    /// New indexes are filled from the records, and those that are not declared any
-    /// more are removed. All of it is one commit, so either everything changes or
-    /// nothing does.
-    pub fn reconcile(
-        path: impl AsRef<Path>,
-        id: DatabaseId,
-        tables: &[TableSpec],
-    ) -> Result<Self, DatabaseErr> {
-        let opened = Self::open_existing(path.as_ref(), id, tables);
-        if !matches!(
-            opened,
-            Err(DatabaseErr::IndexesChanged { .. } | DatabaseErr::IndexMissing { .. })
-        ) {
-            return opened;
+        tables: &'static [TableSpec],
+        wrap: fn(Database) -> D,
+    ) -> DatabaseBuilder<D> {
+        DatabaseBuilder {
+            id,
+            tables,
+            wrap,
+            cache_size: None,
         }
-
-        // Without the list, because the tables are compared below.
-        let database = Self::open_existing(path, id, &[])?;
-        let write = database.write()?;
-        let transaction = &write.transaction;
-        for table in tables {
-            table
-                .remove_other_indexes(transaction)
-                .map_err(DatabaseErr::table)?;
-            (table.open_write)(transaction).map_err(DatabaseErr::table)?;
-        }
-        // No record is read before the types of all tables are compared.
-        for table in tables {
-            (table.fill_indexes)(transaction)?;
-        }
-        write.commit()?;
-
-        Ok(database)
-    }
-
-    /// Checks the whole file and the indexes of the listed tables.
-    pub fn check_integrity(
-        path: impl AsRef<Path>,
-        id: DatabaseId,
-        tables: &[TableSpec],
-    ) -> Result<(), DatabaseErr> {
-        let mut checked = ::redb::Database::builder();
-        checked.set_check_integrity_on_open(true);
-        catch_unwind(AssertUnwindSafe(|| match checked.open_read_only(&path) {
-            // A crash left it open, and only an opening for writing can repair that.
-            Err(DatabaseError::RepairAborted) => {
-                let (database, Catalog::Existing(stored)) =
-                    OpeningFile::open(path.as_ref(), OpenMode::Existing, id, &checked)?
-                else {
-                    unreachable!("opening an existing file cannot create a catalog")
-                };
-                Self::check_indexes(&database, tables, &stored)
-            }
-            opened => {
-                let database = opened.map_err(DatabaseErr::database)?;
-                let stored = Self::stored_tables(&database, id)?;
-                Self::check_indexes(&database, tables, &stored)
-            }
-        }))
-        // Either redb or a field decoder can panic on damaged data.
-        .map_err(|_| DatabaseErr::FileDamaged {
-            message: "reading stored data panicked".to_owned(),
-        })?
     }
 
     fn check_indexes(
@@ -241,26 +159,24 @@ impl Database {
         Ok(())
     }
 
-    fn open(
-        path: &Path,
-        mode: OpenMode,
-        id: DatabaseId,
-        tables: &[TableSpec],
-    ) -> Result<Self, DatabaseErr> {
-        let (database, catalog) = OpeningFile::open(path, mode, id, &::redb::Database::builder())?;
-        Self::new(database, tables, catalog)
-    }
-
     fn new(
         opened: ::redb::Database,
         tables: &[TableSpec],
         catalog: Catalog,
+        mode: OpenMode,
     ) -> Result<Self, DatabaseErr> {
         let database = Self {
             database: Arc::new(opened),
         };
         TableSpec::assert_distinct(tables);
-        database.check_tables(tables, catalog)?;
+        match database.check_tables(tables, catalog) {
+            Err(DatabaseErr::IndexesChanged { .. } | DatabaseErr::IndexMissing { .. })
+                if matches!(mode, OpenMode::Reconcile) =>
+            {
+                database.reconcile(tables)?
+            }
+            result => result?,
+        }
 
         Ok(database)
     }
@@ -351,6 +267,25 @@ impl Database {
         Ok(())
     }
 
+    // Keep the file locked between checking the declaration and changing the indexes.
+    fn reconcile(&self, tables: &[TableSpec]) -> Result<(), DatabaseErr> {
+        let write = self.write()?;
+        let transaction = &write.transaction;
+        for table in tables {
+            table
+                .remove_other_indexes(transaction)
+                .map_err(DatabaseErr::table)?;
+            (table.open_write)(transaction).map_err(DatabaseErr::table)?;
+        }
+        // No record is read before the types of all tables are compared.
+        for table in tables {
+            (table.fill_indexes)(transaction)?;
+        }
+        write.commit()?;
+
+        Ok(())
+    }
+
     /// Starts a read transaction. It sees the database as it is now, whatever is
     /// written later.
     pub fn read(&self) -> Result<ReadTransaction, DatabaseErr> {
@@ -422,6 +357,85 @@ impl DatabaseId {
 enum Catalog {
     New(DatabaseId),
     Existing(Vec<String>),
+}
+
+/// Opens a database with the identity and tables declared by `database!`.
+#[must_use]
+pub struct DatabaseBuilder<D> {
+    id: DatabaseId,
+    tables: &'static [TableSpec],
+    wrap: fn(Database) -> D,
+    cache_size: Option<usize>,
+}
+
+impl<D> DatabaseBuilder<D> {
+    /// Sets the cache budget in bytes for each database opened by this builder.
+    /// Reads and pending writes share the budget, which defaults to 1 GiB.
+    /// Zero keeps no read pages cached. Active writes can exceed the budget.
+    pub fn cache_size(mut self, bytes: usize) -> Self {
+        self.cache_size = Some(bytes);
+        self
+    }
+
+    /// Creates the database in a new file.
+    pub fn create_new(&self, path: impl AsRef<Path>) -> Result<D, DatabaseErr> {
+        self.open(path.as_ref(), OpenMode::New)
+    }
+
+    /// Opens the database in an existing file.
+    pub fn open_existing(&self, path: impl AsRef<Path>) -> Result<D, DatabaseErr> {
+        self.open(path.as_ref(), OpenMode::Existing)
+    }
+
+    /// Opens the database or creates it if the file is missing.
+    pub fn open_or_create(&self, path: impl AsRef<Path>) -> Result<D, DatabaseErr> {
+        self.open(path.as_ref(), OpenMode::OpenOrCreate)
+    }
+
+    /// Opens an existing database and updates its indexes in one commit.
+    pub fn reconcile(&self, path: impl AsRef<Path>) -> Result<D, DatabaseErr> {
+        self.open(path.as_ref(), OpenMode::Reconcile)
+    }
+
+    /// Checks the whole file and the indexes of the listed tables.
+    pub fn check_integrity(&self, path: impl AsRef<Path>) -> Result<(), DatabaseErr> {
+        let path = path.as_ref();
+        let mut checked = self.redb_builder();
+        checked.set_check_integrity_on_open(true);
+        catch_unwind(AssertUnwindSafe(|| match checked.open_read_only(path) {
+            // A crash left it open, and only an opening for writing can repair that.
+            Err(DatabaseError::RepairAborted) => {
+                let (database, Catalog::Existing(stored)) =
+                    OpeningFile::open(path, OpenMode::Existing, self.id, &checked)?
+                else {
+                    unreachable!("opening an existing file cannot create a catalog")
+                };
+                Database::check_indexes(&database, self.tables, &stored)
+            }
+            opened => {
+                let database = opened.map_err(DatabaseErr::database)?;
+                let stored = Database::stored_tables(&database, self.id)?;
+                Database::check_indexes(&database, self.tables, &stored)
+            }
+        }))
+        // Either redb or a field decoder can panic on damaged data.
+        .map_err(|_| DatabaseErr::FileDamaged {
+            message: "reading stored data panicked".to_owned(),
+        })?
+    }
+
+    fn redb_builder(&self) -> ::redb::Builder {
+        let mut builder = ::redb::Database::builder();
+        if let Some(bytes) = self.cache_size {
+            builder.set_cache_size(bytes);
+        }
+        builder
+    }
+
+    fn open(&self, path: &Path, mode: OpenMode) -> Result<D, DatabaseErr> {
+        let (database, catalog) = OpeningFile::open(path, mode, self.id, &self.redb_builder())?;
+        Database::new(database, self.tables, catalog, mode).map(self.wrap)
+    }
 }
 
 /// What a table is read in: a read, or a write with the changes it has made.
@@ -624,7 +638,12 @@ mod tests {
                 Catalog::Existing(Database::stored_tables(&opened, id)?)
             };
 
-            Database::new(opened, &[Humans::<1>::SPEC], catalog)
+            Database::new(
+                opened,
+                &[Humans::<1>::SPEC],
+                catalog,
+                OpenMode::OpenOrCreate,
+            )
         }
 
         fn step(&self) -> Result<(), BackendError> {

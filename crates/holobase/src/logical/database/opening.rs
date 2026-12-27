@@ -13,6 +13,7 @@ use std::{
 pub enum OpenMode {
     New,
     Existing,
+    Reconcile,
     OpenOrCreate,
 }
 
@@ -68,7 +69,7 @@ impl OpeningFile {
             .map_err(|error| DatabaseErr::backend("open", error))?;
         let catalog = match (mode, len) {
             (OpenMode::New, 1..) => return Err(DatabaseErr::FileExists),
-            (OpenMode::Existing, 0) => {
+            (OpenMode::Existing | OpenMode::Reconcile, 0) => {
                 return Err(DatabaseErr::backend("open", "the file is empty"));
             }
             (_, 0) => Catalog::New(id),

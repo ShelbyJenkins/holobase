@@ -102,13 +102,14 @@ fn a_new_file_has_every_table_and_opens_again() {
     let missing_parent = indexed::AppDatabase::create_new(path.join("child.redb"));
     assert!(matches!(missing_parent, Err(DatabaseErr::FileMissing)));
 
-    let database = indexed::AppDatabase::create_new(&path).unwrap();
-    let second = indexed::AppDatabase::create_new(&path);
+    let builder = indexed::AppDatabase::builder().cache_size(4096);
+    let database = builder.create_new(&path).unwrap();
+    let second = builder.create_new(&path);
     assert!(matches!(second, Err(DatabaseErr::FileExists)));
     // A read keeps the file open.
     let read = database.read().unwrap();
     drop(database);
-    let second = indexed::AppDatabase::open_or_create(&path);
+    let second = builder.open_or_create(&path);
     assert!(matches!(second, Err(DatabaseErr::AlreadyOpen)));
     assert_eq!(read.humans.len().unwrap(), 0);
     drop(read);
@@ -155,6 +156,7 @@ fn other_files_are_refused_and_stay_as_they_are() {
     database! { OtherDatabase<1> { visitors: Visitors<1> } }
     database! { AppDatabase<2> { humans: plain::Humans<1> } }
 
+    let builder = plain::AppDatabase::builder().cache_size(4096);
     let refused = |path: &Path| {
         let before = fs::read(path).unwrap();
         let errors = [
@@ -162,6 +164,8 @@ fn other_files_are_refused_and_stay_as_they_are() {
             plain::AppDatabase::open_or_create(path).map(drop),
             plain::AppDatabase::reconcile(path).map(drop),
             plain::AppDatabase::check_integrity(path),
+            builder.open_existing(path).map(drop),
+            builder.check_integrity(path),
         ]
         .map(Result::unwrap_err);
         assert!(fs::read(path).unwrap() == before);
@@ -287,15 +291,16 @@ fn reconcile_gives_a_file_the_declared_indexes() {
     assert_eq!(*keys, [1_u64, 2].map(|key| key.to_le_bytes().to_vec()));
     assert!(plain::AppDatabase::open_existing(&path).is_ok());
 
+    let builder = indexed::AppDatabase::builder().cache_size(0);
     let reconcile = |email: &str| {
-        let database = indexed::AppDatabase::reconcile(&path).unwrap();
+        let database = builder.reconcile(&path).unwrap();
         let humans = database.read().unwrap().humans;
         let second = humans.email().get_owned(email).unwrap();
         assert_eq!(second, Some((2, Human::new(7, email))));
         assert_eq!(humans.email().range(..).unwrap().count(), 2);
         assert_eq!(humans.created().get_owned(&7).unwrap().len(), 2);
     };
-    let check = || indexed::AppDatabase::check_integrity(&path);
+    let check = || builder.check_integrity(&path);
     assert!(matches!(check(), Err(DatabaseErr::IndexesChanged { .. })));
     let refused = indexed::AppDatabase::open_existing(&path);
     assert!(matches!(refused, Err(DatabaseErr::IndexesChanged { .. })));

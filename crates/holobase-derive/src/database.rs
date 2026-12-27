@@ -59,8 +59,7 @@ impl Database {
                 pub fn #function(
                     path: impl ::core::convert::AsRef<::std::path::Path>,
                 ) -> ::core::result::Result<Self, #logical::DatabaseErr> {
-                    #private::Database::#function(path, Self::ID, Self::TABLES)
-                        .map(|database| Self(#private::PrivateField::new(database)))
+                    Self::builder().#function(path)
                 }
             }
         });
@@ -102,6 +101,13 @@ impl Database {
                     &[#specs]
                 };
 
+                /// Returns a reusable builder with redb's default cache size.
+                pub fn builder() -> #logical::DatabaseBuilder<Self> {
+                    #private::Database::builder(Self::ID, Self::TABLES, |database| {
+                        Self(#private::PrivateField::new(database))
+                    })
+                }
+
                 #(#openers)*
 
                 /// Checks the file for damage and verifies the declared indexes against
@@ -109,7 +115,7 @@ impl Database {
                 pub fn check_integrity(
                     path: impl ::core::convert::AsRef<::std::path::Path>,
                 ) -> ::core::result::Result<(), #logical::DatabaseErr> {
-                    #private::Database::check_integrity(path, Self::ID, Self::TABLES)
+                    Self::builder().check_integrity(path)
                 }
 
                 /// Starts a read transaction. It sees the database as it is now, whatever is
