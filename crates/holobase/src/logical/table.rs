@@ -33,6 +33,19 @@ type RecordKey<T> = ValueBytes<<T as RecordTable>::Key, TableKeyIdentity<T>>;
 type RecordValue<T> = ValueBytes<<T as RecordTable>::Record, TableRecordIdentity<T>>;
 type ReadRecords<T> = ::redb::ReadOnlyTable<RecordKey<T>, RecordValue<T>>;
 
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a table declared by `record_table!`",
+    label = "expected a declared table and version"
+)]
+pub trait TableReference {
+    type Declared: RecordTable;
+}
+
+#[diagnostic::on_unimplemented(
+    message = "no table was declared for `{Self}`",
+    label = "this table version is not declared",
+    note = "use the table name and version from `record_table!` in `database!`"
+)]
 pub trait RecordTable: Sealed + Copy + 'static {
     /// The primary key.
     ///
@@ -46,6 +59,7 @@ pub trait RecordTable: Sealed + Copy + 'static {
     type Writer<'write>;
 
     const ID: RecordIdentifier<'static>;
+    const TABLE_SPEC: TableSpec;
     const KEY_SCHEMA_ID: &'static str;
     const RECORD_SCHEMA_ID: &'static str;
 

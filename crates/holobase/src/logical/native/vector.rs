@@ -41,6 +41,8 @@ where
     Self: ::rkyv::Archive<Archived = ::rkyv::vec::ArchivedVec<::rkyv::Archived<T>>>,
 {
     const SCHEMA: &'static Schema = &Schema::Sequence(T::SCHEMA);
+    const HAS_ZERO_WIDTH_SEQUENCE: bool =
+        matches!(T::FIXED_WIDTH, Some(0)) || T::HAS_ZERO_WIDTH_SEQUENCE;
     type Input = [T];
     type Owned = Vec<T::Owned>;
     type View<'a> = &'a [u8];

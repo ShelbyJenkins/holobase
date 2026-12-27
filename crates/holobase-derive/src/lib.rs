@@ -15,7 +15,7 @@ mod input;
 mod payload;
 mod record_table;
 
-use input::table_attributes;
+use input::{Version, reject_borrowed, table_attributes};
 use proc_macro::TokenStream;
 use proc_macro_crate::{FoundCrate, crate_name};
 use proc_macro2::TokenStream as TokenStream2;

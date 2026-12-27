@@ -386,12 +386,12 @@ impl Players {
                 0
             }
             Step::Read(ids) => {
-                let players = self.read().unwrap().players;
+                let players = &self.read().unwrap().players;
                 let player = |id| players.get(id).unwrap().unwrap().to_owned();
                 ids.iter().map(|id| player(id).sum()).sum()
             }
             Step::ReadGameType(ids) => {
-                let players = self.read().unwrap().players;
+                let players = &self.read().unwrap().players;
                 let game_type = |id| {
                     let player = players.get(id).unwrap().unwrap();
                     match player.view().game_type() {

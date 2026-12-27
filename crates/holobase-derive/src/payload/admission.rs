@@ -55,17 +55,19 @@ fn structure_check_tokens(member_types: &[Type], runtime: &TokenStream2) -> Toke
 fn collect_member_types(input: &DeriveInput) -> Result<Vec<Type>, Error> {
     let mut types = Vec::new();
 
-    let mut push_fields = |fields: &Fields| {
+    let mut push_fields = |fields: &Fields| -> Result<(), Error> {
         for field in fields {
+            reject_borrowed(&field.ty)?;
             types.push(field.ty.clone());
         }
+        Ok(())
     };
 
     match &input.data {
-        Data::Struct(data) => push_fields(&data.fields),
+        Data::Struct(data) => push_fields(&data.fields)?,
         Data::Enum(data) => {
             for variant in &data.variants {
-                push_fields(&variant.fields);
+                push_fields(&variant.fields)?;
             }
         }
         Data::Union(_) => {

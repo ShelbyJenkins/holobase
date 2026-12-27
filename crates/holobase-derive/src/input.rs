@@ -8,6 +8,27 @@ pub enum Mode {
     Newtype,
 }
 
+pub struct Version(pub syn::LitInt);
+
+impl syn::parse::Parse for Version {
+    fn parse(input: syn::parse::ParseStream<'_>) -> Result<Self, Error> {
+        let literal = input.parse::<syn::LitInt>()?;
+        if !matches!(literal.suffix(), "" | "u64") {
+            return Err(Error::new(
+                literal.span(),
+                "use an unsuffixed version or a `u64`",
+            ));
+        }
+        if literal.base10_parse::<core::num::NonZeroU64>().is_err() {
+            return Err(Error::new(
+                literal.span(),
+                "version must be a nonzero `u64`",
+            ));
+        }
+        Ok(Self(literal))
+    }
+}
+
 impl Mode {
     pub fn parse(args: TokenStream2) -> Result<Self, Error> {
         let parser = Punctuated::<syn::Meta, Token![,]>::parse_terminated;
@@ -160,6 +181,12 @@ pub fn validate_structural_shape(input: &DeriveInput) -> Result<(), Error> {
                     "an enum without variants has no value to store",
                 ));
             }
+            if let Some(variant) = data.variants.iter().nth(usize::from(u8::MAX) + 1) {
+                return Err(Error::new_spanned(
+                    &variant.ident,
+                    "holobase enums support at most 256 variants because the stored tag is one byte",
+                ));
+            }
             let hidden = hidden_names(data);
             if input.ident.unraw().to_string().starts_with("Archived") {
                 reject_hidden(&input.ident, &hidden, "rename it")?;
@@ -212,6 +239,22 @@ pub fn validate_newtype_shape(input: &DeriveInput) -> Result<(syn::Member, &Type
     validate_admitted_shape(input)?;
 
     Ok((member, &field.ty))
+}
+
+pub fn reject_borrowed(ty: &Type) -> Result<(), Error> {
+    match ty {
+        Type::Reference(_) => Err(Error::new_spanned(
+            ty,
+            "holobase cannot store a reference. Use an owned type such as `String` for `&str` \
+             or `Vec<T>` for `&[T]`",
+        )),
+        Type::Group(group) => reject_borrowed(&group.elem),
+        Type::Paren(paren) => reject_borrowed(&paren.elem),
+        Type::Array(array) => reject_borrowed(&array.elem),
+        Type::Tuple(tuple) => tuple.elems.iter().try_for_each(reject_borrowed),
+        // Generic arguments need not be stored, as in PhantomData<&'static str>.
+        _ => Ok(()),
+    }
 }
 
 fn validate_admitted_shape(input: &DeriveInput) -> Result<(), Error> {

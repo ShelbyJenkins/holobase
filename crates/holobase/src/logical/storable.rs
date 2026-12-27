@@ -33,7 +33,8 @@ use super::{__private::Damaged, *};
 /// validates when opening a column.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not implement `Storable`",
-    label = "this representation-bearing type must implement `Storable`"
+    label = "this representation-bearing type must implement `Storable`",
+    note = "for a table record, apply plain `#[holobase]` to the struct"
 )]
 pub trait Storable: crate::__private::RkyvAdmitted + Sealed + 'static {
     /// Caller-facing payload: what `insert`/`get` traffic in. Usually `Self`;
@@ -70,6 +71,10 @@ pub trait Storable: crate::__private::RkyvAdmitted + Sealed + 'static {
     /// whether its elements need length prefixes, so a type that reports a
     /// width must encode to exactly that many bytes.
     const FIXED_WIDTH: Option<usize> = None;
+
+    // Only root codecs recurse here. Structural records archive their fields together.
+    #[doc(hidden)]
+    const HAS_ZERO_WIDTH_SEQUENCE: bool = false;
 
     /// Borrows a stored value as the payload [`bytes`](Self::bytes) accepts.
     ///

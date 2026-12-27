@@ -52,7 +52,7 @@ pub use table::{
 #[doc(hidden)]
 pub mod __private {
     pub use super::{
-        database::{Database, DatabaseId, ReadTransaction, WriteTransaction},
+        database::{Database, DatabaseId, ReadSnapshot, ReadTransaction, WriteTransaction},
         rkyv::{
             Damaged, RkyvAdmitted, StoredPart, assert_archived_size_sum, assert_storable,
             cmp_field_at, cmp_key_field_at, to_bytes,
@@ -60,7 +60,7 @@ pub mod __private {
         sealed::{PrivateField, Sealed},
         table::{
             Index, IndexSchemaIdentity, IndexSpec, IndexWriter, IndexedRecordTable, MultimapIndex,
-            ReaderInWrite, RecordTable, TableSpec, UnindexedRecordTable,
+            ReaderInWrite, RecordTable, TableReference, TableSpec, UnindexedRecordTable,
         },
     };
     pub use crate::identity::{Ident, IdentErr};

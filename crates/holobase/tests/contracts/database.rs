@@ -294,7 +294,7 @@ fn reconcile_gives_a_file_the_declared_indexes() {
     let builder = indexed::AppDatabase::builder().cache_size(0);
     let reconcile = |email: &str| {
         let database = builder.reconcile(&path).unwrap();
-        let humans = database.read().unwrap().humans;
+        let humans = &database.read().unwrap().humans;
         let second = humans.email().get_owned(email).unwrap();
         assert_eq!(second, Some((2, Human::new(7, email))));
         assert_eq!(humans.email().range(..).unwrap().count(), 2);
@@ -414,12 +414,13 @@ fn damage_panics_and_never_stores_half_a_write() {
 
     damage(&path, b"damaged@x", 0xFF);
     let database = nonzero_key::AppDatabase::open_existing(&path).unwrap();
-    let humans = database.read().unwrap().humans;
+    let read = database.read().unwrap();
+    let humans = &read.humans;
     assert!(panics(|| humans.get(&first).unwrap().unwrap().to_owned()));
     database
         .write(|tx| tx.humans.insert(&second, &Human::new(2, "b@x")))
         .unwrap();
-    drop((humans, database));
+    drop((read, database));
 
     // A key that is zero cannot be compared.
     damage(&path, &second.get().to_le_bytes(), 0);
@@ -448,8 +449,8 @@ fn only_the_field_that_is_read_is_checked() {
 
     damage(&path, b"damaged@x", 0xFF);
     let database = created_first::AppDatabase::open_existing(&path).unwrap();
-    let humans = database.read().unwrap().humans;
-    let human = humans.get(&1).unwrap().unwrap();
+    let read = database.read().unwrap();
+    let human = read.humans.get(&1).unwrap().unwrap();
     assert_eq!(human.view().created(), 1);
     assert!(panics(|| human.view().email()));
     assert!(panics(|| human.to_owned()));

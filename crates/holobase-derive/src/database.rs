@@ -7,7 +7,7 @@
 use super::*;
 use proc_macro2::Span;
 use syn::{
-    Attribute, LitInt, Visibility,
+    Attribute, Visibility,
     parse::{Parse, ParseStream},
 };
 
@@ -15,7 +15,7 @@ pub struct Database {
     docs: Vec<Attribute>,
     vis: Visibility,
     name: Ident,
-    version: LitInt,
+    version: Version,
     tables: Punctuated<DatabaseTable, Token![,]>,
 }
 
@@ -40,7 +40,7 @@ impl Database {
             docs,
             vis,
             name,
-            version,
+            version: Version(version),
             tables,
         } = self;
         let runtime = resolve_runtime_path()?;
@@ -48,6 +48,7 @@ impl Database {
         let logical = quote!(#runtime::logical);
         let private = quote!(#runtime::__private);
         let read = format_ident!("{name}Read");
+        let read_tables = format_ident!("__Holobase{name}ReadTables");
         let read_doc = format!("`{name}` in a read transaction, with a field for each table.");
         let write = format_ident!("{name}Write");
         let write_doc = format!("`{name}` in a write transaction, with a field for each table.");
@@ -71,12 +72,17 @@ impl Database {
         let mut reader_values = TokenStream2::new();
         let mut writers = TokenStream2::new();
         let mut writer_values = TokenStream2::new();
-        for DatabaseTable { docs, field, table } in tables {
+        for entry in tables {
+            let DatabaseTable { docs, field, table } = entry;
             // The compiler's errors point to the table.
             let span = Span::call_site().located_at(table.span());
-            let record_table = quote_spanned!(span=> <#table as #private::RecordTable>);
+            // Resolve accessors through the declaration so a wrong version fails only in TABLES.
+            let record_table = quote_spanned!(span=>
+                <<#table as #private::TableReference>::Declared as #private::RecordTable>
+            );
 
-            specs.extend(quote_spanned!(span=> <#table>::SPEC,));
+            let checked = entry.checked_table();
+            specs.extend(quote_spanned!(span=> <#checked as #private::RecordTable>::TABLE_SPEC,));
             readers.extend(quote_spanned!(span=> #(#docs)* pub #field: #record_table::Reader,));
             reader_values.extend(quote_spanned! {span=>
                 #field: <#record_table::Reader>::new(&transaction),
@@ -95,11 +101,7 @@ impl Database {
 
             impl #name {
                 const ID: #private::DatabaseId = #private::DatabaseId::new(#stored_name, #version);
-                const TABLES: &'static [#private::TableSpec; #table_count] = {
-                    use #private::{IndexedRecordTable as _, UnindexedRecordTable as _};
-
-                    &[#specs]
-                };
+                const TABLES: &'static [#private::TableSpec; #table_count] = &[#specs];
 
                 /// Returns a reusable builder with redb's default cache size.
                 pub fn builder() -> #logical::DatabaseBuilder<Self> {
@@ -123,7 +125,7 @@ impl Database {
                 pub fn read(&self) -> ::core::result::Result<#read, #logical::DatabaseErr> {
                     let transaction = #private::PrivateField::get(&self.0).read()?;
 
-                    ::core::result::Result::Ok(#read { #reader_values })
+                    ::core::result::Result::Ok(#read(#private::ReadSnapshot::new(transaction)))
                 }
 
                 /// Commits the changes if `change` succeeds and drops them if it fails.
@@ -146,9 +148,29 @@ impl Database {
             }
 
             #[doc = #read_doc]
-            #vis struct #read {
-                #readers
-            }
+            #vis struct #read(#private::ReadSnapshot<<Self as ::core::ops::Deref>::Target>);
+
+            // Keep the field list out of the caller's namespace. Only lend the readers
+            // so a table from another snapshot cannot be swapped in.
+            const _: () = {
+                #vis struct #read_tables {
+                    #readers
+                }
+
+                impl ::core::convert::From<#private::ReadTransaction> for #read_tables {
+                    fn from(transaction: #private::ReadTransaction) -> Self {
+                        Self { #reader_values }
+                    }
+                }
+
+                impl ::core::ops::Deref for #read {
+                    type Target = #read_tables;
+
+                    fn deref(&self) -> &Self::Target {
+                        self.0.tables()
+                    }
+                }
+            };
 
             #[doc = #write_doc]
             #vis struct #write<'write> {
@@ -184,7 +206,17 @@ impl Parse for Database {
         if list.is_empty() {
             return Err(list.error("expected a table, such as `humans: Humans<1>`"));
         }
-        let tables = Punctuated::parse_terminated(&list)?;
+        let tables = Punctuated::<DatabaseTable, Token![,]>::parse_terminated(&list)?;
+        let mut fields = std::collections::HashSet::new();
+        for table in &tables {
+            let field = table.field.unraw();
+            if !fields.insert(field.clone()) {
+                return Err(Error::new(
+                    field.span(),
+                    format!("database field `{field}` is already declared"),
+                ));
+            }
+        }
 
         Ok(Self {
             docs,
@@ -200,6 +232,48 @@ struct DatabaseTable {
     docs: Vec<Attribute>,
     field: Ident,
     table: Type,
+}
+
+impl DatabaseTable {
+    // Check the version once in TABLES. A type alias can take a wider integer,
+    // so let Rust infer the parameter type before checking for truncation.
+    fn checked_table(&self) -> Type {
+        let mut table = self.table.clone();
+        loop {
+            table = match table {
+                Type::Group(group) => *group.elem,
+                Type::Paren(paren) => *paren.elem,
+                _ => break,
+            };
+        }
+        if let Type::Path(path) = &mut table
+            && let Some(segment) = path.path.segments.last_mut()
+            && let syn::PathArguments::AngleBracketed(args) = &mut segment.arguments
+            && args.args.len() == 1
+            && let syn::GenericArgument::Const(arg) = &mut args.args[0]
+        {
+            let mut tokens = arg.to_token_stream();
+            while let Ok(group) = syn::parse2::<proc_macro2::Group>(tokens.clone()) {
+                tokens = group.stream();
+            }
+            if let Ok(literal) = syn::parse2::<syn::LitInt>(tokens)
+                && let Ok(value) = literal.base10_parse::<u128>()
+                && value > u128::from(u64::MAX)
+            {
+                let span = Span::call_site().located_at(literal.span());
+                let widened = quote!(__holobase_version as ::core::primitive::u128);
+                *arg = syn::Expr::Verbatim(quote_spanned! {span=> {
+                    let __holobase_version = #literal;
+                    ::core::assert!(
+                        __holobase_version > 0 && #widened == #value,
+                        "table version overflow"
+                    );
+                    __holobase_version
+                }});
+            }
+        }
+        table
+    }
 }
 
 impl Parse for DatabaseTable {

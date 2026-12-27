@@ -73,7 +73,7 @@ impl Store for Holobase {
 
     fn add_index(dir: &Path, team: u64) -> u64 {
         let app = indexed::App::reconcile(dir.join(Self::FILE)).unwrap();
-        let users = app.read().unwrap().plain_users;
+        let users = &app.read().unwrap().plain_users;
 
         users
             .team()
@@ -143,14 +143,14 @@ impl Store for Holobase {
     }
 
     fn users(&self, ids: &[u64]) -> u64 {
-        let users = self.read().users;
+        let users = &self.read().users;
         let user = |id| users.get(id).unwrap().unwrap().to_owned();
 
         ids.iter().map(|id| user(id).sum()).sum()
     }
 
     fn scores(&self, ids: &[u64]) -> u64 {
-        let users = self.read().users;
+        let users = &self.read().users;
         let score = |id| users.get(id).unwrap().unwrap().view().score();
 
         ids.iter().map(score).sum()
@@ -163,14 +163,14 @@ impl Store for Holobase {
     }
 
     fn users_by_email(&self, emails: &[&str]) -> u64 {
-        let users = self.read().users;
+        let users = &self.read().users;
         let user = |email| users.email().get_owned(email).unwrap().unwrap().1;
 
         emails.iter().map(|email| user(email).sum()).sum()
     }
 
     fn team_scores(&self, teams: &[u64]) -> u64 {
-        let users = self.read().users;
+        let users = &self.read().users;
 
         teams
             .iter()
@@ -180,7 +180,7 @@ impl Store for Holobase {
     }
 
     fn newest_users(&self, times: usize) -> u64 {
-        let users = self.read().users;
+        let users = &self.read().users;
         let newest = || users.created().range(..).unwrap().rev().take(20);
 
         (0..times)
@@ -190,7 +190,7 @@ impl Store for Holobase {
     }
 
     fn newest_messages(&self, channels: &[u64]) -> u64 {
-        let messages = self.read().messages;
+        let messages = &self.read().messages;
         let newest = |channel| {
             let numbers = (channel, 0)..=(channel, u64::MAX);
             messages.range(numbers).unwrap().rev().take(50)
@@ -212,14 +212,14 @@ impl Store for Holobase {
     }
 
     fn score_sum(&self) -> u64 {
-        let users = self.read().users;
+        let users = &self.read().users;
         let all = users.range(..).unwrap();
 
         all.map(|user| user.unwrap().1.view().score()).sum()
     }
 
     fn scan_users(&self) -> u64 {
-        let users = self.read().users;
+        let users = &self.read().users;
         let all = users.range(..).unwrap();
 
         all.map(|user| {
@@ -232,7 +232,7 @@ impl Store for Holobase {
     }
 
     fn scan_objects(&self, mut visit: impl FnMut(Hash, u64, u64)) {
-        let objects = self.read().objects;
+        let objects = &self.read().objects;
         for row in objects.range(..).unwrap() {
             let (hash, object) = row.unwrap();
             let object = object.view();
@@ -241,7 +241,7 @@ impl Store for Holobase {
     }
 
     fn hash_users(&self) -> u64 {
-        let users = self.read().users;
+        let users = &self.read().users;
         let mut hasher = DefaultHasher::new();
         for row in users.range(..).unwrap() {
             let (id, user) = row.unwrap();

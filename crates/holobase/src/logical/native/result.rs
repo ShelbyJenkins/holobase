@@ -50,6 +50,7 @@ where
         ok: T::SCHEMA,
         err: E::SCHEMA,
     };
+    const HAS_ZERO_WIDTH_SEQUENCE: bool = T::HAS_ZERO_WIDTH_SEQUENCE || E::HAS_ZERO_WIDTH_SEQUENCE;
     type Input = Self;
     type Owned = Result<T::Owned, E::Owned>;
     type View<'a> = &'a [u8];

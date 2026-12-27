@@ -110,6 +110,7 @@ fn expand_newtype(input: &DeriveInput, runtime: &TokenStream2) -> Result<TokenSt
 
         impl #runtime::logical::Storable for #name {
             const SCHEMA: &'static #runtime::__private::Schema = #storable::SCHEMA;
+            const HAS_ZERO_WIDTH_SEQUENCE: bool = #storable::HAS_ZERO_WIDTH_SEQUENCE;
             const FIXED_WIDTH: ::core::option::Option<usize> = #storable::FIXED_WIDTH;
             type Input = #name;
             type Owned = #name;

@@ -45,6 +45,7 @@ macro_rules! native_tuple {
                 >,
             {
                 const SCHEMA: &'static Schema = &Schema::Tuple(&[$($element::SCHEMA),+]);
+                const HAS_ZERO_WIDTH_SEQUENCE: bool = false $(|| $element::HAS_ZERO_WIDTH_SEQUENCE)+;
                 const FIXED_WIDTH: Option<usize> = {
                     let mut total = Some(0);
                     $(
