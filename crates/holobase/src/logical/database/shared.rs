@@ -4,8 +4,8 @@
 //! A read-only guard excludes catalog changes while redb admits a shared writer.
 
 use super::*;
-use ::redb::TransactionError;
-use std::{fs::File, io};
+use ::redb::{ReadOnlyDatabase, TransactionError};
+use std::{fs::File, io, thread, time::Duration};
 
 /// A failure to open an existing database for shared access.
 #[derive(Debug, thiserror::Error)]
@@ -71,8 +71,8 @@ impl<D> DatabaseBuilder<D> {
 
         // Validate before redb can write even a recovery header. Keep the guard
         // open across both checks, but let each snapshot end with its check.
-        let guard = builder
-            .open_read_only_with_backend(FileBackend::new(file.reader))
+        let guard = self
+            .open_shared_reader(file.reader, &builder)
             .map_err(SharedOpenErr::database)?;
         self.checked_read(&guard)?;
 
@@ -87,6 +87,31 @@ impl<D> DatabaseBuilder<D> {
         Ok((self.wrap)(Database {
             database: Arc::new(database),
         }))
+    }
+
+    fn open_shared_reader(
+        &self,
+        file: File,
+        builder: &::redb::Builder,
+    ) -> Result<ReadOnlyDatabase, DatabaseError> {
+        loop {
+            for _ in 0..3 {
+                let backend = FileBackend::new(file.try_clone()?);
+                match builder.open_read_only_with_backend(backend) {
+                    Err(DatabaseError::RepairAborted) => thread::sleep(Duration::from_millis(5)),
+                    opened => return opened,
+                }
+            }
+
+            // redb also reports RepairAborted while a live writer is still opening.
+            // Confirm recovery with a read-only open that excludes shared writers.
+            let exclusive = self.redb_builder(ConcurrencyMode::ExclusiveWriter);
+            match OpeningFile::open_read_only(file.try_clone()?, &exclusive) {
+                Ok(probe) => probe.close()?,
+                Err(DatabaseError::DatabaseAlreadyOpen) => {}
+                Err(error) => return Err(error),
+            }
+        }
     }
 
     fn checked_read(
@@ -115,9 +140,10 @@ impl ReadTransaction {
         builder: &DatabaseBuilder<D>,
         path: &Path,
     ) -> Result<Self, SharedOpenErr> {
+        let file = File::open(path).map_err(|error| SharedOpenErr::database(error.into()))?;
+        let shared = builder.redb_builder(ConcurrencyMode::MultiWriter);
         let database = builder
-            .redb_builder(ConcurrencyMode::MultiWriter)
-            .open_read_only(path)
+            .open_shared_reader(file, &shared)
             .map_err(SharedOpenErr::database)?;
         let transaction = builder.checked_read(&database)?;
         Ok(Self {

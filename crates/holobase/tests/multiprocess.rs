@@ -12,6 +12,7 @@ use std::{
     io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{self, Child, ChildStdout, Command, Stdio},
+    sync::Barrier,
     thread,
     time::Duration,
 };
@@ -81,6 +82,108 @@ impl AppRead {
             Some((0, counter))
         );
     }
+}
+
+#[test]
+fn opening_and_closing_never_needs_recovery() {
+    let file = Fixture::new();
+    let start = Barrier::new(3);
+    thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                start.wait();
+                for _ in 0..100 {
+                    drop(App::shared(&file.path));
+                }
+            });
+        }
+        start.wait();
+        for _ in 0..200 {
+            App::read_existing(&file.path).unwrap().check_counter(0);
+        }
+    });
+    App::check_integrity(&file.path).unwrap();
+}
+
+#[test]
+fn open_waits_for_writer_handoff() {
+    use std::{
+        cell::Cell,
+        sync::mpsc::{self, RecvTimeoutError},
+    };
+
+    let file = Fixture::new();
+    let previous = App::shared(&file.path);
+    previous.increment();
+
+    thread::scope(|scope| {
+        let timeout = Duration::from_secs(10);
+        let (opening, waiting) = mpsc::channel();
+        let (resume, paused) = mpsc::channel();
+        let path = &file.path;
+        // redb holds the writer lock during the repair callback, before the new writer is ready.
+        let next = scope.spawn(move || {
+            let first = Cell::new(true);
+            let mut builder = redb::Database::builder();
+            builder
+                .set_concurrency_mode(redb::ConcurrencyMode::MultiWriter)
+                .set_check_integrity_on_open(true)
+                .set_repair_callback(move |_| {
+                    if first.replace(false) {
+                        opening.send(()).unwrap();
+                        paused.recv_timeout(timeout).unwrap();
+                    }
+                });
+            builder.open(path).unwrap()
+        });
+        waiting
+            .recv_timeout(timeout)
+            .expect("writer did not reach the opening pause");
+        drop(previous);
+
+        let (started, ready) = mpsc::channel();
+        let (done, result) = mpsc::channel();
+        for write in [false, true] {
+            let started = started.clone();
+            let done = done.clone();
+            scope.spawn(move || {
+                started.send(()).unwrap();
+                let opened = if write {
+                    App::builder()
+                        .open_shared_existing(path)
+                        .map(|db| db.read().unwrap())
+                } else {
+                    App::read_existing(path)
+                };
+                if let Ok(snapshot) = &opened {
+                    snapshot.check_counter(1);
+                }
+                done.send(opened.map(drop)).unwrap();
+            });
+        }
+        drop((started, done));
+        for _ in 0..2 {
+            ready
+                .recv_timeout(timeout)
+                .expect("reader thread did not start");
+        }
+        let before_resume = result.recv_timeout(Duration::from_millis(125));
+        resume.send(()).unwrap();
+        let next = next.join().unwrap();
+        let completed = match before_resume {
+            Ok(opened) => {
+                opened.unwrap();
+                1
+            }
+            Err(RecvTimeoutError::Timeout) => 0,
+            Err(error) => panic!("{error}"),
+        };
+        for _ in completed..2 {
+            result.recv_timeout(timeout).unwrap().unwrap();
+        }
+        drop(next);
+    });
+    App::check_integrity(&file.path).unwrap();
 }
 
 #[test]
@@ -290,6 +393,7 @@ fn killed_writer() {
         let survivor = keep_open.then(|| App::shared(&file.path));
         let mut peer = Peer::spawn("killed_writer", &file.path);
         peer.expect("uncommitted");
+        let snapshot = App::read_existing(&file.path).unwrap();
         peer.kill();
 
         if let Some(db) = survivor {
@@ -305,6 +409,8 @@ fn killed_writer() {
             }
             assert!(before == fs::read(&file.path).unwrap());
         }
+        snapshot.check_counter(1);
+        drop(snapshot);
         let db = App::open_existing(&file.path).unwrap();
         let read = db.read().unwrap();
         read.check_counter(if keep_open { 2 } else { 1 });

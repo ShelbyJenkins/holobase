@@ -47,10 +47,10 @@ impl OpeningFile {
     }
 
     pub fn open_read_only(
-        path: &Path,
+        file: File,
         builder: &Builder,
     ) -> Result<ReadOnlyDatabase, DatabaseError> {
-        let opening = Self::new(File::open(path)?);
+        let opening = Self::new(file);
         // Read-only checks need the same locking policy but have no writes to buffer.
         opening.accept()?;
         builder.open_read_only_with_backend(opening)

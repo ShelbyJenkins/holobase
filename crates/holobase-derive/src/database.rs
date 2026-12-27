@@ -124,6 +124,7 @@ impl Database {
                 ///
                 /// Shared writers can keep committing. Exclusive writer opens fail
                 /// while the snapshot is held. Call again to see later commits.
+                /// Opening can wait for a shared writer to finish opening, with no timeout.
                 ///
                 /// Requires a local filesystem with byte-range locks. This never creates,
                 /// repairs or reconciles the database.

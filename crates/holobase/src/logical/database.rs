@@ -434,7 +434,10 @@ impl<D> DatabaseBuilder<D> {
         let mut checked = self.redb_builder(ConcurrencyMode::ExclusiveWriter);
         checked.set_check_integrity_on_open(true);
         catch_unwind(AssertUnwindSafe(|| {
-            match OpeningFile::open_read_only(path, &checked) {
+            let opened = std::fs::File::open(path)
+                .map_err(DatabaseError::from)
+                .and_then(|file| OpeningFile::open_read_only(file, &checked));
+            match opened {
                 // A crash left it open, and only an opening for writing can repair that.
                 Err(DatabaseError::RepairAborted) => {
                     let (database, Catalog::Existing(stored)) =
