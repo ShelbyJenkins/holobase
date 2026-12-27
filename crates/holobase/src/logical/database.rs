@@ -462,6 +462,19 @@ pub trait Transaction: Sealed + Clone {
     ) -> Result<Self::MultimapTable<K, V>, TableError>;
 }
 
+// Keep the readers private here, even to the module that declared the database.
+pub struct ReadSnapshot<Tables>(Tables);
+
+impl<Tables: From<ReadTransaction>> ReadSnapshot<Tables> {
+    pub fn new(transaction: ReadTransaction) -> Self {
+        Self(Tables::from(transaction))
+    }
+
+    pub fn tables(&self) -> &Tables {
+        &self.0
+    }
+}
+
 /// A database as it was when the transaction started.
 #[derive(Clone)]
 pub struct ReadTransaction {

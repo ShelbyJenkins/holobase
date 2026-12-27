@@ -243,7 +243,7 @@ fn all_key_fields_participate_in_inserts_and_replacements() {
     });
     assert!(matches!(refused, Ok(Err(TableErr::KeyExists))));
 
-    let places = database.read().unwrap().places;
+    let places = &database.read().unwrap().places;
     assert_eq!(places.len().unwrap(), 2);
     assert_eq!(places.get(&first).unwrap().unwrap().to_owned(), first);
     assert_eq!(places.get(&other).unwrap().unwrap().to_owned(), other);

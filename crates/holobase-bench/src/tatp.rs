@@ -355,7 +355,7 @@ impl Tatp {
     fn run_one(&self, transaction: &Transaction) -> u64 {
         match transaction {
             Transaction::GetSubscriberData { s_id } => {
-                let subscribers = self.read().unwrap().subscribers;
+                let subscribers = &self.read().unwrap().subscribers;
                 let subscriber = subscribers.get(s_id).unwrap().unwrap();
                 subscriber.to_owned().sum()
             }
@@ -385,7 +385,7 @@ impl Tatp {
                     .sum()
             }
             Transaction::GetAccessData { s_id, ai_type } => {
-                let access_infos = self.read().unwrap().access_infos;
+                let access_infos = &self.read().unwrap().access_infos;
                 let access_info = access_infos.get(&(*s_id, *ai_type)).unwrap();
                 access_info.map_or(0, |found| found.to_owned().sum())
             }

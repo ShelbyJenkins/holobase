@@ -15,6 +15,7 @@ const FAIL_CASES: &[(&str, usize)] = &[
     ("fail_table_keys", 4),
     ("fail_table_twice", 1),
     ("fail_declarations", 5),
+    ("fail_read_snapshot", 2),
 ];
 
 #[test]
@@ -46,6 +47,10 @@ fn holobase_attribute_compile_fail_ui() {
             ] {
                 assert!(stderr.contains(message), "missing `{message}` in {stderr}");
             }
+        }
+        if case == "fail_read_snapshot" {
+            assert!(stderr.contains("error[E0594]"), "{stderr}");
+            assert!(stderr.contains("error[E0507]"), "{stderr}");
         }
     }
 }

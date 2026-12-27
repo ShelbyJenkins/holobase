@@ -48,6 +48,7 @@ impl Database {
         let logical = quote!(#runtime::logical);
         let private = quote!(#runtime::__private);
         let read = format_ident!("{name}Read");
+        let read_tables = format_ident!("__Holobase{name}ReadTables");
         let read_doc = format!("`{name}` in a read transaction, with a field for each table.");
         let write = format_ident!("{name}Write");
         let write_doc = format!("`{name}` in a write transaction, with a field for each table.");
@@ -124,7 +125,7 @@ impl Database {
                 pub fn read(&self) -> ::core::result::Result<#read, #logical::DatabaseErr> {
                     let transaction = #private::PrivateField::get(&self.0).read()?;
 
-                    ::core::result::Result::Ok(#read { #reader_values })
+                    ::core::result::Result::Ok(#read(#private::ReadSnapshot::new(transaction)))
                 }
 
                 /// Commits the changes if `change` succeeds and drops them if it fails.
@@ -147,9 +148,29 @@ impl Database {
             }
 
             #[doc = #read_doc]
-            #vis struct #read {
-                #readers
-            }
+            #vis struct #read(#private::ReadSnapshot<<Self as ::core::ops::Deref>::Target>);
+
+            // Keep the field list out of the caller's namespace. Only lend the readers
+            // so a table from another snapshot cannot be swapped in.
+            const _: () = {
+                #vis struct #read_tables {
+                    #readers
+                }
+
+                impl ::core::convert::From<#private::ReadTransaction> for #read_tables {
+                    fn from(transaction: #private::ReadTransaction) -> Self {
+                        Self { #reader_values }
+                    }
+                }
+
+                impl ::core::ops::Deref for #read {
+                    type Target = #read_tables;
+
+                    fn deref(&self) -> &Self::Target {
+                        self.0.tables()
+                    }
+                }
+            };
 
             #[doc = #write_doc]
             #vis struct #write<'write> {
