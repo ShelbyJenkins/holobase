@@ -48,8 +48,10 @@ impl Database {
         let logical = quote!(#runtime::logical);
         let private = quote!(#runtime::__private);
         let read = format_ident!("{name}Read");
-        let read_tables = format_ident!("__Holobase{name}ReadTables");
-        let read_doc = format!("`{name}` in a read transaction, with a field for each table.");
+        let read_tables = format_ident!("__Holobase{}ReadTables", name);
+        let read_doc = format!(
+            "`{name}` in a read transaction, with a field for each table, as in [`{stored_name}Write`]."
+        );
         let write = format_ident!("{name}Write");
         let write_doc = format!("`{name}` in a write transaction, with a field for each table.");
 

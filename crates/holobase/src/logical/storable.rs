@@ -34,7 +34,7 @@ use super::{__private::Damaged, *};
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not implement `Storable`",
     label = "this representation-bearing type must implement `Storable`",
-    note = "for a table record, apply plain `#[holobase]` to the struct"
+    note = "a struct or an enum of your own needs `#[holobase]`"
 )]
 pub trait Storable: crate::__private::RkyvAdmitted + Sealed + 'static {
     /// Caller-facing payload: what `insert`/`get` traffic in. Usually `Self`;
