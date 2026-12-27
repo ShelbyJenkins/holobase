@@ -277,7 +277,7 @@ impl Zipfian {
 record_table!(String, Record, pub UserTable, 1);
 
 database! {
-    pub Ycsb {
+    pub Ycsb<1> {
         usertable: UserTable<1>,
     }
 }

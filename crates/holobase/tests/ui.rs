@@ -11,7 +11,7 @@ const FAIL_CASES: &[(&str, usize)] = &[
     ("fail_clean_item", 1),
     ("fail_unsupported_item", 1),
     ("fail_newtype_shapes", 8),
-    ("fail_table_syntax", 9),
+    ("fail_table_syntax", 11),
     ("fail_table_twice", 1),
 ];
 

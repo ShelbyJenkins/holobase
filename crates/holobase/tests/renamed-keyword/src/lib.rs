@@ -14,7 +14,7 @@ pub enum r#Tag {
 record_table!(u64, Record, pub Records, 1, indexes(unique id));
 
 database! {
-    pub AppDatabase {
+    pub AppDatabase<1> {
         records: Records<1>,
     }
 }

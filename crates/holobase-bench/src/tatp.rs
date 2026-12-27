@@ -330,7 +330,7 @@ record_table!((u32, u8), SpecialFacility, pub SpecialFacilities, 1);
 record_table!((u32, u8, u8), CallForwarding, pub CallForwardings, 1);
 
 database! {
-    pub Tatp {
+    pub Tatp<1> {
         subscribers: Subscribers<1>,
         access_infos: AccessInfos<1>,
         special_facilities: SpecialFacilities<1>,

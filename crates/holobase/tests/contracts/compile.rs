@@ -31,7 +31,7 @@ record_table!(u64, Parent, E, 1);
 
 database! {
     /// A comment on a database, whose tables have the names of type parameters.
-    CommentedDatabase {
+    CommentedDatabase<1> {
         /// A comment on its table.
         r: R<1>,
         e: E<1>,

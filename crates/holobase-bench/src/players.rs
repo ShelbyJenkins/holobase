@@ -360,7 +360,7 @@ impl Player {
 record_table!(u64, Player, pub PlayerTable, 1);
 
 database! {
-    pub Players {
+    pub Players<1> {
         players: PlayerTable<1>,
     }
 }

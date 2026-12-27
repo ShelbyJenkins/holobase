@@ -52,7 +52,7 @@ impl Human {
 record_table!(String, Human, pub Humans, 1, indexes(unique email, many created, unique badge));
 
 database! {
-    pub AppDatabase {
+    pub AppDatabase<1> {
         humans: Humans<1>,
         places: Places<1>,
     }

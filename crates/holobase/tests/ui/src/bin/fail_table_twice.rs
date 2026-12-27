@@ -8,7 +8,7 @@ struct Record {
 record_table!(u64, Record, Records, 1);
 
 database! {
-    AppDatabase {
+    AppDatabase<1> {
         records: Records<1>,
         others: Records<1>,
     }

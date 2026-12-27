@@ -16,7 +16,7 @@ record_table!((u64, u64), Message, pub Messages, 1);
 record_table!([u8; 32], Object, pub Objects, 1);
 
 database! {
-    pub App {
+    pub App<1> {
         users: Users<1>,
         plain_users: PlainUsers<1>,
         messages: Messages<1>,
@@ -31,7 +31,7 @@ mod indexed {
     record_table!(u64, User, pub PlainUsers, 1, indexes(many team));
 
     database! {
-        pub App {
+        pub App<1> {
             plain_users: PlainUsers<1>,
         }
     }
