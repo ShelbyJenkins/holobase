@@ -319,7 +319,7 @@ impl Database {
             .map_err(|error| DatabaseErr::backend("read", error))?;
 
         Ok(ReadTransaction {
-            transaction: Arc::new((transaction, Arc::clone(&self.database))),
+            transaction: Arc::new((transaction, Some(Arc::clone(&self.database)))),
         })
     }
 
@@ -384,6 +384,9 @@ enum Catalog {
 }
 
 /// Opens a database with the identity and tables declared by `database!`.
+///
+/// Exclusive opens fail if the filesystem supports neither byte-range locks
+/// nor whole-file locks.
 #[must_use]
 pub struct DatabaseBuilder<D> {
     id: DatabaseId,
@@ -402,6 +405,10 @@ impl<D> DatabaseBuilder<D> {
     }
 
     /// Creates the database in a new file.
+    ///
+    /// Failed initialization can leave a file behind. A retry then returns
+    /// [`DatabaseErr::FileExists`]. Use [`Self::open_or_create`] to finish an
+    /// interrupted creation once locking is available.
     pub fn create_new(&self, path: impl AsRef<Path>) -> Result<D, DatabaseErr> {
         self.open(path.as_ref(), OpenMode::New)
     }
@@ -507,8 +514,9 @@ impl<Tables: From<ReadTransaction>> ReadSnapshot<Tables> {
 /// A database as it was when the transaction started.
 #[derive(Clone)]
 pub struct ReadTransaction {
-    // With the database, because closing it would end the read.
-    transaction: Arc<(::redb::ReadTransaction, Arc<::redb::Database>)>,
+    // Dropping a writable database closes its reads. A read-only transaction
+    // keeps the file open on its own.
+    transaction: Arc<(::redb::ReadTransaction, Option<Arc<::redb::Database>>)>,
 }
 
 impl Sealed for ReadTransaction {}

@@ -22,7 +22,12 @@ pub struct Database {
 impl Database {
     /// The functions that open a database and what they do.
     const OPENERS: [(&str, &str); 4] = [
-        ("create_new", "Creates the database in a new file."),
+        (
+            "create_new",
+            "Creates the database in a new file.\n\n\
+             Failed initialization can leave a file behind. A retry then returns `FileExists`. \
+             Use `open_or_create` to finish an interrupted creation once locking is available.",
+        ),
         ("open_existing", "Opens the database in an existing file."),
         (
             "open_or_create",
@@ -114,6 +119,23 @@ impl Database {
 
                 #(#openers)*
 
+                /// Opens an existing database read-only and returns the snapshot used to
+                /// validate its schema. All declared tables and indexes must already exist.
+                ///
+                /// Shared writers can keep committing. Exclusive writer opens fail
+                /// while the snapshot is held. Call again to see later commits.
+                ///
+                /// Requires a local filesystem with byte-range locks. This never creates,
+                /// repairs or reconciles the database.
+                pub fn read_existing(
+                    path: impl ::core::convert::AsRef<::std::path::Path>,
+                ) -> ::core::result::Result<#read, #logical::SharedOpenErr> {
+                    let transaction = #private::ReadTransaction::read_existing(
+                        &Self::builder(), path.as_ref(),
+                    )?;
+                    ::core::result::Result::Ok(#read(#private::ReadSnapshot::new(transaction)))
+                }
+
                 /// Checks the file for damage and verifies the declared indexes against
                 /// their records. Opening a file skips this scan.
                 pub fn check_integrity(
@@ -132,8 +154,9 @@ impl Database {
 
                 /// Commits the changes if `change` succeeds and drops them if it fails.
                 ///
-                /// Only one write runs at a time, so a second one started inside `change`
-                /// would wait forever.
+                /// Use the supplied transaction inside `change`. Calling `write` or
+                /// `open_shared_existing` for the same file can deadlock, even if
+                /// you use another handle.
                 pub fn write<R, E: ::core::convert::From<#logical::TableErr>>(
                     &self,
                     change: impl ::core::ops::FnOnce(

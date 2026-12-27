@@ -147,16 +147,76 @@ fn a_new_file_has_every_table_and_opens_again() {
     #[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
     {
         let before = fs::read(&path).unwrap();
-        assert!(matches!(
-            AppDatabase::builder().open_shared_existing(&path),
-            Err(SharedOpenErr::TableMissing { table: "Humans:2" })
-        ));
+        for result in [
+            AppDatabase::read_existing(&path).map(drop),
+            AppDatabase::builder().open_shared_existing(&path).map(drop),
+        ] {
+            assert!(matches!(
+                result,
+                Err(SharedOpenErr::TableMissing { table: "Humans:2" })
+            ));
+        }
         assert!(fs::read(&path).unwrap() == before);
     }
     let extended = AppDatabase::open_existing(&path).unwrap();
     assert_eq!(extended.read().unwrap().with_names.len().unwrap(), 0);
     drop(extended);
     assert!(indexed::AppDatabase::open_or_create(&path).is_ok());
+}
+
+#[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
+#[test]
+fn read_existing_needs_only_read_permission() {
+    use indexed::AppDatabase;
+
+    let path = new_path("readonly.redb");
+    assert!(matches!(
+        AppDatabase::read_existing(&path),
+        Err(SharedOpenErr::Database(DatabaseErr::FileMissing))
+    ));
+    fs::File::create_new(&path).unwrap();
+    assert!(AppDatabase::read_existing(&path).is_err());
+    assert_eq!(fs::metadata(&path).unwrap().len(), 0);
+
+    let db = AppDatabase::open_or_create(&path).unwrap();
+    db.write(|tx| tx.humans.insert(&1, &Human::new(7, "a@x")))
+        .unwrap();
+    drop(db);
+
+    let before = fs::read(&path).unwrap();
+    let original = fs::metadata(&path).unwrap().permissions();
+    let mut readonly = original.clone();
+    readonly.set_readonly(true);
+    fs::set_permissions(&path, readonly).unwrap();
+    #[cfg(windows)]
+    let write = fs::OpenOptions::new().write(true).open(&path);
+    let first = AppDatabase::read_existing(&path);
+    let second = AppDatabase::read_existing(&path);
+    fs::set_permissions(&path, original).unwrap();
+
+    #[cfg(windows)]
+    assert_eq!(
+        write.unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    let first: indexed::AppDatabaseRead = first.unwrap();
+    let second = second.unwrap();
+    assert_eq!(
+        first.humans.get(&1).unwrap().unwrap().to_owned(),
+        Human::new(7, "a@x")
+    );
+    drop(first);
+    assert!(matches!(
+        AppDatabase::open_existing(&path),
+        Err(DatabaseErr::AlreadyOpen)
+    ));
+    assert_eq!(
+        second.humans.email().get_owned("a@x").unwrap(),
+        Some((1, Human::new(7, "a@x")))
+    );
+    drop(second);
+    assert!(fs::read(&path).unwrap() == before);
+    drop(AppDatabase::open_existing(&path).unwrap());
 }
 
 #[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
@@ -172,10 +232,17 @@ fn shared_handles_see_commits_and_keep_the_catalog_fixed() {
     drop(exclusive);
 
     let first = builder.open_shared_existing(&path).unwrap();
-    assert!(matches!(
-        plain::AppDatabase::builder().open_shared_existing(&path),
-        Err(SharedOpenErr::Database(DatabaseErr::IndexesChanged { .. }))
-    ));
+    for result in [
+        plain::AppDatabase::read_existing(&path).map(drop),
+        plain::AppDatabase::builder()
+            .open_shared_existing(&path)
+            .map(drop),
+    ] {
+        assert!(matches!(
+            result,
+            Err(SharedOpenErr::Database(DatabaseErr::IndexesChanged { .. }))
+        ));
+    }
     let second = builder.open_shared_existing(&path).unwrap();
     let old = first.read().unwrap();
     second
@@ -222,6 +289,7 @@ fn other_files_are_refused_and_stay_as_they_are() {
     let builder = plain::AppDatabase::builder().cache_size(4096);
     let refused = |path: &Path| {
         let before = fs::read(path).unwrap();
+        assert!(plain::AppDatabase::read_existing(path).is_err());
         assert!(builder.open_shared_existing(path).is_err());
         let errors = [
             plain::AppDatabase::open_existing(path).map(drop),
@@ -259,6 +327,11 @@ fn other_files_are_refused_and_stay_as_they_are() {
     // What an interrupted creation leaves. Only `open_or_create` finishes it.
     let unfinished = new_path("unfinished.redb");
     drop(redb::Database::create(&unfinished).unwrap());
+    #[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
+    assert!(matches!(
+        plain::AppDatabase::read_existing(&unfinished),
+        Err(SharedOpenErr::Database(DatabaseErr::FileForeign))
+    ));
     for error in [
         plain::AppDatabase::open_existing(&unfinished).err(),
         plain::AppDatabase::reconcile(&unfinished).err(),
@@ -338,6 +411,8 @@ fn a_table_with_other_types_is_refused() {
     {
         let before = fs::read(&path).unwrap();
         for result in [
+            nonzero_key::AppDatabase::read_existing(&path).map(drop),
+            with_name::AppDatabase::read_existing(&path).map(drop),
             nonzero_key::AppDatabase::builder()
                 .open_shared_existing(&path)
                 .map(drop),
@@ -415,10 +490,15 @@ fn reconcile_gives_a_file_the_declared_indexes() {
     #[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
     {
         let before = fs::read(&path).unwrap();
-        assert!(matches!(
-            builder.open_shared_existing(&path),
-            Err(SharedOpenErr::Database(DatabaseErr::IndexMissing { .. }))
-        ));
+        for result in [
+            indexed::AppDatabase::read_existing(&path).map(drop),
+            builder.open_shared_existing(&path).map(drop),
+        ] {
+            assert!(matches!(
+                result,
+                Err(SharedOpenErr::Database(DatabaseErr::IndexMissing { .. }))
+            ));
+        }
         assert!(fs::read(&path).unwrap() == before);
     }
     let refused = indexed::AppDatabase::open_existing(&path);

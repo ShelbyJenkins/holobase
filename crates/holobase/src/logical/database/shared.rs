@@ -44,8 +44,24 @@ impl<D> DatabaseBuilder<D> {
     /// initialization, recovery or reconciliation after all handles and snapshots close.
     ///
     /// All writers must use compatible Holobase schemas and keep the catalog unchanged.
-    /// Use a local filesystem with byte-range locks on Windows, Linux or Apple platforms.
-    /// Opening and writing can wait for another write transaction to finish.
+    /// Use a local filesystem. Without byte-range locks, opening fails with
+    /// [`SharedOpenErr::Unsupported`].
+    ///
+    /// Writes and calls to this method can wait for an active write transaction
+    /// on the same file to finish. There is no timeout.
+    ///
+    /// Drop all handles and snapshots before replacing the database file.
+    /// Existing handles keep using the original file. New opens can use the
+    /// replacement without warning.
+    ///
+    /// # Platforms
+    ///
+    /// On Unix, a child created by `fork` without `exec` can keep database locks
+    /// alive after the parent exits.
+    ///
+    /// Shared access is tested on Windows, Linux and macOS. Other Apple targets
+    /// are untested. On iOS, drop all handles and snapshots before suspension.
+    /// The system can terminate an app suspended while holding a file lock.
     pub fn open_shared_existing(&self, path: impl AsRef<Path>) -> Result<D, SharedOpenErr> {
         TableSpec::assert_distinct(self.tables);
         let file = SharedFile::open(path.as_ref())
@@ -58,14 +74,14 @@ impl<D> DatabaseBuilder<D> {
         let guard = builder
             .open_read_only_with_backend(FileBackend::new(file.reader))
             .map_err(SharedOpenErr::database)?;
-        self.check_shared(&guard)?;
+        self.checked_read(&guard)?;
 
         // Buffered opening writes would outlive redb's writer lock and could
         // overwrite a peer's commit. Let redb publish them under its own lock.
         let database = builder
             .create_with_backend(FileBackend::new(file.writer))
             .map_err(SharedOpenErr::database)?;
-        self.check_shared(&database)?;
+        self.checked_read(&database)?;
         guard.close().map_err(SharedOpenErr::database)?;
 
         Ok((self.wrap)(Database {
@@ -73,7 +89,10 @@ impl<D> DatabaseBuilder<D> {
         }))
     }
 
-    fn check_shared(&self, database: &impl ReadableDatabase) -> Result<(), SharedOpenErr> {
+    fn checked_read(
+        &self,
+        database: &impl ReadableDatabase,
+    ) -> Result<::redb::ReadTransaction, SharedOpenErr> {
         let read = database.begin_read().map_err(|error| match error {
             TransactionError::Storage(error) => SharedOpenErr::database(error.into()),
             error => SharedOpenErr::Database(DatabaseErr::backend("open", error)),
@@ -87,7 +106,23 @@ impl<D> DatabaseBuilder<D> {
             }
             (table.check)(&read, TableCheck::Schema)?;
         }
-        Ok(())
+        Ok(read)
+    }
+}
+
+impl ReadTransaction {
+    pub fn read_existing<D>(
+        builder: &DatabaseBuilder<D>,
+        path: &Path,
+    ) -> Result<Self, SharedOpenErr> {
+        let database = builder
+            .redb_builder(ConcurrencyMode::MultiWriter)
+            .open_read_only(path)
+            .map_err(SharedOpenErr::database)?;
+        let transaction = builder.checked_read(&database)?;
+        Ok(Self {
+            transaction: Arc::new((transaction, None)),
+        })
     }
 }
 

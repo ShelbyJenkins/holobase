@@ -143,7 +143,12 @@ fn concurrent_writers() {
 #[test]
 fn snapshots_and_reopens_during_commits() {
     if let Some(path) = Peer::child_path() {
+        assert!(matches!(
+            App::open_existing(&path),
+            Err(DatabaseErr::AlreadyOpen)
+        ));
         let db = App::shared(&path);
+        Peer::pause("open");
         db.write(|tx| {
             assert!(tx.counters.replace(&0, &Count::new(1))?);
             Peer::pause("uncommitted");
@@ -159,13 +164,18 @@ fn snapshots_and_reopens_during_commits() {
     }
 
     let file = Fixture::new();
+    let initial = App::read_existing(&file.path).unwrap();
+    let mut peer = Peer::spawn("snapshots_and_reopens_during_commits", &file.path);
+    peer.expect("open");
     let db = App::shared(&file.path);
     let old = db.read().unwrap();
-    let mut peer = Peer::spawn("snapshots_and_reopens_during_commits", &file.path);
+    peer.resume();
     peer.expect("uncommitted");
+    let during = App::read_existing(&file.path).unwrap();
     db.read().unwrap().check_counter(0);
     peer.resume();
     peer.expect("committed");
+    let committed = App::read_existing(&file.path).unwrap();
     db.read().unwrap().check_counter(1);
 
     // Race each open against exactly one commit, then read it through the same handle.
@@ -186,16 +196,30 @@ fn snapshots_and_reopens_during_commits() {
     old.check_counter(0);
     db.read().unwrap().check_counter(1 + App::WRITES);
     drop((old, db));
+
+    // First access these tables and indexes after both writers have closed.
+    initial.check_counter(0);
+    during.check_counter(0);
+    committed.check_counter(1);
+    App::read_existing(&file.path)
+        .unwrap()
+        .check_counter(1 + App::WRITES);
+    drop((initial, during, committed));
     App::check_integrity(&file.path).unwrap();
 }
 
 #[test]
 fn locks_follow_the_file_and_outlive_the_handle() {
     if let Some(path) = Peer::child_path() {
-        assert!(matches!(
-            App::builder().open_shared_existing(&path),
-            Err(SharedOpenErr::Database(DatabaseErr::AlreadyOpen))
-        ));
+        for result in [
+            App::read_existing(&path).map(drop),
+            App::builder().open_shared_existing(&path).map(drop),
+        ] {
+            assert!(matches!(
+                result,
+                Err(SharedOpenErr::Database(DatabaseErr::AlreadyOpen))
+            ));
+        }
         Peer::pause("excluded");
         let db = App::shared(&path);
         drop(App::shared(&path));
@@ -273,10 +297,12 @@ fn killed_writer() {
             db.increment();
         } else {
             let before = fs::read(&file.path).unwrap();
-            assert!(matches!(
-                App::builder().open_shared_existing(&file.path),
-                Err(SharedOpenErr::RecoveryRequired)
-            ));
+            for result in [
+                App::read_existing(&file.path).map(drop),
+                App::builder().open_shared_existing(&file.path).map(drop),
+            ] {
+                assert!(matches!(result, Err(SharedOpenErr::RecoveryRequired)));
+            }
             assert!(before == fs::read(&file.path).unwrap());
         }
         let db = App::open_existing(&file.path).unwrap();
