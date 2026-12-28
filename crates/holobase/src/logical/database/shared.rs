@@ -53,14 +53,19 @@ impl<D> DatabaseBuilder<D> {
     /// Use a local filesystem. Without byte-range locks, opening fails with
     /// [`SharedOpenErr::Unsupported`].
     ///
-    /// Writes and calls to this method can wait for an active write transaction
-    /// on the same file to finish. There is no timeout.
+    /// `write` and calls to this method can wait for an active write transaction
+    /// on the same file to finish. There is no timeout. On an open handle,
+    /// `try_write` skips the closure when another writer is busy.
     ///
     /// Drop all handles and snapshots before replacing the database file.
     /// Existing handles keep using the original file. New opens can use the
     /// replacement without warning.
     ///
     /// # Platforms
+    ///
+    /// On Windows, redb uses a separate lock to check for readers. Suspending
+    /// a peer while it holds that lock can stall `try_write` and the final
+    /// shared handle drop indefinitely.
     ///
     /// On Unix, a child created by `fork` without `exec` can keep database locks
     /// alive after the parent exits.

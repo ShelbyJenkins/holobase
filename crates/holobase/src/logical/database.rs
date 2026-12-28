@@ -336,10 +336,15 @@ impl Database {
             .begin_write()
             .map_err(|error| DatabaseErr::backend("write", error))?;
 
-        Ok(WriteTransaction {
-            transaction,
-            has_failed: AtomicBool::new(false),
-        })
+        Ok(WriteTransaction::new(transaction))
+    }
+
+    pub fn try_write(&self) -> Result<Option<WriteTransaction>, DatabaseErr> {
+        match self.database.try_begin_write() {
+            Ok(transaction) => Ok(Some(WriteTransaction::new(transaction))),
+            Err(::redb::TransactionError::WouldBlock) => Ok(None),
+            Err(error) => Err(DatabaseErr::backend("write", error)),
+        }
     }
 }
 
@@ -566,6 +571,22 @@ impl Drop for Unfinished<'_> {
 }
 
 impl WriteTransaction {
+    fn new(transaction: ::redb::WriteTransaction) -> Self {
+        Self {
+            transaction,
+            has_failed: AtomicBool::new(false),
+        }
+    }
+
+    pub fn run<R, E: From<TableErr>>(
+        self,
+        change: impl FnOnce(&Self) -> Result<R, E>,
+    ) -> Result<R, E> {
+        let result = change(&self)?;
+        self.commit().map_err(TableErr::Database)?;
+        Ok(result)
+    }
+
     /// Makes one write. A panic or an error of redb can stop it half way, so nothing
     /// can be written or committed after that.
     pub(crate) fn attempt<R>(
@@ -771,6 +792,12 @@ mod tests {
         let written = humans.remove(&20);
         drop(humans);
         let committed = write.commit();
+        if let Err(DatabaseErr::Backend { .. }) = committed {
+            assert!(matches!(
+                database.try_write(),
+                Err(DatabaseErr::Backend { .. })
+            ));
+        }
         if has_failed {
             // Both are refused, because redb can panic if it goes on.
             assert!(matches!(

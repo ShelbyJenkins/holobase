@@ -154,6 +154,8 @@ impl Database {
                 }
 
                 /// Commits the changes if `change` succeeds and drops them if it fails.
+                /// Waits for any active writer to finish. Use [`Self::try_write`] to
+                /// skip the change when the writer is busy.
                 ///
                 /// Use the supplied transaction inside `change`. Calling `write`,
                 /// `open_shared_existing` or `open_shared_or_create` for the same file
@@ -166,10 +168,33 @@ impl Database {
                 ) -> ::core::result::Result<R, E> {
                     let transaction = #private::PrivateField::get(&self.0)
                         .write().map_err(#logical::TableErr::Database)?;
-                    let result = change(&mut Self::new_write(&transaction))?;
-                    transaction.commit().map_err(#logical::TableErr::Database)?;
+                    transaction.run(|transaction| change(&mut Self::new_write(transaction)))
+                }
 
-                    ::core::result::Result::Ok(result)
+                /// Tries to start a write without waiting for another writer to finish.
+                /// Returns `Ok(None)` on contention without calling `change`.
+                ///
+                /// Once acquired, runs `change` exactly once as in [`Self::write`] and
+                /// returns `Ok(Some(result))` after commit. A closure error rolls back
+                /// the changes. All errors, including acquisition and commit failures,
+                /// propagate as `Err`.
+                ///
+                /// Internal synchronization, disk I/O, user code and commit can still
+                /// block. On Windows, a peer suspended while redb checks reader locks
+                /// during commit can stall both this call and the final shared handle
+                /// drop indefinitely.
+                pub fn try_write<R, E: ::core::convert::From<#logical::TableErr>>(
+                    &self,
+                    change: impl ::core::ops::FnOnce(
+                        &mut #write<'_>,
+                    ) -> ::core::result::Result<R, E>,
+                ) -> ::core::result::Result<::core::option::Option<R>, E> {
+                    #private::PrivateField::get(&self.0)
+                        .try_write().map_err(#logical::TableErr::Database)?
+                        .map(|transaction| {
+                            transaction.run(|transaction| change(&mut Self::new_write(transaction)))
+                        })
+                        .transpose()
                 }
             }
 

@@ -226,6 +226,60 @@ fn read_existing_needs_only_read_permission() {
     drop(AppDatabase::open_existing(&path).unwrap());
 }
 
+#[test]
+fn try_write_commits_conditional_changes_and_preserves_application_errors() {
+    #[derive(Debug, thiserror::Error)]
+    enum ChangeErr {
+        #[error(transparent)]
+        Table(#[from] TableErr),
+        #[error("application would block")]
+        WouldBlock,
+    }
+
+    let path = new_path("try-write.redb");
+    let database = indexed::AppDatabase::create_new(&path).unwrap();
+    let mut calls = 0;
+    let count = database.try_write(|tx| {
+        calls += 1;
+        tx.humans.insert(&1, &Human::new(7, "a@x"))?;
+        tx.humans.len()
+    });
+    assert_eq!(count.unwrap(), Some(1));
+    assert_eq!(calls, 1);
+
+    let aborted = database.try_write(|tx| {
+        assert!(tx.humans.remove(&1)?);
+        tx.humans.insert(&2, &Human::new(8, "a@x"))?;
+        Err::<(), _>(ChangeErr::WouldBlock)
+    });
+    assert!(matches!(aborted, Err(ChangeErr::WouldBlock)));
+    let read = database.read().unwrap();
+    assert_eq!(read.humans.len().unwrap(), 1);
+    assert_eq!(
+        read.humans.email().get_owned("a@x").unwrap(),
+        Some((1, Human::new(7, "a@x")))
+    );
+
+    let remove_if_created = |expected| {
+        database.try_write(|tx| {
+            if tx
+                .humans
+                .get(&1)?
+                .is_some_and(|row| row.view().created() == expected)
+            {
+                tx.humans.remove(&1)
+            } else {
+                Ok(false)
+            }
+        })
+    };
+    assert_eq!(remove_if_created(8).unwrap(), Some(false));
+    assert_eq!(remove_if_created(7).unwrap(), Some(true));
+    assert_eq!(database.read().unwrap().humans.len().unwrap(), 0);
+    drop((read, database));
+    indexed::AppDatabase::check_integrity(&path).unwrap();
+}
+
 #[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
 #[test]
 fn shared_handles_see_commits_and_keep_the_catalog_fixed() {
@@ -651,15 +705,17 @@ fn damage_panics_and_never_stores_half_a_write() {
     damage(&path, &second.get().to_le_bytes(), 0);
     let database = nonzero_key::AppDatabase::open_existing(&path).unwrap();
     assert!(panics(|| database.write(|tx| tx.humans.remove(&first))));
-    let written = database.write(|tx| {
+    let change = |tx: &mut nonzero_key::AppDatabaseWrite<'_>| {
         assert!(panics(|| tx.humans.remove(&first)));
 
         Ok::<_, TableErr>(())
-    });
-    assert!(matches!(
-        written,
-        Err(TableErr::Database(DatabaseErr::WriteFailed))
-    ));
+    };
+    for written in [database.write(change).map(Some), database.try_write(change)] {
+        assert!(matches!(
+            written,
+            Err(TableErr::Database(DatabaseErr::WriteFailed))
+        ));
+    }
     assert_eq!(database.read().unwrap().humans.len().unwrap(), 2);
 }
 

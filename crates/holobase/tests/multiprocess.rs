@@ -306,6 +306,58 @@ fn a_table_is_added_while_an_older_version_is_open() {
 }
 
 #[test]
+fn try_write_and_drop_during_an_active_write() {
+    if let Some(path) = Peer::child_path() {
+        let writer = App::shared(&path);
+        let contender = App::shared(&path);
+        let expect_busy = |handle: &App| {
+            let result = handle.try_write::<(), TableErr>(|_| panic!("ran while busy"));
+            assert_eq!(result.unwrap(), None);
+        };
+        writer
+            .write(|_| {
+                expect_busy(&writer);
+                thread::scope(|scope| {
+                    scope.spawn(|| expect_busy(&writer));
+                });
+                expect_busy(&contender);
+                Ok::<_, TableErr>(())
+            })
+            .unwrap();
+
+        Peer::pause("open");
+        expect_busy(&contender);
+        drop(writer);
+        Peer::pause("busy");
+
+        let replaced = contender
+            .try_write(|tx| {
+                let previous = tx.counters.get(&0)?.unwrap().to_owned().value;
+                tx.counters.replace(&0, &Count::new(previous + 1))
+            })
+            .unwrap();
+        assert_eq!(replaced, Some(true));
+        return;
+    }
+
+    let file = Fixture::new();
+    let db = App::shared(&file.path);
+    let mut peer = Peer::spawn("try_write_and_drop_during_an_active_write", &file.path);
+    peer.expect("open");
+    db.write(|tx| {
+        assert!(tx.counters.replace(&0, &Count::new(1))?);
+        peer.resume();
+        peer.expect("busy");
+        Ok::<_, TableErr>(())
+    })
+    .unwrap();
+    peer.finish();
+    db.read().unwrap().check_counter(2);
+    drop(db);
+    App::check_integrity(&file.path).unwrap();
+}
+
+#[test]
 fn concurrent_writers() {
     if let Some(path) = Peer::child_path() {
         Peer::pause("ready");
