@@ -61,3 +61,5 @@ Conditions in which a damaged file may end the program, which cannot be caught
 - A damaged page number asks for up to 4 GiB of memory, and there is not enough.
 
 `check_integrity` looks for damage in the whole file and reports it as an error. Opening a database does not look for it.
+
+Licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), whichever you prefer.
