@@ -51,9 +51,10 @@ impl Holobase {
         };
 
         format!(
-            "holobase with redb, {}, beside redb alone with bincode, {}",
+            "holobase with redb, {}, beside redb alone with bincode, {}, and rkyv, {}",
             version("redb"),
             version("bincode"),
+            version("rkyv"),
         )
     }
 

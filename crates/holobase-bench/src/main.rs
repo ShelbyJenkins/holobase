@@ -293,6 +293,10 @@ impl<'data> Contestants<'data> {
                     *setup,
                     Box::new(Bench::<Redb<Bincode>>::new(dir, *setup, data)),
                 ),
+                Setup::RedbRkyv => (
+                    *setup,
+                    Box::new(Bench::<Redb<Rkyv>>::new(dir, *setup, data)),
+                ),
                 Setup::Holobase => (*setup, Box::new(Bench::<Holobase>::new(dir, *setup, data))),
                 _ => (*setup, Box::new(Bench::<Sqlite>::new(dir, *setup, data))),
             }
@@ -349,6 +353,8 @@ impl<'data> Contestants<'data> {
             Bench::<Holobase>::write_and_crash(&dir, Setup::Holobase, &data)
         } else if setup == Setup::RedbBincode.name() {
             Bench::<Redb<Bincode>>::write_and_crash(&dir, Setup::RedbBincode, &data)
+        } else if setup == Setup::RedbRkyv.name() {
+            Bench::<Redb<Rkyv>>::write_and_crash(&dir, Setup::RedbRkyv, &data)
         } else {
             Bench::<Sqlite>::write_and_crash(&dir, Setup::Sqlite, &data)
         }

@@ -72,27 +72,36 @@ pub struct Bench<'data, S: Store> {
 }
 
 impl<S: Store + 'static> Case<S> {
-    const USUAL: &'static [Setup] = &[Setup::RedbBincode, Setup::Holobase, Setup::Sqlite];
+    const USUAL: &'static [Setup] = &[
+        Setup::RedbBincode,
+        Setup::RedbRkyv,
+        Setup::Holobase,
+        Setup::Sqlite,
+    ];
     const COMMITS: &'static [Setup] = &[
         Setup::RedbBincode,
+        Setup::RedbRkyv,
         Setup::Holobase,
         Setup::Sqlite,
         Setup::SqliteRelaxed,
     ];
     const FILES: &'static [Setup] = &[
         Setup::RedbBincode,
+        Setup::RedbRkyv,
         Setup::Holobase,
         Setup::Sqlite,
         Setup::SqliteMapped,
     ];
     const LOADS: &'static [Setup] = &[
         Setup::RedbBincode,
+        Setup::RedbRkyv,
         Setup::Holobase,
         Setup::Sqlite,
         Setup::SqliteJournal,
     ];
     const ALONE: &'static [Setup] = &[
         Setup::RedbBincode,
+        Setup::RedbRkyv,
         Setup::Holobase,
         Setup::Sqlite,
         Setup::SqliteExclusive,
@@ -445,6 +454,7 @@ impl<'data, S: Store + 'static> Bench<'data, S> {
         // All set-ups of SQLite have the same file.
         let loaded = root.join(match setup {
             Setup::RedbBincode => "loaded-redb-bincode",
+            Setup::RedbRkyv => "loaded-redb-rkyv",
             Setup::Holobase => "loaded-holobase",
             _ => "loaded-sqlite",
         });

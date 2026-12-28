@@ -42,6 +42,8 @@ One quick run can be off by a third, and by much more while other programs are b
 again if a number surprises you, and use --against to compare two versions of holobase.";
     pub const OWN_NOTES: &'static str = "\
 redb + bincode: redb without holobase. Every read decodes the whole record.
+redb + rkyv: redb without holobase. Every read checks the whole record and decodes nothing
+that is not needed.
 SQLite adds up by itself. With holobase and redb the program does that.
 After a crash holobase and redb read all records and SQLite only its log, so that difference
 grows with --rows.

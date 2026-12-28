@@ -11,6 +11,7 @@ use redb::{
     ReadableMultimapTable, ReadableTable, ReadableTableMetadata, Table, TableDefinition,
     WriteTransaction,
 };
+use rkyv::{Archived, access, deserialize, rancor::Error, to_bytes};
 use std::{
     hash::{DefaultHasher, Hash as _, Hasher},
     hint::black_box,
@@ -74,6 +75,39 @@ impl Format for Bincode {
     }
 }
 
+/// Reads the record in place after a check of all of its bytes.
+pub struct Rkyv;
+
+impl Format for Rkyv {
+    type User<'bytes> = &'bytes Archived<User>;
+
+    fn user_bytes(user: &User) -> impl AsRef<[u8]> {
+        to_bytes::<Error>(user).unwrap()
+    }
+
+    fn message_bytes(message: &Message) -> impl AsRef<[u8]> {
+        to_bytes::<Error>(message).unwrap()
+    }
+
+    fn object_bytes(object: &Object) -> impl AsRef<[u8]> {
+        to_bytes::<Error>(object).unwrap()
+    }
+
+    fn user(bytes: &[u8]) -> &Archived<User> {
+        access::<_, Error>(bytes).unwrap()
+    }
+
+    fn message(bytes: &[u8]) -> Message {
+        let message = access::<Archived<Message>, Error>(bytes).unwrap();
+        deserialize::<_, Error>(message).unwrap()
+    }
+
+    fn object(bytes: &[u8]) -> Object {
+        let object = access::<Archived<Object>, Error>(bytes).unwrap();
+        deserialize::<_, Error>(object).unwrap()
+    }
+}
+
 impl UserFields for User {
     fn email(&self) -> &str {
         &self.email
@@ -101,6 +135,36 @@ impl UserFields for User {
 
     fn into_user(self) -> User {
         self
+    }
+}
+
+impl UserFields for &Archived<User> {
+    fn email(&self) -> &str {
+        &self.email
+    }
+
+    fn team(&self) -> u64 {
+        self.team.to_native()
+    }
+
+    fn created(&self) -> u64 {
+        self.created.to_native()
+    }
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn score(&self) -> u64 {
+        self.score.to_native()
+    }
+
+    fn note(&self) -> &str {
+        &self.note
+    }
+
+    fn into_user(self) -> User {
+        deserialize::<_, Error>(self).unwrap()
     }
 }
 

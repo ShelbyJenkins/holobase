@@ -12,6 +12,7 @@ use std::path::Path;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Setup {
     RedbBincode,
+    RedbRkyv,
     Holobase,
     /// Promises what holobase does: a commit has reached the disk when it returns.
     Sqlite,
@@ -22,10 +23,11 @@ pub enum Setup {
 }
 
 impl Setup {
-    /// Every round runs them in this order or the reverse, so holobase is right beside the
+    /// Every round runs them in this order or the reverse, so holobase is between the
     /// ones it is compared with.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::RedbBincode,
+        Self::RedbRkyv,
         Self::Holobase,
         Self::Sqlite,
         Self::SqliteRelaxed,
@@ -35,16 +37,17 @@ impl Setup {
     ];
 
     /// How many of them `--quick` runs.
-    pub const QUICK: usize = 3;
+    pub const QUICK: usize = 4;
 
     /// Is it redb without holobase? That only runs our own cases.
     pub const fn is_redb(self) -> bool {
-        matches!(self, Self::RedbBincode)
+        matches!(self, Self::RedbBincode | Self::RedbRkyv)
     }
 
     pub const fn name(self) -> &'static str {
         match self {
             Self::RedbBincode => "redb + bincode",
+            Self::RedbRkyv => "redb + rkyv",
             Self::Holobase => "holobase",
             Self::Sqlite => "SQLite",
             Self::SqliteRelaxed => "SQLite relaxed",
