@@ -146,6 +146,15 @@ impl Database {
                     Self::builder().check_integrity(path)
                 }
 
+                /// Shrinks the file, which must not be open anywhere. A larger file takes
+                /// longer. The next write can double the size again, so this helps most after
+                /// removing many records.
+                pub fn compact(
+                    path: impl ::core::convert::AsRef<::std::path::Path>,
+                ) -> ::core::result::Result<(), #logical::DatabaseErr> {
+                    Self::builder().compact(path)
+                }
+
                 /// Starts a read transaction. It sees the database as it is now, whatever is
                 /// written later, and keeps the file open until it is dropped.
                 pub fn read(&self) -> ::core::result::Result<#read, #logical::DatabaseErr> {

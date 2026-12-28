@@ -14,9 +14,9 @@ use super::{
 };
 use crate::identity::Ident;
 use ::redb::{
-    ConcurrencyMode, DatabaseError, Key, MultimapTableDefinition, MultimapTableHandle,
-    ReadableDatabase, ReadableMultimapTable, ReadableTable, StorageError, TableDefinition,
-    TableError, TableHandle, Value, backends::FileBackend,
+    CompactionMode, ConcurrencyMode, DatabaseError, Key, MultimapTableDefinition,
+    MultimapTableHandle, ReadableDatabase, ReadableMultimapTable, ReadableTable, StorageError,
+    TableDefinition, TableError, TableHandle, Value, backends::FileBackend,
 };
 use core::{
     cell::Cell,
@@ -503,6 +503,21 @@ impl<D> DatabaseBuilder<D> {
         .map_err(|_| DatabaseErr::FileDamaged {
             message: "reading stored data panicked".to_owned(),
         })?
+    }
+
+    /// Shrinks the file, which must not be open anywhere. A larger file takes longer.
+    /// The next write can double the size again, so this helps most after removing many
+    /// records.
+    pub fn compact(&self, path: impl AsRef<Path>) -> Result<(), DatabaseErr> {
+        let builder = self.redb_builder(ConcurrencyMode::ExclusiveWriter);
+        let (mut database, _) =
+            OpeningFile::open(path.as_ref(), OpenMode::Existing, self.id, &builder)?;
+        database
+            .compact(CompactionMode::default())
+            .map_err(|error| DatabaseErr::backend("compact", error))?;
+        database
+            .close()
+            .map_err(|error| DatabaseErr::backend("close", error))
     }
 
     fn redb_builder(&self, mode: ConcurrencyMode) -> ::redb::Builder {
