@@ -62,6 +62,8 @@ Conditions in which a damaged file may end the program, which cannot be caught
 
 `check_integrity` looks for damage in the whole file and reports it as an error. Opening a database does not look for it.
 
+Holobase turns on rkyv's `unaligned` feature, and Cargo applies it to the whole program. A program that already saves its own data with rkyv 0.8 may misread that data once holobase is added.
+
 Holobase follows [semantic versioning](https://semver.org). A new file format is a breaking change: the version of holobase and the format version stored in every file go up together. A file with another format version is refused, not misread.
 
 Licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), whichever you prefer.
