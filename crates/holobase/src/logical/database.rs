@@ -120,6 +120,27 @@ impl DatabaseErr {
     }
 }
 
+/// A failure to close a database.
+#[derive(thiserror::Error)]
+pub enum CloseErr<D> {
+    /// Nothing was closed. Drop the snapshots and close the returned database again.
+    #[error("a read snapshot still uses the database")]
+    SnapshotsOpen(D),
+    /// The database is gone, closed as far as it could be.
+    #[error(transparent)]
+    Database(#[from] DatabaseErr),
+}
+
+// A database has no `Debug`, and `unwrap` needs one here.
+impl<D> core::fmt::Debug for CloseErr<D> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::SnapshotsOpen(_) => f.write_str("SnapshotsOpen"),
+            Self::Database(error) => f.debug_tuple("Database").field(error).finish(),
+        }
+    }
+}
+
 /// An open database file.
 ///
 /// Exclusive opens and [`DatabaseBuilder::open_shared_or_create`] create missing
@@ -345,6 +366,18 @@ impl Database {
             Err(::redb::TransactionError::WouldBlock) => Ok(None),
             Err(error) => Err(DatabaseErr::backend("write", error)),
         }
+    }
+
+    /// Closes the file unless a read still shares it. redb would close under the
+    /// read and fail its later lookups, so the sole owner is taken first.
+    pub fn close<D>(self, wrap: fn(Self) -> D) -> Result<(), CloseErr<D>> {
+        let database = Arc::try_unwrap(self.database)
+            .map_err(|database| CloseErr::SnapshotsOpen(wrap(Self { database })))?;
+        database
+            .close()
+            .map_err(|error| DatabaseErr::backend("close", error))?;
+
+        Ok(())
     }
 }
 
@@ -682,6 +715,7 @@ mod tests {
     struct Disk {
         bytes: Arc<InMemoryBackend>,
         operations_until_failure: Arc<AtomicUsize>,
+        closes: Arc<AtomicUsize>,
     }
 
     impl Disk {
@@ -690,6 +724,7 @@ mod tests {
             let disk = Self {
                 bytes: Arc::new(InMemoryBackend::new()),
                 operations_until_failure: Arc::new(AtomicUsize::new(usize::MAX)),
+                closes: Arc::new(AtomicUsize::new(0)),
             };
             let database = disk.open().unwrap();
             let write = database.write().unwrap();
@@ -760,6 +795,11 @@ mod tests {
         fn write(&self, offset: u64, data: &[u8]) -> Result<(), BackendError> {
             self.step()?;
             self.bytes.write(offset, data)
+        }
+
+        fn close(&self) -> Result<(), BackendError> {
+            self.closes.fetch_add(1, Ordering::Relaxed);
+            Ok(())
         }
     }
 
@@ -832,5 +872,39 @@ mod tests {
                 return;
             }
         }
+    }
+
+    #[test]
+    fn close_shuts_the_disk_once_and_reports_its_failure() {
+        let disk = Disk::new();
+        let closes = || disk.closes.swap(0, Ordering::Relaxed);
+        // Dropping the database that made the disk closed it.
+        assert_eq!(closes(), 1);
+
+        let database = disk.open().unwrap();
+        let snapshot = database.read().unwrap();
+        let Err(CloseErr::SnapshotsOpen(database)) = database.close(|database| database) else {
+            panic!("closed under a snapshot")
+        };
+        assert_eq!(closes(), 0);
+        drop(snapshot);
+        database.close(|database| database).unwrap();
+        assert_eq!(closes(), 1);
+
+        let database = disk.open().unwrap();
+        disk.operations_until_failure.store(0, Ordering::Relaxed);
+        let closed = database.close(|database| database);
+        disk.operations_until_failure
+            .store(usize::MAX, Ordering::Relaxed);
+        assert!(matches!(
+            closed,
+            Err(CloseErr::Database(DatabaseErr::Backend {
+                operation: "close",
+                ..
+            }))
+        ));
+        assert_eq!(closes(), 1);
+        let [by_email, _] = read(&disk.open().unwrap()).unwrap();
+        assert!(by_email.into_iter().eq(0..10));
     }
 }

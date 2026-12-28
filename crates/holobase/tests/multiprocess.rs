@@ -358,6 +358,38 @@ fn try_write_and_drop_during_an_active_write() {
 }
 
 #[test]
+fn close_during_a_peers_write() {
+    if let Some(path) = Peer::child_path() {
+        let db = App::shared(&path);
+        Peer::pause("open");
+        // The parent is in a write, which this must not wait for.
+        db.close().unwrap();
+        Peer::pause("closed");
+        return;
+    }
+
+    let file = Fixture::new();
+    let db = App::shared(&file.path);
+    let mut peer = Peer::spawn("close_during_a_peers_write", &file.path);
+    peer.expect("open");
+    db.write(|tx| {
+        assert!(tx.counters.replace(&0, &Count::new(1))?);
+        peer.resume();
+        peer.expect("closed");
+        Ok::<_, TableErr>(())
+    })
+    .unwrap();
+    peer.finish();
+
+    db.increment();
+    db.read().unwrap().check_counter(2);
+    db.close().unwrap();
+    // The last handle closed with nobody writing, so nothing is left to recover.
+    App::read_existing(&file.path).unwrap().check_counter(2);
+    App::check_integrity(&file.path).unwrap();
+}
+
+#[test]
 fn concurrent_writers() {
     if let Some(path) = Peer::child_path() {
         Peer::pause("ready");

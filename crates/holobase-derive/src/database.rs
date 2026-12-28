@@ -197,6 +197,25 @@ impl Database {
                         })
                         .transpose()
                 }
+
+                /// Closes the database and returns the errors that dropping it ignores.
+                /// Dropping it still closes it.
+                ///
+                /// A snapshot from [`Self::read`] keeps the database open and stays
+                /// usable. While one is alive, nothing is closed and the database comes
+                /// back in `CloseErr::SnapshotsOpen`, to close again once they are dropped.
+                ///
+                /// After `Ok`, this handle's file and locks are released and every
+                /// commit is stored. A shared handle skips redb's shutdown work while a
+                /// peer writes, so the next open can still need recovery if the peers
+                /// do not close cleanly either.
+                ///
+                /// Waits for the disk. A peer suspended while it holds one of redb's
+                /// short internal locks can stall this call indefinitely.
+                pub fn close(self) -> ::core::result::Result<(), #logical::CloseErr<Self>> {
+                    #private::PrivateField::into_inner(self.0)
+                        .close(|database| Self(#private::PrivateField::new(database)))
+                }
             }
 
             #[doc = #read_doc]

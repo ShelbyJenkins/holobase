@@ -19,4 +19,9 @@ fn mix(before: &mut AppRead, after: AppRead) {
     before.rows = after.rows;
 }
 
+fn reuse(database: App) {
+    let _ = database.close();
+    let _ = database.read();
+}
+
 fn main() {}

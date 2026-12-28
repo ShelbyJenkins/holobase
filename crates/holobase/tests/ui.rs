@@ -15,7 +15,7 @@ const FAIL_CASES: &[(&str, usize)] = &[
     ("fail_table_keys", 4),
     ("fail_table_twice", 1),
     ("fail_declarations", 5),
-    ("fail_read_snapshot", 2),
+    ("fail_read_snapshot", 3),
 ];
 
 #[test]

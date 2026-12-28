@@ -745,3 +745,56 @@ fn only_the_field_that_is_read_is_checked() {
     });
     assert!(written.is_err());
 }
+
+#[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
+#[test]
+fn close_waits_for_no_snapshot_and_leaves_a_clean_file() {
+    use holobase::logical::CloseErr;
+    use indexed::AppDatabase;
+
+    let path = new_path("close.redb");
+    let human = || Human::new(7, "a@x");
+    let database = AppDatabase::create_new(&path).unwrap();
+    database.write(|tx| tx.humans.insert(&1, &human())).unwrap();
+
+    // A snapshot keeps the database, which comes back still open.
+    let read = database.read().unwrap();
+    let Err(CloseErr::SnapshotsOpen(database)) = database.close() else {
+        panic!("closed under a snapshot")
+    };
+    assert_eq!(read.humans.get(&1).unwrap().unwrap().to_owned(), human());
+    assert!(matches!(
+        AppDatabase::open_existing(&path),
+        Err(DatabaseErr::AlreadyOpen)
+    ));
+    database
+        .write(|tx| tx.humans.insert(&2, &Human::new(8, "b@x")))
+        .unwrap();
+    drop(read);
+    database.close().unwrap();
+
+    // `read_existing` never repairs, so the file was left clean and unlocked.
+    let read = AppDatabase::read_existing(&path).unwrap();
+    assert_eq!(read.humans.len().unwrap(), 2);
+    drop(read);
+    AppDatabase::open_existing(&path).unwrap().close().unwrap();
+
+    // One shared handle closes without the other.
+    let builder = AppDatabase::builder();
+    let first = builder.open_shared_existing(&path).unwrap();
+    let second = builder.open_shared_existing(&path).unwrap();
+    first.close().unwrap();
+    assert!(second.write(|tx| tx.humans.remove(&2)).unwrap());
+    assert_eq!(second.read().unwrap().humans.len().unwrap(), 1);
+    second.close().unwrap();
+    assert_eq!(
+        AppDatabase::read_existing(&path)
+            .unwrap()
+            .humans
+            .len()
+            .unwrap(),
+        1
+    );
+    AppDatabase::open_existing(&path).unwrap().close().unwrap();
+    AppDatabase::check_integrity(&path).unwrap();
+}

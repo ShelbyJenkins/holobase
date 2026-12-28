@@ -54,4 +54,8 @@ impl<Owner, Value> PrivateField<Owner, Value> {
     pub fn get_mut(field: &mut Self) -> &mut Value {
         &mut field.0
     }
+
+    pub fn into_inner(field: Self) -> Value {
+        field.0
+    }
 }
