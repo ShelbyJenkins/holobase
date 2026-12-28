@@ -122,8 +122,9 @@ impl DatabaseErr {
 
 /// An open database file.
 ///
-/// Exclusive opens create missing declared tables. Shared opens require them all
-/// to exist. A table stored with other types or indexes is an error.
+/// Exclusive opens and [`DatabaseBuilder::open_shared_or_create`] create missing
+/// declared tables. Other shared opens require them all to exist. A table stored with
+/// other types or indexes is an error.
 /// Stored tables that are not listed are left alone.
 pub struct Database {
     database: Arc<::redb::Database>,
@@ -175,7 +176,7 @@ impl Database {
             database: Arc::new(opened),
         };
         TableSpec::assert_distinct(tables);
-        match database.check_tables(tables, catalog) {
+        match database.check_tables(database.write()?, tables, catalog) {
             Err(DatabaseErr::IndexesChanged { .. } | DatabaseErr::IndexMissing { .. })
                 if matches!(mode, OpenMode::Reconcile) =>
             {
@@ -261,9 +262,13 @@ impl Database {
 
     /// Compares the listed tables with the stored ones and creates those that are
     /// missing.
-    fn check_tables(&self, tables: &[TableSpec], catalog: Catalog) -> Result<(), DatabaseErr> {
+    fn check_tables(
+        &self,
+        write: WriteTransaction,
+        tables: &[TableSpec],
+        catalog: Catalog,
+    ) -> Result<(), DatabaseErr> {
         let backend = |error| DatabaseErr::backend("open", error);
-        let write = self.write()?;
         let transaction = &write.transaction;
         let stored: &[String] = match &catalog {
             Catalog::New(id) => {

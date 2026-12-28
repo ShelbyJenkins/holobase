@@ -42,6 +42,23 @@ database! {
     }
 }
 
+database! {
+    pub Other<1> {
+        entries: Entries<1>,
+    }
+}
+
+/// The database before `entries` was added to it.
+mod older {
+    use super::*;
+
+    database! {
+        pub App<1> {
+            counters: Counters<1>,
+        }
+    }
+}
+
 impl App {
     const WRITES: u64 = 80;
 
@@ -183,6 +200,108 @@ fn open_waits_for_writer_handoff() {
         }
         drop(next);
     });
+    App::check_integrity(&file.path).unwrap();
+}
+
+#[test]
+fn first_starts_create_one_database() {
+    if let Some(path) = Peer::child_path() {
+        Peer::pause("ready");
+        let db = App::builder().open_shared_or_create(&path).unwrap();
+        let id = u64::from(process::id());
+        db.write(|tx| tx.entries.insert(&id, &Count::new(id)))
+            .unwrap();
+        return;
+    }
+
+    for _ in 0..5 {
+        let file = Fixture::new();
+        fs::remove_file(&file.path).unwrap();
+        let mut peers: [_; 6] =
+            std::array::from_fn(|_| Peer::spawn("first_starts_create_one_database", &file.path));
+        for peer in &mut peers {
+            peer.expect("ready");
+        }
+        for peer in &mut peers {
+            peer.resume();
+        }
+        for mut peer in peers {
+            assert!(peer.child.wait().unwrap().success());
+        }
+        let entries = App::read_existing(&file.path).unwrap().entries.len();
+        assert_eq!(entries.unwrap(), 6);
+        App::check_integrity(&file.path).unwrap();
+    }
+}
+
+#[test]
+fn only_one_application_can_create_a_file() {
+    for _ in 0..20 {
+        let file = Fixture::new();
+        fs::remove_file(&file.path).unwrap();
+        let start = Barrier::new(2);
+        let (app, other) = thread::scope(|scope| {
+            let app = scope.spawn(|| {
+                start.wait();
+                App::builder().open_shared_or_create(&file.path).map(drop)
+            });
+            let other = scope.spawn(|| {
+                start.wait();
+                Other::builder().open_shared_or_create(&file.path).map(drop)
+            });
+            (app.join().unwrap(), other.join().unwrap())
+        });
+        assert!(matches!(
+            (&app, &other),
+            (
+                Ok(()),
+                Err(SharedOpenErr::Database(DatabaseErr::FileIdentity { .. }))
+            ) | (
+                Err(SharedOpenErr::Database(DatabaseErr::FileIdentity { .. })),
+                Ok(())
+            )
+        ));
+        if app.is_ok() {
+            App::check_integrity(&file.path).unwrap();
+        } else {
+            Other::check_integrity(&file.path).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_table_is_added_while_an_older_version_is_open() {
+    let file = Fixture::new();
+    fs::remove_file(&file.path).unwrap();
+    let older = older::App::builder()
+        .open_shared_or_create(&file.path)
+        .unwrap();
+    let before = older.read().unwrap();
+    assert!(matches!(
+        App::builder().open_shared_existing(&file.path),
+        Err(SharedOpenErr::TableMissing { table: "Entries:1" })
+    ));
+
+    let newer = App::builder().open_shared_or_create(&file.path).unwrap();
+    newer
+        .write(|tx| tx.entries.insert(&1, &Count::new(1)))
+        .unwrap();
+    older
+        .write(|tx| tx.counters.insert(&0, &Count::new(0)))
+        .unwrap();
+    newer.read().unwrap().check_counter(0);
+    assert_eq!(newer.read().unwrap().entries.len().unwrap(), 1);
+    assert_eq!(before.counters.len().unwrap(), 0);
+    drop((older, before, newer));
+
+    // An exclusive owner is reported at once instead of being waited for.
+    let owner = App::open_existing(&file.path).unwrap();
+    assert!(matches!(
+        App::builder().open_shared_or_create(&file.path),
+        Err(SharedOpenErr::Database(DatabaseErr::AlreadyOpen))
+    ));
+    drop(owner);
+    drop(older::App::open_existing(&file.path).unwrap());
     App::check_integrity(&file.path).unwrap();
 }
 
@@ -389,6 +508,37 @@ fn locks_follow_the_file_and_outlive_the_handle() {
         .unwrap()
         .check_counter(1);
     App::check_integrity(path).unwrap();
+}
+
+#[test]
+fn shared_starts_recover_after_a_killed_exclusive_writer() {
+    if let Some(path) = Peer::child_path() {
+        let db = App::open_existing(&path).unwrap();
+        db.increment();
+        Peer::pause("committed");
+        return;
+    }
+
+    let file = Fixture::new();
+    let mut peer = Peer::spawn(
+        "shared_starts_recover_after_a_killed_exclusive_writer",
+        &file.path,
+    );
+    peer.expect("committed");
+    peer.kill();
+    assert!(matches!(
+        App::builder().open_shared_existing(&file.path),
+        Err(SharedOpenErr::RecoveryRequired)
+    ));
+    thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                let db = App::builder().open_shared_or_create(&file.path).unwrap();
+                db.read().unwrap().check_counter(1);
+            });
+        }
+    });
+    App::check_integrity(&file.path).unwrap();
 }
 
 #[test]

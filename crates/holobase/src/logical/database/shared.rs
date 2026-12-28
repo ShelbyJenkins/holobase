@@ -1,7 +1,8 @@
 //! Holobase - Shared database opening
 //! ==================================
 //!
-//! A read-only guard excludes catalog changes while redb admits a shared writer.
+//! A read-only guard keeps exclusive opens out while redb admits a shared writer.
+//! Shared writers can only add tables to the catalog.
 
 use super::*;
 use ::redb::{ReadOnlyDatabase, TransactionError};
@@ -11,14 +12,14 @@ use std::{
     time::Duration,
 };
 
-/// A failure to open an existing database for shared access.
+/// A failure to open a database for shared access.
 #[derive(Debug, thiserror::Error)]
 pub enum SharedOpenErr {
     #[error(transparent)]
     Database(#[from] DatabaseErr),
-    #[error("the table {table} must be created by an exclusive open")]
+    #[error("the table {table} is missing, `open_or_create` or `open_shared_or_create` creates it")]
     TableMissing { table: &'static str },
-    #[error("the database needs an exclusive open for recovery")]
+    #[error("the database needs recovery by an exclusive open or `open_shared_or_create`")]
     RecoveryRequired,
     #[error("another process uses an incompatible file locking protocol")]
     LockProtocolMismatch,
@@ -44,10 +45,11 @@ impl SharedOpenErr {
 
 impl<D> DatabaseBuilder<D> {
     /// Opens a prepared database for reading and writing alongside other shared handles.
-    /// All declared tables and indexes must already exist. Use an exclusive open for
-    /// initialization, recovery or reconciliation after all handles and snapshots close.
+    /// All declared tables and indexes must already exist. Use [`Self::open_shared_or_create`]
+    /// for initialization or recovery, and an exclusive open for reconciliation after all
+    /// handles and snapshots close.
     ///
-    /// All writers must use compatible Holobase schemas and keep the catalog unchanged.
+    /// All writers must use compatible Holobase schemas and only add tables to the catalog.
     /// Use a local filesystem. Without byte-range locks, opening fails with
     /// [`SharedOpenErr::Unsupported`].
     ///
@@ -67,30 +69,102 @@ impl<D> DatabaseBuilder<D> {
     /// are untested. On iOS, drop all handles and snapshots before suspension.
     /// The system can terminate an app suspended while holding a file lock.
     pub fn open_shared_existing(&self, path: impl AsRef<Path>) -> Result<D, SharedOpenErr> {
+        self.open_shared(path.as_ref(), false)
+    }
+
+    /// Opens the database for shared access like [`Self::open_shared_existing`], or creates
+    /// it if the file is missing. Any number of processes can call this at once.
+    ///
+    /// Also creates missing declared tables, even while others have the database open, and
+    /// recovers after a crash. Changing the indexes of a stored table still takes
+    /// [`Self::reconcile`].
+    ///
+    /// Waits without a timeout while another process creates or recovers the database.
+    /// Until a new database has its tables, `open_shared_existing` and `read_existing` fail,
+    /// for example with [`DatabaseErr::FileForeign`].
+    ///
+    /// A redb file of another program is refused. If a crash left it open, it is recovered
+    /// first, which keeps its contents.
+    pub fn open_shared_or_create(&self, path: impl AsRef<Path>) -> Result<D, SharedOpenErr> {
+        self.open_shared(path.as_ref(), true)
+    }
+
+    fn open_shared(&self, path: &Path, create: bool) -> Result<D, SharedOpenErr> {
         TableSpec::assert_distinct(self.tables);
-        let file = SharedFile::open(path.as_ref())
+        let file = SharedFile::open(path, create)
             .map_err(|error| SharedOpenErr::database(error.into()))?;
         let mut builder = self.redb_builder(ConcurrencyMode::MultiWriter);
-        builder.set_repair_callback(::redb::RepairSession::abort);
 
         // Validate before redb can write even a recovery header. Keep the guard
         // open across both checks, but let each snapshot end with its check.
-        let guard = self
-            .open_shared_reader(file.reader, &builder)
-            .map_err(SharedOpenErr::database)?;
-        self.checked_read(&guard)?;
+        let guard = if create {
+            match builder.open_read_only_with_backend(FileBackend::new(file.reader)) {
+                // The writer open below waits for a peer that is still opening, recovers after
+                // a crash, finishes an interrupted creation and refuses files that are not redb's.
+                Err(DatabaseError::RepairAborted) => None,
+                Err(DatabaseError::Storage(StorageError::Io(error)))
+                    if error.kind() == ErrorKind::InvalidData =>
+                {
+                    None
+                }
+                opened => Some(opened),
+            }
+        } else {
+            builder.set_repair_callback(::redb::RepairSession::abort);
+            Some(self.open_shared_reader(file.reader, &builder))
+        }
+        .transpose()
+        .map_err(SharedOpenErr::database)?;
+        if let Some(guard) = &guard
+            && !(create && self.lacks_tables(guard)?)
+        {
+            self.checked_read(guard)?;
+        }
 
-        // Buffered opening writes would outlive redb's writer lock and could
-        // overwrite a peer's commit. Let redb publish them under its own lock.
-        let database = builder
-            .create_with_backend(FileBackend::new(file.writer))
-            .map_err(SharedOpenErr::database)?;
-        self.checked_read(&database)?;
-        guard.close().map_err(SharedOpenErr::database)?;
+        let database = Database {
+            database: Arc::new(
+                Self::open_shared_writer(file.writer, &builder).map_err(SharedOpenErr::database)?,
+            ),
+        };
+        let opened = &*database.database;
+        if create && self.lacks_tables(opened)? {
+            // No peer can commit during this write, so the catalog stays as it is read here.
+            let write = database.write()?;
+            let catalog = if Database::has_no_tables(opened)? {
+                Catalog::New(self.id)
+            } else {
+                Catalog::Existing(Database::stored_tables(opened, self.id)?)
+            };
+            database.check_tables(write, self.tables, catalog)?;
+        }
+        self.checked_read(opened)?;
+        if let Some(guard) = guard {
+            guard.close().map_err(SharedOpenErr::database)?;
+        }
 
-        Ok((self.wrap)(Database {
-            database: Arc::new(database),
-        }))
+        Ok((self.wrap)(database))
+    }
+
+    fn lacks_tables(&self, database: &impl ReadableDatabase) -> Result<bool, SharedOpenErr> {
+        Ok(Database::has_no_tables(database)?
+            || matches!(
+                self.checked_read(database),
+                Err(SharedOpenErr::TableMissing { .. })
+            ))
+    }
+
+    fn open_shared_writer(
+        file: File,
+        builder: &::redb::Builder,
+    ) -> Result<::redb::Database, DatabaseError> {
+        // A peer that confirms recovery in `open_shared_reader` excludes writers for a moment.
+        for _ in 0..3 {
+            match builder.create_with_backend(OpeningFile::shared(file.try_clone()?)) {
+                Err(DatabaseError::DatabaseAlreadyOpen) => thread::sleep(Duration::from_millis(5)),
+                opened => return opened,
+            }
+        }
+        builder.create_with_backend(OpeningFile::shared(file))
     }
 
     fn open_shared_reader(
@@ -165,9 +239,11 @@ struct SharedFile {
 
 impl SharedFile {
     #[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
-    fn open(path: &Path) -> io::Result<Self> {
-        let (writer, _writer_metadata) =
-            Self::open_regular(path, OpenOptions::new().read(true).write(true))?;
+    fn open(path: &Path, create: bool) -> io::Result<Self> {
+        let (writer, _writer_metadata) = Self::open_regular(
+            path,
+            OpenOptions::new().read(true).write(true).create(create),
+        )?;
 
         #[cfg(windows)]
         let reader = Self::reopen(&writer)?;
@@ -185,7 +261,7 @@ impl SharedFile {
     }
 
     #[cfg(not(any(windows, target_os = "linux", target_vendor = "apple")))]
-    fn open(_: &Path) -> io::Result<Self> {
+    fn open(_: &Path, _: bool) -> io::Result<Self> {
         Err(ErrorKind::Unsupported.into())
     }
 

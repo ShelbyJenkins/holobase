@@ -155,9 +155,9 @@ impl Database {
 
                 /// Commits the changes if `change` succeeds and drops them if it fails.
                 ///
-                /// Use the supplied transaction inside `change`. Calling `write` or
-                /// `open_shared_existing` for the same file can deadlock, even if
-                /// you use another handle.
+                /// Use the supplied transaction inside `change`. Calling `write`,
+                /// `open_shared_existing` or `open_shared_or_create` for the same file
+                /// can deadlock, even if you use another handle.
                 pub fn write<R, E: ::core::convert::From<#logical::TableErr>>(
                     &self,
                     change: impl ::core::ops::FnOnce(

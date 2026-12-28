@@ -312,9 +312,9 @@ fn other_files_are_refused_and_stay_as_they_are() {
         errors
     };
 
-    let path = new_path("text.redb");
-    fs::write(&path, "not a database").unwrap();
-    assert!(matches!(refused(&path)[0], DatabaseErr::Backend { .. }));
+    let text = new_path("text.redb");
+    fs::write(&text, "not a database").unwrap();
+    assert!(matches!(refused(&text)[0], DatabaseErr::Backend { .. }));
 
     let unidentified = new_path("unidentified.redb");
     change(&unidentified, |write| {
@@ -331,9 +331,38 @@ fn other_files_are_refused_and_stay_as_they_are() {
         write.open_table(numbers).unwrap();
     });
 
-    // What an interrupted creation leaves. Only `open_or_create` finishes it.
+    // What an interrupted creation leaves. Only an open that can create finishes it.
     let unfinished = new_path("unfinished.redb");
     drop(redb::Database::create(&unfinished).unwrap());
+    // redb writes the file length, then the header, and its magic number last.
+    let mut stages = vec![fs::read(&unfinished).unwrap()];
+    let (header, rest) = stages[0].split_at(320);
+    let without_magic = [&[0; 9], &header[9..], &vec![0; rest.len()]].concat();
+    stages.push(vec![0; without_magic.len()]);
+    stages.push(without_magic);
+    stages.push(Vec::new());
+    for stage in stages {
+        let path = new_path("stage.redb");
+        fs::write(&path, &stage).unwrap();
+        assert!(plain::AppDatabase::open_existing(&path).is_err());
+        assert!(plain::AppDatabase::read_existing(&path).is_err());
+        assert!(builder.open_shared_existing(&path).is_err());
+        assert!(fs::read(&path).unwrap() == stage);
+        drop(plain::AppDatabase::open_or_create(&path).unwrap());
+        plain::AppDatabase::check_integrity(&path).unwrap();
+
+        #[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
+        {
+            fs::write(&path, &stage).unwrap();
+            drop(builder.open_shared_or_create(&path).unwrap());
+            plain::AppDatabase::check_integrity(&path).unwrap();
+        }
+    }
+    let mut data_after_zeros = vec![0; 100_000];
+    *data_after_zeros.last_mut().unwrap() = 1;
+    let zeros = new_path("zeros.bin");
+    fs::write(&zeros, data_after_zeros).unwrap();
+    assert!(matches!(refused(&zeros)[0], DatabaseErr::Backend { .. }));
     #[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
     assert!(matches!(
         plain::AppDatabase::read_existing(&unfinished),
@@ -359,6 +388,12 @@ fn other_files_are_refused_and_stay_as_they_are() {
     drop(OtherDatabase::create_new(&other).unwrap());
     let newer = new_path("newer.redb");
     drop(AppDatabase::open_or_create(&newer).unwrap());
+    #[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
+    for file in [&text, &unidentified, &zeros, &path, &format, &other, &newer] {
+        let before = fs::read(file).unwrap();
+        assert!(builder.open_shared_or_create(file).is_err());
+        assert!(fs::read(file).unwrap() == before);
+    }
     for crashed in [false, true] {
         if crashed {
             for file in [&path, &format, &other, &newer] {

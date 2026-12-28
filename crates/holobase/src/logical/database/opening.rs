@@ -25,6 +25,7 @@ pub struct OpeningFile(Arc<Opening>);
 struct Opening {
     file: FileBackend,
     original_len: OnceLock<u64>,
+    is_shared: bool,
     accepted: AtomicBool,
     changes: Mutex<Vec<Change>>,
 }
@@ -38,10 +39,21 @@ enum Change {
 
 impl OpeningFile {
     fn new(file: File) -> Self {
+        Self::with(file, false)
+    }
+
+    /// Writes straight to the file. Buffered writes would outlive redb's writer lock and
+    /// could overwrite a peer's commit.
+    pub fn shared(file: File) -> Self {
+        Self::with(file, true)
+    }
+
+    fn with(file: File, is_shared: bool) -> Self {
         Self(Arc::new(Opening {
             file: FileBackend::new(file),
             original_len: OnceLock::new(),
-            accepted: AtomicBool::new(false),
+            is_shared,
+            accepted: AtomicBool::new(is_shared),
             changes: Mutex::new(Vec::new()),
         }))
     }
@@ -99,13 +111,33 @@ impl OpeningFile {
         Ok((database, catalog))
     }
 
-    // Sample the length only after redb has acquired its lock.
+    // Sample the length only after redb has acquired its lock. An unfinished file counts
+    // as empty, so that redb initializes it again.
     fn original_len(&self) -> Result<u64, BackendError> {
         if let Some(&len) = self.0.original_len.get() {
             return Ok(len);
         }
-        let len = self.0.file.len()?;
+        let mut len = self.0.file.len()?;
+        if self.is_unfinished(len)? {
+            len = 0;
+        }
         Ok(*self.0.original_len.get_or_init(|| len))
+    }
+
+    // redb sets the length of a new file first and writes its magic number last. If that
+    // is interrupted, the file has nothing but zeros around the rest of the header.
+    fn is_unfinished(&self, len: u64) -> Result<bool, BackendError> {
+        const MAGIC_NUMBER_LEN: usize = 9;
+        const HEADER_LEN: usize = 320;
+        const MAX_NEW_FILE_LEN: u64 = 1 << 20;
+
+        if !(HEADER_LEN as u64..=MAX_NEW_FILE_LEN).contains(&len) {
+            return Ok(false);
+        }
+        let mut bytes = vec![0; len as usize];
+        self.0.file.read(0, &mut bytes)?;
+        bytes.drain(MAGIC_NUMBER_LEN..HEADER_LEN);
+        Ok(bytes.iter().all(|&byte| byte == 0))
     }
 
     fn accept(&self) -> Result<(), BackendError> {
@@ -138,6 +170,10 @@ impl OpeningFile {
 
 impl StorageBackend for OpeningFile {
     fn len(&self) -> Result<u64, BackendError> {
+        // redb asks for the length first, while its lock keeps every peer from writing.
+        if self.0.is_shared && self.0.original_len.get().is_none() && self.original_len()? == 0 {
+            self.0.file.set_len(0)?;
+        }
         if self.0.accepted.load(Ordering::Acquire) {
             return self.0.file.len();
         }
