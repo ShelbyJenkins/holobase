@@ -80,30 +80,27 @@ A table is created only when no physical table with the requested name exists.
 
 When the physical name already exists, Holobase opens it only after validating the table kind and every required column type name. Differences return a schema or kind error rather than creating a new table or reinterpreting its B-tree.
 
-Validation occurs before application records are accessed. Opening a table does not require scanning and decoding every row; individual records are validated when read.
+Validation occurs before application records are accessed. Opening a table does not scan or decode its rows. A field of a record is validated when it is read, and an explicit integrity check scans the whole file.
 
 The following changes therefore prevent an existing table from opening through the changed declaration:
 
-- a nominal newtype rename;
 - a field or variant rename;
 - a stored structural change;
 - a declaration reorder;
-- a payload marker change;
-- a non-default local precedence change;
 - a nested schema change;
 - changing between ordinary and multimap table kinds.
 
-Explicit positions that still resolve to declaration order do not change the canonical schema and therefore do not create a mismatch.
+Renaming a struct, an enum, or a newtype does not change the schema and therefore does not create a mismatch. Renaming a table does not create one either: it selects a different physical table.
 
 A schema match does not authorize changing a global codec or comparator algorithm. Such changes require an explicit format migration even when structural text remains unchanged.
 
 # Iteration
 
-Forward iteration follows the table's persistent comparator. Structural keys and multimap members therefore iterate by resolved field, variant, and nested comparison order.
+Forward iteration follows the table's persistent comparator. Structural keys and multimap members therefore iterate by field, variant, and nested value, in declaration order.
 
 Table iterators are double-ended. An application scans a complete table in reverse by consuming the back of the iterator rather than storing a descending comparator or maintaining a second table identity.
 
-Range boundaries and cursor movement use the same logical comparator equality as lookup, insertion, and removal. Payload differences do not create additional boundary points.
+Range boundaries and cursor movement use the same logical comparator equality as lookup, insertion, and removal.
 
 # Managed database boundary
 

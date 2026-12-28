@@ -1,9 +1,45 @@
 # Holobase
 
-Pending documentation tasks
+Holobase is a typed database layer over redb. Records and keys are ordinary Rust structs and enums. Tables, indexes, and the database are declared with macros and checked when compiling.
 
-- Document that key comparison intentionally performs full rkyv validation on both archives, and benchmark any proposed incremental-validation or caching design before changing that safe default.
-- Rewrite the schema, rkyv, ordering, and storable design notes for the validated schema grammar, definition-qualified newtype identities, controlled admission mode, internal byte adapter, and checked fixed-width encodings.
+```rust
+use holobase::{database, holobase, record_table};
+
+#[holobase]
+pub struct Human {
+    created: u64,
+    email: String,
+}
+
+// The key, the record, the table and its version, and its indexes.
+record_table!(u64, Human, pub Humans, 1, indexes(unique email, many created));
+
+database! {
+    pub AppDatabase<1> {
+        humans: Humans<1>,
+    }
+}
+
+fn example() -> Result<(), Box<dyn std::error::Error>> {
+    let database = AppDatabase::open_or_create("app.redb")?;
+
+    let human = Human {
+        created: 10,
+        email: "human@example.com".to_owned(),
+    };
+    database.write(|tx| tx.humans.insert(&1, &human))?;
+
+    let read = database.read()?;
+    if let Some((key, human)) = read.humans.email().get("human@example.com")? {
+        // The record is not decoded. Only this field is read.
+        println!("{} was created at {}", key.view(), human.view().created());
+    }
+
+    Ok(())
+}
+```
+
+The reasons behind the design are in [docs/design](docs/design/README.md).
 
 Conditions in which it may panic
 
@@ -18,4 +54,4 @@ Conditions in which a damaged file may end the program, which cannot be caught
 - redb follows a damaged page that points to itself until the stack is full.
 - A damaged page number asks for up to 4 GiB of memory, and there is not enough.
 
-
+`check_integrity` looks for damage in the whole file and reports it as an error. Opening a database does not look for it.
