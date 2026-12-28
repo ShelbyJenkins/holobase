@@ -170,6 +170,13 @@ fn read_existing_needs_only_read_permission() {
     use indexed::AppDatabase;
 
     let path = new_path("readonly.redb");
+    let directory = path.parent().unwrap();
+    assert!(AppDatabase::read_existing(directory).is_err());
+    assert!(
+        AppDatabase::builder()
+            .open_shared_existing(directory)
+            .is_err()
+    );
     assert!(matches!(
         AppDatabase::read_existing(&path),
         Err(SharedOpenErr::Database(DatabaseErr::FileMissing))

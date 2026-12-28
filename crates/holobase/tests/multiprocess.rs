@@ -338,8 +338,25 @@ fn locks_follow_the_file_and_outlive_the_handle() {
     let file = Fixture::new();
     let alias = file.path.with_extension("link");
     let moved = file.path.with_extension("moved");
-    fs::hard_link(&file.path, &alias).unwrap();
-    let exclusive = App::open_existing(&alias).unwrap();
+    #[cfg(windows)]
+    const ERROR_INVALID_FUNCTION: i32 = 1;
+    #[cfg(windows)]
+    const ERROR_NOT_SUPPORTED: i32 = 50;
+    let alias = match fs::hard_link(&file.path, &alias) {
+        Ok(()) => Some(alias),
+        Err(error) if error.kind() == io::ErrorKind::Unsupported => None,
+        #[cfg(windows)]
+        Err(error)
+            if matches!(
+                error.raw_os_error(),
+                Some(ERROR_INVALID_FUNCTION | ERROR_NOT_SUPPORTED)
+            ) =>
+        {
+            None
+        }
+        Err(error) => panic!("could not create test hard link: {error}"),
+    };
+    let exclusive = App::open_existing(alias.as_deref().unwrap_or(&file.path)).unwrap();
     let mut peer = Peer::spawn("locks_follow_the_file_and_outlive_the_handle", &file.path);
     peer.expect("excluded");
     drop(exclusive);
@@ -348,8 +365,9 @@ fn locks_follow_the_file_and_outlive_the_handle() {
 
     fs::rename(&file.path, &moved).unwrap();
     fs::write(&file.path, b"replacement").unwrap();
+    let path = alias.as_deref().unwrap_or(&moved);
     assert!(matches!(
-        App::open_existing(&alias),
+        App::open_existing(path),
         Err(DatabaseErr::AlreadyOpen)
     ));
     assert!(matches!(
@@ -359,7 +377,7 @@ fn locks_follow_the_file_and_outlive_the_handle() {
     peer.resume();
     peer.expect("snapshot");
     assert!(matches!(
-        App::reconcile(&alias),
+        App::reconcile(path),
         Err(DatabaseErr::AlreadyOpen)
     ));
     peer.finish();
@@ -370,7 +388,7 @@ fn locks_follow_the_file_and_outlive_the_handle() {
         .read()
         .unwrap()
         .check_counter(1);
-    App::check_integrity(&alias).unwrap();
+    App::check_integrity(path).unwrap();
 }
 
 #[test]

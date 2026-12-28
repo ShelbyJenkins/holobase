@@ -5,7 +5,11 @@
 
 use super::*;
 use ::redb::{ReadOnlyDatabase, TransactionError};
-use std::{fs::File, io, thread, time::Duration};
+use std::{
+    fs::{File, Metadata},
+    io, thread,
+    time::Duration,
+};
 
 /// A failure to open an existing database for shared access.
 #[derive(Debug, thiserror::Error)]
@@ -140,7 +144,8 @@ impl ReadTransaction {
         builder: &DatabaseBuilder<D>,
         path: &Path,
     ) -> Result<Self, SharedOpenErr> {
-        let file = File::open(path).map_err(|error| SharedOpenErr::database(error.into()))?;
+        let (file, _) = SharedFile::open_regular(path, OpenOptions::new().read(true))
+            .map_err(|error| SharedOpenErr::database(error.into()))?;
         let shared = builder.redb_builder(ConcurrencyMode::MultiWriter);
         let database = builder
             .open_shared_reader(file, &shared)
@@ -161,23 +166,17 @@ struct SharedFile {
 impl SharedFile {
     #[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
     fn open(path: &Path) -> io::Result<Self> {
-        let writer = OpenOptions::new().read(true).write(true).open(path)?;
-        let metadata = writer.metadata()?;
-        if !metadata.is_file() {
-            return Err(io::Error::new(
-                ErrorKind::InvalidInput,
-                "expected a regular database file",
-            ));
-        }
+        let (writer, _writer_metadata) =
+            Self::open_regular(path, OpenOptions::new().read(true).write(true))?;
 
         #[cfg(windows)]
         let reader = Self::reopen(&writer)?;
         #[cfg(unix)]
         let reader = {
             use std::os::unix::fs::MetadataExt;
-            let reader = File::open(path)?;
-            let other = reader.metadata()?;
-            if (metadata.dev(), metadata.ino()) != (other.dev(), other.ino()) {
+            let (reader, metadata) = Self::open_regular(path, OpenOptions::new().read(true))?;
+            if (_writer_metadata.dev(), _writer_metadata.ino()) != (metadata.dev(), metadata.ino())
+            {
                 return Err(io::Error::other("the database file changed while opening"));
             }
             reader
@@ -188,6 +187,26 @@ impl SharedFile {
     #[cfg(not(any(windows, target_os = "linux", target_vendor = "apple")))]
     fn open(_: &Path) -> io::Result<Self> {
         Err(ErrorKind::Unsupported.into())
+    }
+
+    fn open_regular(path: &Path, options: &mut OpenOptions) -> io::Result<(File, Metadata)> {
+        #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+
+            // Opening a FIFO can wait before we can inspect the descriptor.
+            options.custom_flags(libc::O_NONBLOCK);
+        }
+
+        let file = options.open(path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "expected a regular database file",
+            ));
+        }
+        Ok((file, metadata))
     }
 
     #[cfg(windows)]
