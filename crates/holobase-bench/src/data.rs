@@ -1,13 +1,14 @@
 //! Holobase Bench - Data
 //! ======================
 //!
-//! The records that both databases store. They are the same in every run.
+//! The records that all databases store. They are the same in every run.
 
 use holobase::holobase;
+use serde::{Deserialize, Serialize};
 use std::{hint::black_box, ops::Range};
 
 #[holobase]
-#[derive(Clone, Hash)]
+#[derive(Clone, Hash, Serialize, Deserialize)]
 pub struct User {
     pub email: String,
     pub team: u64,
@@ -28,12 +29,14 @@ impl User {
 }
 
 #[holobase]
+#[derive(Serialize, Deserialize)]
 pub struct Message {
     pub author: u64,
     pub text: String,
 }
 
 #[holobase]
+#[derive(Serialize, Deserialize)]
 pub struct Object {
     pub size: u64,
     pub kind: u64,

@@ -41,9 +41,10 @@ impl Measured {
 One quick run can be off by a third, and by much more while other programs are busy. Run it
 again if a number surprises you, and use --against to compare two versions of holobase.";
     pub const OWN_NOTES: &'static str = "\
-SQLite adds up by itself. With holobase the program does that.
-After a crash holobase reads all records and SQLite only its log, so that difference grows
-with --rows.
+redb + bincode: redb without holobase. Every read decodes the whole record.
+SQLite adds up by itself. With holobase and redb the program does that.
+After a crash holobase and redb read all records and SQLite only its log, so that difference
+grows with --rows.
 The file of holobase doubles when it is full, so it can be 2 to 3 times as large as that of
 SQLite, depending on the number of records.";
     pub const PUBLISHED_NOTES: &'static str = "\
@@ -60,7 +61,7 @@ rounds, so it can differ from that of the two times. In brackets is the range th
 ratio of this run is in with a probability of 95%. Another start of the program can differ
 by more.
 
-holobase: only one program can use the file, with any number of threads.
+holobase and redb: only one program can use the file, with any number of threads.
 SQLite relaxed: a power cut can undo the last commits (synchronous=NORMAL).
 SQLite mapped: a disk error while reading ends the program (mmap_size=1 GiB).
 SQLite exclusive: only one connection can use the file (locking_mode=EXCLUSIVE).
@@ -84,30 +85,38 @@ SQLite journal: reading and writing hold each other up (journal_mode=TRUNCATE)."
 
     pub fn print(&self) {
         let [holobase, sqlite] = [Setup::Holobase, Setup::Sqlite].map(|setup| self.rounds(setup));
+        let show = |rounds: &Rounds| self.unit.show(rounds.middle().median);
+        println!(
+            "{:<54}{:>10}{:>10}   {}",
+            self.case,
+            show(holobase),
+            show(sqlite),
+            self.verdict(sqlite)
+        );
+        for (setup, rounds) in &self.setups {
+            let (name, time) = (setup.name(), show(rounds));
+            if setup.is_redb() {
+                println!("{name:>54}{:>10}{time:>10}   {}", "", self.verdict(rounds));
+            } else if !matches!(setup, Setup::Holobase | Setup::Sqlite) {
+                println!("{:<64}{time:>10}   {name}", "");
+            }
+        }
+    }
+
+    /// How holobase compares with another set-up.
+    fn verdict(&self, other: &Rounds) -> String {
         let [better, worse] = match self.unit {
             Unit::Nanoseconds => ["faster", "slower"],
             Unit::Bytes => ["smaller", "larger"],
         };
-        let Middle { low, median, high } = holobase.ratio(sqlite);
-        let verdict = if low > 1.0 {
+        let Middle { low, median, high } = self.rounds(Setup::Holobase).ratio(other);
+        if low > 1.0 {
             format!("{median:.2} times {better} ({low:.2} to {high:.2})")
         } else if high < 1.0 {
             let [low, median, high] = [high, median, low].map(f64::recip);
             format!("{median:.2} times {worse} ({low:.2} to {high:.2})")
         } else {
             format!("about the same ({low:.2} to {high:.2} times {better})")
-        };
-        let show = |rounds: &Rounds| self.unit.show(rounds.middle().median);
-        println!(
-            "{:<54}{:>10}{:>10}   {verdict}",
-            self.case,
-            show(holobase),
-            show(sqlite)
-        );
-        for (setup, rounds) in &self.setups {
-            if !matches!(setup, Setup::Holobase | Setup::Sqlite) {
-                println!("{:<64}{:>10}   {}", "", show(rounds), setup.name());
-            }
         }
     }
 

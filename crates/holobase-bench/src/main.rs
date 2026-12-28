@@ -1,12 +1,13 @@
 //! Holobase Bench
 //! ===============
 //!
-//! Compares holobase with SQLite, or two versions of holobase with each other.
+//! Compares holobase with SQLite and with redb alone, or two versions of holobase with each other.
 
 mod cases;
 mod data;
 mod holobase;
 mod players;
+mod redb;
 mod report;
 mod sqlite;
 mod store;
@@ -15,7 +16,7 @@ mod tatp;
 mod ycsb;
 
 use crate::{
-    cases::*, data::*, holobase::Holobase, report::*, sqlite::Sqlite, store::*, system::*,
+    cases::*, data::*, holobase::Holobase, redb::*, report::*, sqlite::Sqlite, store::*, system::*,
 };
 use std::{
     fs,
@@ -70,8 +71,8 @@ struct Args {
 
 impl Args {
     const USAGE: &'static str = "\
-Compares holobase with SQLite. Both store the same records, do the same work and
-promise the same: a commit has reached the disk when it returns.
+Compares holobase with SQLite and with redb alone. All store the same records, do the same
+work and promise the same: a commit has reached the disk when it returns.
 
 cargo run --release -- [WORD] [OPTIONS]
 
@@ -91,7 +92,7 @@ With `cargo run --release --features published -- [WORD] [OPTIONS]` it runs the 
 published benchmarks instead of our own: TATP, YCSB, and the player of the Rust serialization
 benchmark.
 
-Not measured: memory use (both may keep 1 GiB), several threads that write at once,
+Not measured: memory use (each may keep 1 GiB), several threads that write at once,
 databases larger than the memory, files that the system has not cached, several programs
 with one file, large values.";
 
@@ -159,12 +160,14 @@ with one file, large values.";
         }
 
         let data = Data::new(self.rows);
-        let setups = if self.is_quick {
-            &Setup::ALL[..2]
-        } else {
-            &Setup::ALL
-        };
-        let contestants = Contestants::new(&folder.0, setups, &data);
+        let mut setups = Setup::ALL.to_vec();
+        if self.is_quick {
+            setups.truncate(Setup::QUICK);
+        }
+        if cfg!(feature = "published") {
+            setups.retain(|setup| !setup.is_redb());
+        }
+        let contestants = Contestants::new(&folder.0, &setups, &data);
         Measured::print_head();
         for (at, case) in self.cases() {
             let rounds = if self.is_quick {
@@ -286,6 +289,10 @@ impl<'data> Contestants<'data> {
     fn new(dir: &Path, setups: &[Setup], data: &'data Data) -> Self {
         let contestant = |setup: &Setup| -> (Setup, Box<dyn Contestant + 'data>) {
             match setup {
+                Setup::RedbBincode => (
+                    *setup,
+                    Box::new(Bench::<Redb<Bincode>>::new(dir, *setup, data)),
+                ),
                 Setup::Holobase => (*setup, Box::new(Bench::<Holobase>::new(dir, *setup, data))),
                 _ => (*setup, Box::new(Bench::<Sqlite>::new(dir, *setup, data))),
             }
@@ -340,6 +347,8 @@ impl<'data> Contestants<'data> {
         let data = Data::new(rows.parse().unwrap());
         if setup == Setup::Holobase.name() {
             Bench::<Holobase>::write_and_crash(&dir, Setup::Holobase, &data)
+        } else if setup == Setup::RedbBincode.name() {
+            Bench::<Redb<Bincode>>::write_and_crash(&dir, Setup::RedbBincode, &data)
         } else {
             Bench::<Sqlite>::write_and_crash(&dir, Setup::Sqlite, &data)
         }

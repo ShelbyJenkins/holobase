@@ -43,10 +43,18 @@ impl Holobase {
     const FILE: &'static str = "database.redb";
 
     pub fn describe() -> String {
-        let mut lock = include_str!("../Cargo.lock").lines();
-        lock.find(|line| *line == "name = \"redb\"").unwrap();
+        let version = |name| {
+            let mut lock = include_str!("../Cargo.lock").lines();
+            lock.find(|line| *line == format!("name = \"{name}\""))
+                .unwrap();
+            lock.next().unwrap()
+        };
 
-        format!("holobase with redb, {}", lock.next().unwrap())
+        format!(
+            "holobase with redb, {}, beside redb alone with bincode, {}",
+            version("redb"),
+            version("bincode"),
+        )
     }
 
     fn write(&self, change: impl FnOnce(&mut AppWrite<'_>) -> Result<(), TableErr>) {
