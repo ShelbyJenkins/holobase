@@ -13,7 +13,7 @@ Every logical column is presented to redb as opaque bytes and stored bytes are r
 
 This prevents redb from eagerly producing an owned logical value when a record is read. 
 
-While redb owns the bytes and their guard lifetime; the logical layer allows the user to decide whether the caller needs a borrowed view or an owned value.
+While redb owns the bytes and their guard lifetime, the logical layer allows the user to decide whether the caller needs a borrowed view or an owned value.
 
 Additionally, `Value`'s `as_bytes` and `from_bytes` cannot return errors. The logical layer encodes a value before passing it to redb, so a value that is too large is returned as an error. Malformed stored bytes cause a panic. They have to in the `Key` trait's `compare` function, which cannot return errors, and reads follow the same rule.
 
@@ -67,9 +67,9 @@ These representations are separate because they need not be the same type:
 - A struct reads as a view with one function for each field. The function checks and returns that field and no other.
 - An enum is checked as a whole and reads as a borrowed archived reference.
 
-`Storable` applies only to a standalone stored root. A type that may occur inside an archived root does not need to be independently storable.
+Every type inside a stored type must be `Storable` too: the type of each field, the values of each enum variant, and the elements of a container.
  
-However, types *anywhere* in the archived graph must implement `RkyvAdmitted`. This proves that the archived root and every archived object reachable from it require only byte alignment under the pinned rkyv configuration. This makes direct access independent of the address at which redb returns the stored byte slice.
+`Storable` includes `RkyvAdmitted`, so types *anywhere* in the archived graph implement it. This proves that the archived root and every archived object reachable from it require only byte alignment under the pinned rkyv configuration. This makes direct access independent of the address at which redb returns the stored byte slice.
 
 # Write behavior is not zero-copy
 
@@ -107,7 +107,7 @@ Structs and enums are stored as rkyv archives. Their fields have no meaning apar
 
 Admission is a compile-time property; validation of the actual bytes remains a runtime property. Neither replaces the other.
 
-The rkyv serializer configuration is part of the persistent encoding contract. Changing endianness, pointer width, or alignment mode is breaks any existing storage.
+The rkyv serializer configuration is part of the persistent encoding contract. Changing endianness, pointer width, or alignment mode breaks any existing storage.
 
 # Storage identity
 
@@ -115,9 +115,9 @@ The schema is the storage identity. It is defined in [schema.md](schema.md) and 
 
 The storage identity of a type must be stable and any changes must be detected:
 
-* Generated at compile time from the payload’s declared persistent structure and recursively from every type reached through its fields..
+* Generated at compile time from the payload's declared persistent structure and recursively from every type reached through its fields.
   * It is not versioned or manually named. It does not contain the names of structs, enums, or newtypes.
-  * It schema, not Rust memory layout. It must not depend on field offsets, padding, enum layout, compiler version, target architecture, or any other toolchain-specific detail. This makes the identity deterministic across toolchains: the same declared schema under the same encoding must produce the same storage identity wherever the library is built.
+  * It describes the schema, not Rust memory layout. It must not depend on field offsets, padding, enum layout, compiler version, target architecture, or any other toolchain-specific detail. This makes the identity deterministic across toolchains: the same declared schema under the same encoding must produce the same storage identity wherever the library is built.
   * This is a persistent format: once stored we cannot change how they are generated. This commits the project to the algorithm that produced it.
 * The derived identity must change whenever the schema is added to, removed from, reordered, or structurally changed, including when that change occurs in any nested type reached through fields.
 * Stored as part of its `type_name`.

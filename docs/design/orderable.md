@@ -52,11 +52,11 @@ Ordering must guarantee totality, determinism, and equality for **identical** ob
 
 Changes in order cause changes in database behavior: lookups may miss existing keys, range boundaries may select the wrong records, removals may target the wrong key, and iteration may no longer follow the tree's physical order. Therefore, ordering compatibility is independent from storage compatibility. 
 
-A key's redb type identity contains both its storage identity and its ordering identity as part of it's `type_name`. 
+A key's redb `type_name` is its schema, which covers both storage and order. 
 
 Changes cannot be detected at compile time, so they will be detected and returned as errors on database open, before any record is accessed.
 
-This rule is recursive. If type `Bar` changes its ordering, than `Foo(Bar)` also changes it's ordering.
+This rule is recursive. If type `Bar` changes its ordering, then `Foo(Bar)` also changes its ordering.
 
 # Ordering for archived and composite types
 
@@ -96,9 +96,9 @@ A `#[holobase(newtype)]` struct has exactly one field and compares like that fie
 
 # `Ord` is a black box
 
-It would be nice if we could reuse an `Ord` trait implementation. However, `Ord` does not expose the field sequence or decision points used by the implementation, and it cannot be injected with archived-field access. It is a black box, and cannot be reused for here for incremental comparisons.
+It would be nice if we could reuse an `Ord` trait implementation. However, `Ord` does not expose the field sequence or decision points used by the implementation, and it cannot be injected with archived-field access. It is a black box, and cannot be reused here for incremental comparisons.
 
-While we *could* use it by first deserializing and materalizing the entire object before calling `Ord`, it would defeat the purpose of this project.
+While we *could* use it by first deserializing and materializing the entire object before calling `Ord`, it would defeat the purpose of this project.
 
 # Persistent compatibility
 
