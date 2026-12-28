@@ -1,16 +1,12 @@
 //! Holobase - Materialized schema identity
 //! ========================================
 //!
-//! Binds a stored type to the schema id materialized for one concrete table
-//! column.
+//! Hands the schema id of a column to redb.
 
 use crate::logical::Storable;
 
-/// Supplies the schema id redb uses for one stored column type.
-///
-/// The id is rendered where the complete stored type becomes concrete. This
-/// separate provider lets generic storage adapters carry that rendered value
-/// without asking the generic [`Storable`] implementation to allocate it.
+/// The schema id of a column that stores an `S`. A generic type cannot render its own
+/// id, so each table renders those of its columns.
 #[doc(hidden)]
 pub trait SchemaIdentity<S: Storable + ?Sized>: 'static {
     const REDB_TYPE_NAME: &'static str;

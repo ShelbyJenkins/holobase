@@ -1,13 +1,7 @@
 //! Holobase - Native boolean logical type
 //! ========================================
 //!
-//! Implements storage and ordering for boolean values.
-//!
-//! One byte, and only two of its patterns are a value. `view` rejects the rest
-//! instead of treating nonzero as true, so a column cannot drift into a third
-//! state that compares as neither.
-//!
-//! `false` orders before `true`, matching `Ord` for `bool`.
+//! Stored as one byte, `0` or `1`. Reading any other panics.
 
 use super::*;
 

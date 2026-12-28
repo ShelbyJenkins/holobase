@@ -44,40 +44,37 @@ impl SharedOpenErr {
 }
 
 impl<D> DatabaseBuilder<D> {
-    /// Opens a prepared database for reading and writing alongside other shared handles.
-    /// All declared tables and indexes must already exist. Use [`Self::open_shared_or_create`]
-    /// for initialization or recovery, and an exclusive open for reconciliation after all
-    /// handles and snapshots close.
+    /// Opens a prepared database for reading and writing, while other handles and processes
+    /// have it open in the same way.
     ///
-    /// All writers must use compatible Holobase schemas and only add tables to the catalog.
-    /// Use a local filesystem. Without byte-range locks, opening fails with
-    /// [`SharedOpenErr::Unsupported`].
+    /// All declared tables and indexes must already exist. [`Self::open_shared_or_create`]
+    /// creates missing tables and recovers after a crash. [`Self::reconcile`] changes
+    /// indexes, once all handles and snapshots are closed. All writers must declare
+    /// compatible tables, and may add tables but not change or delete any.
     ///
-    /// `write` and calls to this method can wait for an active write transaction
-    /// on the same file to finish. There is no timeout. On an open handle,
-    /// `try_write` skips the closure when another writer is busy.
+    /// # Waiting
     ///
-    /// redb also takes short internal locks. A peer suspended while it holds
-    /// one can stall `try_write`, `read`, opening and the final shared handle
-    /// drop indefinitely. A stalled `try_write` can hold the writer lock, so
-    /// other handles see a busy writer until the peer resumes or exits.
+    /// This method and `write` can wait for another writer to finish, without a timeout.
+    /// `try_write` does not wait for one.
     ///
-    /// Drop all handles and snapshots before replacing the database file.
-    /// Existing handles keep using the original file. New opens can use the
-    /// replacement without warning.
+    /// redb also takes short internal locks, and on Windows one more when it opens the
+    /// database or commits. If a process is suspended while it holds one, then opening,
+    /// `read`, `try_write` and dropping the last shared handle can stall in the others
+    /// until it resumes or exits. A stalled `try_write` can hold the writer lock, which
+    /// looks like a busy writer to the rest.
     ///
-    /// # Platforms
+    /// # Files and platforms
     ///
-    /// On Windows, redb uses one more internal lock to check for other handles.
-    /// A peer suspended while it opens the database or commits can hold it,
-    /// with the same effect.
+    /// Use a local filesystem. Without byte-range locks, this fails with
+    /// [`SharedOpenErr::Unsupported`]. Drop all handles and snapshots before replacing the
+    /// file: open handles keep using the old one, and new ones can use the replacement
+    /// without a warning.
     ///
-    /// On Unix, a child created by `fork` without `exec` can keep database locks
-    /// alive after the parent exits.
+    /// On Unix, a child created by `fork` without `exec` can keep the locks after its
+    /// parent exits. On iOS, drop all handles and snapshots before the app is suspended,
+    /// because the system can end an app that is suspended while it holds a file lock.
     ///
-    /// Shared access is tested on Windows, Linux and macOS. Other Apple targets
-    /// are untested. On iOS, drop all handles and snapshots before suspension.
-    /// The system can terminate an app suspended while holding a file lock.
+    /// Tested on Windows, Linux and macOS. Other Apple systems are untested.
     pub fn open_shared_existing(&self, path: impl AsRef<Path>) -> Result<D, SharedOpenErr> {
         self.open_shared(path.as_ref(), false)
     }

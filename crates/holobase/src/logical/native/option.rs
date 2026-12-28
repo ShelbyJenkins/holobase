@@ -1,17 +1,9 @@
 //! Holobase - Native optional logical types
 //! ========================================
 //!
-//! Implements storage and ordering for optional values.
-//!
-//! One tag byte, then the contained value's own encoding. The payload runs to
-//! the end of the buffer, so unlike a frame element it needs no length prefix
-//! of its own.
-//!
-//! `None` is padded out to the contained width when that width is fixed, so
-//! `Option<u64>` stays fixed-width at nine bytes rather than costing the column
-//! its layout for the sake of one byte. The padding must be zero.
-//!
-//! Ordering puts `None` before `Some`, matching `Ord` for `Option`.
+//! Stored as a tag byte and then the value. If the value has a fixed width,
+//! `None` is filled up with zeros to the same length: an `Option<u64>` always
+//! takes nine bytes.
 
 use super::*;
 

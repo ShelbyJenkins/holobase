@@ -1,17 +1,8 @@
 //! Holobase - Native character logical type
 //! ========================================
 //!
-//! Implements storage and ordering for Unicode scalar values.
-//!
-//! Three bytes at the root, because a scalar value never exceeds `0x10FFFF`,
-//! against four bytes archived, where rkyv keeps a `u32`. This is the type that
-//! proves root and archived encodings are separate: a container's fixed width
-//! is `T::FIXED_WIDTH * N` precisely because a frame holds root encodings,
-//! and that product would be wrong by a byte per element if it were reasoning
-//! about archived ones.
-//!
-//! `view` rejects surrogates and out-of-range values rather than handing back a
-//! `char` that is not one.
+//! Stored as three bytes, which is enough for every `char`. rkyv's form has
+//! four.
 
 use super::*;
 

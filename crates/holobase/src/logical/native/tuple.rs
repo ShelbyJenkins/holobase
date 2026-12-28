@@ -1,16 +1,9 @@
 //! Holobase - Native tuple logical types
 //! ========================================
 //!
-//! Implements schemas, storage, and ordering for tuples through arity twelve.
-//!
-//! The compound key: `(u64, String)` orders by its first element and then its
-//! second, which is what a two-part key is for. Arity is bounded at twelve
-//! because each one is a separate implementation, and a key wanting more than
-//! twelve parts wants a record, which can name them.
-//!
-//! Elements are heterogeneous, so the frame rule applies per element rather
-//! than to the tuple: a `u64` sits bare beside a length-prefixed `String`, and
-//! the tuple is fixed-width only when every element is.
+//! Stored as its elements in a [`frame`](super::frame). A tuple has a fixed
+//! width if all of its elements do. It can have up to twelve elements, and a
+//! longer key can be a struct.
 
 use super::*;
 
@@ -142,7 +135,8 @@ macro_rules! native_tuple {
     };
 }
 
-/// Keep short compound keys inline. Both length prefixes count toward the limit.
+/// The bytes of a tuple with two elements. Up to 64, length prefixes included, are kept
+/// without an allocation.
 enum PairBytes {
     Inline([u8; 64], usize),
     Heap(Vec<u8>),

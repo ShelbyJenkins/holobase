@@ -1,7 +1,7 @@
 //! Holobase Contracts - Valid macro expansion
 //! =============================================
 //!
-//! Compiles unified macro resolution and accepted helper syntax under denied warnings.
+//! Definitions that the macros must accept without a warning.
 
 #![allow(dead_code)]
 

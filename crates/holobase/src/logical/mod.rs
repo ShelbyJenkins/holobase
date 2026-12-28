@@ -1,9 +1,8 @@
 //! Holobase - Logical layer
 //! =========================
 //!
-//! Defines the logical schema, storage and comparison contracts, native-type
-//! implementations, table access, and managed map/index contracts used to adapt
-//! logical values to redb.
+//! Storage and comparison of Rust values in redb, and the tables, indexes and
+//! databases built on them.
 
 mod database;
 #[doc(hidden)]

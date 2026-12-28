@@ -1,8 +1,8 @@
 //! Holobase - Record tables and indexes
 //! =====================================
 //!
-//! Defines record table contracts, index declarations, guarded readers, and
-//! logical-to-redb query adapters.
+//! The tables that `record_table!` declares, their indexes, and how both are
+//! read and written.
 
 use super::{
     CodecErr,
@@ -47,10 +47,8 @@ pub trait TableReference {
     note = "use the table name and version from `record_table!` in `database!`"
 )]
 pub trait RecordTable: Sealed + Copy + 'static {
-    /// The primary key.
-    ///
-    /// A key is compared, so it must be [`Orderable`]. The record is not: an
-    /// ordinary table's value is stored and returned but never compared.
+    /// The primary key. It needs an order, unlike the record, which redb never
+    /// compares.
     type Key: Orderable;
     type Record: Storable + FieldsSchema;
     /// This table in a read transaction, with a function for each of its indexes.
@@ -74,11 +72,7 @@ pub trait UnindexedRecordTable: RecordTable {
 }
 
 pub trait IndexedRecordTable: RecordTable {
-    /// The record's declared indexes.
-    ///
-    /// A slice rather than a nested tuple lets the physical manifest be
-    /// derived by walking it. Each entry is checked against the record's field
-    /// declarations when constructed.
+    /// The declared indexes.
     const INDEXES: &'static [IndexSpec<Self>];
 
     /// The physical name of an indexed record table.
@@ -91,7 +85,7 @@ pub trait IndexedRecordTable: RecordTable {
     type ReaderInWrite<'write>: ReaderInWrite<'write, Self>;
 }
 
-/// Supplies the materialized schema id for one declared index field.
+/// The schema id of the indexed field `Name`.
 #[doc(hidden)]
 pub trait IndexSchemaIdentity<Name>: RecordTable
 where
@@ -101,7 +95,7 @@ where
     const SCHEMA_ID: &'static str;
 }
 
-/// Selects a table's materialized primary-key identity.
+/// The schema id of `T`'s primary key.
 #[doc(hidden)]
 pub struct TableKeyIdentity<T>(PhantomData<fn() -> T>);
 
@@ -109,7 +103,7 @@ impl<T: RecordTable> SchemaIdentity<T::Key> for TableKeyIdentity<T> {
     const REDB_TYPE_NAME: &'static str = T::KEY_SCHEMA_ID;
 }
 
-/// Selects a table's materialized record identity.
+/// The schema id of `T`'s record.
 #[doc(hidden)]
 pub struct TableRecordIdentity<T>(PhantomData<fn() -> T>);
 
@@ -117,7 +111,7 @@ impl<T: RecordTable> SchemaIdentity<T::Record> for TableRecordIdentity<T> {
     const REDB_TYPE_NAME: &'static str = T::RECORD_SCHEMA_ID;
 }
 
-/// Selects a table's materialized identity for one indexed field.
+/// The schema id of `T`'s indexed field `Name`.
 #[doc(hidden)]
 pub struct TableIndexIdentity<T, Name: ?Sized>(PhantomData<fn() -> (*const T, *const Name)>);
 
@@ -287,7 +281,7 @@ impl TableSpec {
     }
 }
 
-/// One declared index of `T`, with its independently storable field type erased.
+/// One declared index of `T`, with the type of its field erased.
 pub struct IndexSpec<T: RecordTable> {
     name: Ident<'static>,
     kind: MapKind,
@@ -303,10 +297,8 @@ type FillIndex<'write, T> = Box<
 >;
 
 impl<T: RecordTable> IndexSpec<T> {
-    /// Declares a unique index over the field named `Name`.
-    ///
-    /// The indexed field becomes the index table's key, so its value type must
-    /// be [`Orderable`].
+    /// A unique index over the field `Name`. Its redb table goes from the field to the
+    /// primary key.
     pub const fn unique<Name>() -> Self
     where
         T: IndexSchemaIdentity<Name>,
@@ -328,10 +320,8 @@ impl<T: RecordTable> IndexSpec<T> {
         }
     }
 
-    /// Declares a non-unique index over the field named `Name`.
-    ///
-    /// The indexed field is the multimap's key and the primary key is its
-    /// member, so both are compared and both must be [`Orderable`].
+    /// A non-unique index over the field `Name`. Its redb multimap goes from the field
+    /// to the primary keys.
     pub const fn multi<Name>() -> Self
     where
         T: IndexSchemaIdentity<Name>,
@@ -480,7 +470,7 @@ pub type RecordRow<'table, T> = (
     StorableAccess<'table, <T as RecordTable>::Record, TableRecordIdentity<T>>,
 );
 
-/// A reconstructed key and its record.
+/// A decoded key and its record.
 pub type OwnedRow<T> = (
     <<T as RecordTable>::Key as Storable>::Owned,
     <<T as RecordTable>::Record as Storable>::Owned,
@@ -967,7 +957,7 @@ where
         Self { index, records }
     }
 
-    /// Looks up a primary key without decoding the stored value.
+    /// Looks up the key of the record with this field value, without decoding it.
     pub fn get_key(
         &self,
         key: &<IndexedValue<T, Name> as Storable>::Input,
@@ -982,7 +972,7 @@ where
         Ok(entry.map(KeyAccess::new))
     }
 
-    /// Looks up a key and its record without decoding them.
+    /// Looks up the record with this field value and its key, without decoding them.
     pub fn get(
         &self,
         key: &<IndexedValue<T, Name> as Storable>::Input,
@@ -992,7 +982,7 @@ where
             .transpose()
     }
 
-    /// Reconstructs one key and its record immediately.
+    /// Like [`get`](Self::get), but decodes the key and the record.
     pub fn get_owned(
         &self,
         key: &<IndexedValue<T, Name> as Storable>::Input,
@@ -1076,7 +1066,7 @@ where
     }
 }
 
-/// A multimap index from field values to records, read through its table.
+/// A non-unique index from field values to records, read through its table.
 pub struct MultimapIndexReader<'read, T, Name, Tx = ReadTransaction>
 where
     T: IndexSchemaIdentity<Name>,
@@ -1107,7 +1097,7 @@ where
         Self { index, records }
     }
 
-    /// Returns a lazy iterator over matching primary-key members.
+    /// Iterates over the keys of the records with this field value, in key order.
     pub fn get_keys(
         &self,
         key: &<IndexedValue<T, Name> as Storable>::Input,
@@ -1124,7 +1114,7 @@ where
         })
     }
 
-    /// Returns a lazy iterator over matching keys and their records.
+    /// Iterates over the records with this field value and their keys, in key order.
     pub fn get(
         &self,
         key: &<IndexedValue<T, Name> as Storable>::Input,
@@ -1137,7 +1127,7 @@ where
         Ok(self.get_keys(key)?.map(|key| records.indexed(key?)))
     }
 
-    /// Reconstructs all matching keys and their records immediately.
+    /// Like [`get`](Self::get), but decodes all of the keys and records.
     pub fn get_owned(
         &self,
         key: &<IndexedValue<T, Name> as Storable>::Input,
@@ -1182,7 +1172,7 @@ where
     }
 }
 
-/// A lazy guarded iterator over multimap members.
+/// An iterator over the keys that a non-unique index lists for one field value.
 pub struct MultimapValues<'reader, S: Orderable, I: SchemaIdentity<S>> {
     members: Steps<::redb::MultimapValue<'reader, ValueBytes<S, I>>>,
 }

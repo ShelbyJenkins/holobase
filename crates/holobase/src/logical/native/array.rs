@@ -1,19 +1,8 @@
 //! Holobase - Native array logical types
 //! ========================================
 //!
-//! Implements storage and ordering for fixed-length arrays.
-//!
-//! An array knows its element count from its type, so nothing about the count
-//! is stored and elements follow the ordinary frame rule. With a fixed-width
-//! element the encoding is a bare concatenation and the array itself is
-//! fixed-width, `T::FIXED_WIDTH * N`. That product is only correct because a
-//! frame stores element *root* encodings: the archived form of an element can
-//! be a different size, as `char` is, three bytes at the root and four
-//! archived.
-//!
-//! A fixed-width array is the shape worth caring about here. `[u8; 32]` is what
-//! a content hash or an identifier is, and reporting a width lets redb lay out
-//! the column without per-entry offsets.
+//! Stored as its elements in a [`frame`](super::frame). Their number is part of
+//! the type, so an array of fixed-width elements has a fixed width too.
 
 use super::*;
 

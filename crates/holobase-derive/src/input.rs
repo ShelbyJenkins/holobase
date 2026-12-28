@@ -153,7 +153,7 @@ pub fn table_attributes(input: syn::parse::ParseStream<'_>) -> Result<Vec<syn::A
 // Member collection and validation
 // ------------------------------------------------------------------------- //
 
-/// Refuses what `FieldSchema` and `VariantSchema` cannot describe yet.
+/// Refuses a struct or an enum that cannot be stored.
 pub fn validate_structural_shape(input: &DeriveInput) -> Result<(), Error> {
     validate_admitted_shape(input)?;
     reject_helpers(&input.attrs, "apply `#[holobase]` only once")?;

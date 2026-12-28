@@ -1,8 +1,8 @@
 //! holobase-derive - record tables
 //! ================================
 //!
-//! `record_table!` writes out a table and, if it has indexes, its reader with
-//! a function for each of them. A write selects through the same reader.
+//! `record_table!` writes out a table and, if it has indexes, its reader with a
+//! function for each of them. A write transaction uses the same reader.
 
 use super::*;
 use proc_macro2::Span;

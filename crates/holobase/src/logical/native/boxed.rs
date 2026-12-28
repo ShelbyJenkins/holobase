@@ -1,18 +1,8 @@
 //! Holobase - Native boxed logical types
 //! ========================================
 //!
-//! Implements storage and ordering for boxed values.
-//!
-//! A box is transparent at the root: it stores its pointee's encoding byte for
-//! byte, borrows its pointee's view, and inherits its fixed width. Indirection
-//! is a Rust representation choice, and a column has no representation to
-//! indirect through, so nothing about it reaches storage.
-//!
-//! It is not transparent when archived. `ArchivedBox` is a relative pointer to
-//! an out-of-line pointee, so a boxed *field* costs a pointer and a hop that
-//! the same field unboxed would not. As a column type it is therefore never
-//! preferable to its pointee, and exists here only so that a type reachable
-//! through a box is not blocked from being stored.
+//! Stored exactly like the value inside, but its schema id is `box(..)`. Adding
+//! or removing a box therefore changes the stored type.
 
 use super::*;
 

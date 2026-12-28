@@ -12,7 +12,7 @@ pub fn storable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenStream
     let root = quote!(#runtime::__private::StoredPart::root);
     let (schema, view_type, view, archived) = if matches!(input.data, Data::Enum(_)) {
         (
-            quote!(variants(<Self as #runtime::__private::VariantsSchema>::VARIANTS)),
+            quote!(Variants(<Self as #runtime::__private::VariantsSchema>::VARIANTS)),
             quote!(&'a <#name as #rkyv::Archive>::Archived),
             quote!(#root(bytes).check()),
             quote!(view),
@@ -20,7 +20,7 @@ pub fn storable_impl(input: &DeriveInput, runtime: &TokenStream2) -> TokenStream
     } else {
         let view = view_name(name);
         (
-            quote!(fields(<Self as #runtime::__private::FieldsSchema>::FIELDS)),
+            quote!(Fields(<Self as #runtime::__private::FieldsSchema>::FIELDS)),
             quote!(#view<'a>),
             quote!(#view(bytes)),
             quote!(#root(view.0).check()),

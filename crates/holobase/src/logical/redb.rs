@@ -6,14 +6,11 @@ use core::{
 };
 use std::borrow::Cow;
 
-/// redb sees every storable column as opaque bytes; the [`Storable`] impl
-/// does the rest.
+/// The redb type of a column that stores an `S`. redb only sees bytes, which
+/// [`Storable`] encodes and decodes.
 ///
-/// This wrapper exists because a `Storable` type cannot implement
-/// `redb::Value` directly (foreign trait, bare type parameter — orphan rule;
-/// and redb already implements `Value` for the native types). It also keeps
-/// redb's infallible, eager `from_bytes` a no-op so that all real decoding
-/// happens in the logical layer.
+/// A wrapper is needed because Rust does not allow `redb::Value` to be implemented for
+/// every `S: Storable`.
 pub(crate) struct ValueBytes<S: Storable + ?Sized, I: SchemaIdentity<S>>(
     PhantomData<fn() -> (*const S, *const I)>,
 );
@@ -133,7 +130,7 @@ impl<S: Orderable, I: SchemaIdentity<S>> ::redb::Key for ValueBytes<S, I> {
     }
 }
 
-/// Guarded access to bytes read from a redb value position.
+/// A stored record, not decoded yet.
 pub struct StorableAccess<'guard, S: Storable + ?Sized, I: SchemaIdentity<S>> {
     guard: ::redb::AccessGuard<'guard, ValueBytes<S, I>>,
 }
@@ -143,19 +140,19 @@ impl<'guard, S: Storable + ?Sized, I: SchemaIdentity<S>> StorableAccess<'guard, 
         Self { guard }
     }
 
-    /// Decodes a view borrowing this access, panicking on malformed bytes it reads. The
-    /// view of a record has a function for each field, which checks only that field.
+    /// Reads the record. Its view has a function for each field, which checks only that
+    /// field. Panics on malformed bytes.
     pub fn view(&self) -> S::View<'_> {
         S::view(self.guard.value())
     }
 
-    /// Reconstructs an owned value, panicking on malformed bytes.
+    /// Decodes an owned copy. Panics on malformed bytes.
     pub fn to_owned(&self) -> S::Owned {
         S::to_owned(self.view())
     }
 }
 
-/// Guarded access to bytes read from an ordered key or multimap-member position.
+/// A stored key, not decoded yet.
 pub struct KeyAccess<'guard, S: Storable + ?Sized, I: SchemaIdentity<S>> {
     guard: ::redb::AccessGuard<'guard, ValueBytes<S, I>>,
 }
@@ -169,13 +166,13 @@ impl<'guard, S: Storable + ?Sized, I: SchemaIdentity<S>> KeyAccess<'guard, S, I>
         self.guard.value()
     }
 
-    /// Decodes a view borrowing this access, panicking on malformed bytes it reads. The
-    /// view of a record has a function for each field, which checks only that field.
+    /// Reads the key. The view of a struct has a function for each field, which checks
+    /// only that field. Panics on malformed bytes.
     pub fn view(&self) -> S::View<'_> {
         S::view(self.guard.value())
     }
 
-    /// Reconstructs an owned value, panicking on malformed bytes.
+    /// Decodes an owned copy. Panics on malformed bytes.
     pub fn to_owned(&self) -> S::Owned {
         S::to_owned(self.view())
     }

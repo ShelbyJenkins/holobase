@@ -1,7 +1,7 @@
 //! Holobase Contracts - Codec behavior
 //! =====================================
 //!
-//! Exercises storage codecs through the downstream public API.
+//! Encodes and decodes values through the public API.
 
 use core::num::NonZeroU16;
 

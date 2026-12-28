@@ -25,8 +25,8 @@ impl Database {
         (
             "create_new",
             "Creates the database in a new file.\n\n\
-             Failed initialization can leave a file behind. A retry then returns `FileExists`. \
-             Use `open_or_create` to finish an interrupted creation once locking is available.",
+             If this fails, an unfinished file can stay behind, and a retry returns \
+             `FileExists`. `open_or_create` finishes such a file.",
         ),
         ("open_existing", "Opens the database in an existing file."),
         (
@@ -110,7 +110,8 @@ impl Database {
                 const ID: #private::DatabaseId = #private::DatabaseId::new(#stored_name, #version);
                 const TABLES: &'static [#private::TableSpec; #table_count] = &[#specs];
 
-                /// Returns a reusable builder with redb's default cache size.
+                /// Returns a builder, which can set the cache size and share the file with
+                /// other processes.
                 pub fn builder() -> #logical::DatabaseBuilder<Self> {
                     #private::Database::builder(Self::ID, Self::TABLES, |database| {
                         Self(#private::PrivateField::new(database))
@@ -119,15 +120,15 @@ impl Database {
 
                 #(#openers)*
 
-                /// Opens an existing database read-only and returns the snapshot used to
-                /// validate its schema. All declared tables and indexes must already exist.
+                /// Opens an existing database read-only and returns a snapshot of it. All
+                /// declared tables and indexes must already exist. This never creates,
+                /// repairs or reconciles anything.
                 ///
-                /// Shared writers can keep committing. Exclusive writer opens fail
-                /// while the snapshot is held. Call again to see later commits.
-                /// Opening can wait for a shared writer to finish opening, with no timeout.
+                /// While the snapshot is open, shared writers can go on committing, but an
+                /// exclusive open fails. Call this again to see later commits.
                 ///
-                /// Requires a local filesystem with byte-range locks. This never creates,
-                /// repairs or reconciles the database.
+                /// Waits without a timeout while a shared writer opens the file. Requires a
+                /// local filesystem with byte-range locks.
                 pub fn read_existing(
                     path: impl ::core::convert::AsRef<::std::path::Path>,
                 ) -> ::core::result::Result<#read, #logical::SharedOpenErr> {
@@ -153,13 +154,12 @@ impl Database {
                     ::core::result::Result::Ok(#read(#private::ReadSnapshot::new(transaction)))
                 }
 
-                /// Commits the changes if `change` succeeds and drops them if it fails.
-                /// Waits for any active writer to finish. Use [`Self::try_write`] to
-                /// skip the change when the writer is busy.
+                /// Runs `change` and commits what it wrote, or discards that if `change`
+                /// returns an error. Waits for another writer to finish, which
+                /// [`Self::try_write`] does not do.
                 ///
-                /// Use the supplied transaction inside `change`. Calling `write`,
-                /// `open_shared_existing` or `open_shared_or_create` for the same file
-                /// can deadlock, even if you use another handle.
+                /// Inside `change`, do not call `write` for this file again or open it for
+                /// shared access, not even with another handle. Both can deadlock.
                 pub fn write<R, E: ::core::convert::From<#logical::TableErr>>(
                     &self,
                     change: impl ::core::ops::FnOnce(
@@ -171,19 +171,12 @@ impl Database {
                     transaction.run(|transaction| change(&mut Self::new_write(transaction)))
                 }
 
-                /// Tries to start a write without waiting for another writer to finish.
-                /// Returns `Ok(None)` on contention without calling `change`.
+                /// Like [`Self::write`], but returns `Ok(None)` without calling `change` if
+                /// another writer is active.
                 ///
-                /// Once acquired, runs `change` exactly once as in [`Self::write`] and
-                /// returns `Ok(Some(result))` after commit. A closure error rolls back
-                /// the changes. All errors, including acquisition and commit failures,
-                /// propagate as `Err`.
-                ///
-                /// Internal synchronization, disk I/O, user code and commit can still
-                /// block. A peer suspended while it holds one of redb's short internal
-                /// locks can stall this call indefinitely, before or after the writer
-                /// lock is acquired. See the builder's `open_shared_existing` for what
-                /// else it stalls.
+                /// This can still wait for the disk and, with shared access, for a process
+                /// that was suspended while it held one of redb's short internal locks. See
+                /// the builder's `open_shared_existing`.
                 pub fn try_write<R, E: ::core::convert::From<#logical::TableErr>>(
                     &self,
                     change: impl ::core::ops::FnOnce(
@@ -199,19 +192,15 @@ impl Database {
                 }
 
                 /// Closes the database and returns the errors that dropping it ignores.
-                /// Dropping it still closes it.
+                /// After `Ok`, its file and locks are released and every commit is stored.
                 ///
-                /// A snapshot from [`Self::read`] keeps the database open and stays
-                /// usable. While one is alive, nothing is closed and the database comes
-                /// back in `CloseErr::SnapshotsOpen`, to close again once they are dropped.
+                /// While a snapshot from [`Self::read`] is open, nothing is closed, and the
+                /// database comes back in `CloseErr::SnapshotsOpen` to be closed later.
                 ///
-                /// After `Ok`, this handle's file and locks are released and every
-                /// commit is stored. A shared handle skips redb's shutdown work while a
-                /// peer writes, so the next open can still need recovery if the peers
-                /// do not close cleanly either.
-                ///
-                /// Waits for the disk. A peer suspended while it holds one of redb's
-                /// short internal locks can stall this call indefinitely.
+                /// With shared access, a process suspended while it holds one of redb's
+                /// short internal locks can stall this. If another handle is writing, redb
+                /// skips its shutdown work, so the next open can need recovery unless one
+                /// of the others closes cleanly.
                 pub fn close(self) -> ::core::result::Result<(), #logical::CloseErr<Self>> {
                     #private::PrivateField::into_inner(self.0)
                         .close(|database| Self(#private::PrivateField::new(database)))

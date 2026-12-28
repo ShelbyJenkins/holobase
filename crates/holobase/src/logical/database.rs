@@ -143,10 +143,10 @@ impl<D> core::fmt::Debug for CloseErr<D> {
 
 /// An open database file.
 ///
-/// Exclusive opens and [`DatabaseBuilder::open_shared_or_create`] create missing
-/// declared tables. Other shared opens require them all to exist. A table stored with
-/// other types or indexes is an error.
-/// Stored tables that are not listed are left alone.
+/// Opening creates the declared tables that are missing, except for
+/// [`DatabaseBuilder::open_shared_existing`], which requires all of them. A stored
+/// table with other types is an error, and one with other indexes needs
+/// [`DatabaseBuilder::reconcile`]. Stored tables that are not declared are left alone.
 pub struct Database {
     database: Arc<::redb::Database>,
 }
@@ -368,8 +368,8 @@ impl Database {
         }
     }
 
-    /// Closes the file unless a read still shares it. redb would close under the
-    /// read and fail its later lookups, so the sole owner is taken first.
+    /// Closes the file, or returns the database if a snapshot still uses it. redb would
+    /// close the file under the snapshot and fail its later reads.
     pub fn close<D>(self, wrap: fn(Self) -> D) -> Result<(), CloseErr<D>> {
         let database = Arc::try_unwrap(self.database)
             .map_err(|database| CloseErr::SnapshotsOpen(wrap(Self { database })))?;
@@ -449,9 +449,8 @@ impl<D> DatabaseBuilder<D> {
 
     /// Creates the database in a new file.
     ///
-    /// Failed initialization can leave a file behind. A retry then returns
-    /// [`DatabaseErr::FileExists`]. Use [`Self::open_or_create`] to finish an
-    /// interrupted creation once locking is available.
+    /// If this fails, an unfinished file can stay behind, and a retry returns
+    /// [`DatabaseErr::FileExists`]. [`Self::open_or_create`] finishes such a file.
     pub fn create_new(&self, path: impl AsRef<Path>) -> Result<D, DatabaseErr> {
         self.open(path.as_ref(), OpenMode::New)
     }
@@ -466,12 +465,14 @@ impl<D> DatabaseBuilder<D> {
         self.open(path.as_ref(), OpenMode::OpenOrCreate)
     }
 
-    /// Opens an existing database and updates its indexes in one commit.
+    /// Opens the database in an existing file, and changes its indexes to the declared
+    /// ones if they differ, in one commit.
     pub fn reconcile(&self, path: impl AsRef<Path>) -> Result<D, DatabaseErr> {
         self.open(path.as_ref(), OpenMode::Reconcile)
     }
 
-    /// Checks the whole file and the indexes of the listed tables.
+    /// Checks the file for damage and verifies the declared indexes against their
+    /// records. Opening a file skips this scan.
     pub fn check_integrity(&self, path: impl AsRef<Path>) -> Result<(), DatabaseErr> {
         let path = path.as_ref();
         let mut checked = self.redb_builder(ConcurrencyMode::ExclusiveWriter);
@@ -520,7 +521,8 @@ impl<D> DatabaseBuilder<D> {
     }
 }
 
-/// What a table is read in: a read, or a write with the changes it has made.
+/// A transaction that tables can be read in: a read, or a write, which also shows its
+/// own changes.
 pub trait Transaction: Sealed + Clone {
     #[doc(hidden)]
     type Table<K: Key + 'static, V: Value + 'static>: ReadableTable<K, V>;

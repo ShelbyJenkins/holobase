@@ -1,14 +1,7 @@
 //! holobase-derive - storage and structural ordering macros
 //! =========================================================
 //!
-//! `#[holobase]` derives rkyv storage, admission, `Storable`, and archived-field
-//! comparison for a logical root. Fields and enum variants compare ascending in
-//! declaration order. A struct `Human` also gets a `HumanView`, with a function
-//! for each field.
-//!
-//! `#[holobase(newtype)]` goes on a struct with one field and hands everything
-//! on to it. In the database file the struct is that field.
-//!
+//! The macros that `holobase` exports.
 
 mod database;
 mod input;
@@ -25,6 +18,11 @@ use syn::{
     parse_macro_input, punctuated::Punctuated, spanned::Spanned,
 };
 
+/// Makes a struct or an enum storable. Its fields and variants compare in declaration
+/// order. A struct `Human` also gets a `HumanView`, with a function for each field.
+///
+/// `#[holobase(newtype)]` goes on a struct with one field. The struct is then stored
+/// and compared exactly like that field.
 #[proc_macro_attribute]
 pub fn holobase(args: TokenStream, item: TokenStream) -> TokenStream {
     let original_item = TokenStream2::from(item.clone());
@@ -59,7 +57,8 @@ pub fn record_table(input: TokenStream) -> TokenStream {
         .into()
 }
 
-/// The database name and nonzero version identify its files.
+/// Declares a database by its name, version and tables. The name and version are stored in
+/// its files, and a file with others is refused.
 ///
 /// ```ignore
 /// // Also declares `AppDatabaseRead` and `AppDatabaseWrite`, with a field for each table.

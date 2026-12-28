@@ -1,25 +1,12 @@
 //! Holobase - Native container frame
 //! ==================================
 //!
-//! Lays out a container's root encoding as its elements' own root encodings,
-//! and reads them back one at a time.
+//! How a list, an array or a tuple is encoded as a key: its elements one after
+//! another, each in its own encoding. An element of variable width has its
+//! length in front.
 //!
-//! One rule decides the layout: an element carries a length prefix when its
-//! type is variable-width, and none when it is fixed-width. Both ends know the
-//! element type statically, so the rule needs nothing stored to describe it.
-//! A container of fixed-width elements is therefore pure concatenation, its
-//! element count is its byte length divided by the element width, and a
-//! fixed-arity container of them has a fixed width of its own.
-//!
-//! This is what keeps rkyv off the container root path. A framed container is
-//! read by walking byte ranges with checked slicing and handing each range to
-//! the element's own codec, so comparison touches only the elements it reaches
-//! before the order is decided, and malformed bytes panic rather than surface
-//! as unchecked archived access.
-//!
-//! Elements remain rkyv-archived when a container is a *field* rather than a
-//! column: the frame is the root encoding only. That is why every container
-//! keeps both comparators, and why the two must agree.
+//! Reading goes element by element, so a comparison decodes only the elements
+//! that it needs.
 
 use super::*;
 use std::borrow::Cow;
@@ -98,7 +85,7 @@ impl<'a> Frame<'a> {
         element
     }
 
-    /// Rejects trailing bytes no element claimed.
+    /// Panics if bytes follow the last element.
     pub(super) fn finish(self) {
         if !self.is_empty() {
             Damaged::panic("bytes follow the last element");
@@ -118,10 +105,7 @@ pub fn encode_slice<T: Storable>(values: &[T]) -> Result<Cow<'_, [u8]>, CodecErr
     Ok(Cow::Owned(output))
 }
 
-/// Compares the next element of each frame through the element's own order.
-///
-/// The element is decoded only when it is reached, so a comparison that is
-/// already decided never looks at what follows it.
+/// Compares the next element of both frames.
 pub(super) fn cmp_next<T: Orderable>(
     left: &mut Frame<'_>,
     right: &mut Frame<'_>,
@@ -129,15 +113,8 @@ pub(super) fn cmp_next<T: Orderable>(
     T::cmp_key(left.take::<T>(), right.take::<T>())
 }
 
-/// Rejects an element type that occupies no bytes.
-///
-/// A variable-length sequence records its length in the layout itself, as a
-/// byte count divided by the element width, so a zero-width element leaves the
-/// count unrecoverable: every length encodes to the same empty frame. Storing a
-/// count instead would put a prefix on every sequence, including the byte
-/// sequences whose whole value is that their encoding is exactly their content.
-/// Fixed-arity containers know their count without it, so `[(); 4]` and
-/// `((), ())` stay legal; only `Vec<()>` is refused.
+/// Fails the build if the elements of a list take no bytes, or contain a list like
+/// that. A list does not store how many elements it has, so that number would be lost.
 pub(super) const fn assert_nonzero_width<T: Storable>() {
     assert!(
         !Vec::<T>::HAS_ZERO_WIDTH_SEQUENCE,
@@ -145,8 +122,8 @@ pub(super) const fn assert_nonzero_width<T: Storable>() {
     );
 }
 
-/// Counts a homogeneous frame's elements without decoding any of them. Panics if
-/// the last one is cut off.
+/// Counts the elements of a list without decoding them. Panics if the last one is cut
+/// off.
 pub(super) fn sequence_len<T: Storable>(bytes: &[u8]) -> usize {
     const { assert_nonzero_width::<T>() };
 
@@ -170,9 +147,7 @@ pub(super) fn sequence_len<T: Storable>(bytes: &[u8]) -> usize {
 
 #[cfg(test)]
 mod tests {
-    //! The frame's own layout has no public surface: a caller sees `Storable`
-    //! and never the byte ranges underneath. What is checked here is that
-    //! layout.
+    //! The layout cannot be seen from outside, so it is checked here.
 
     use super::*;
     use std::panic::catch_unwind;

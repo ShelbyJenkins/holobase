@@ -1,22 +1,10 @@
 //! Holobase - Native vector logical types
 //! ========================================
 //!
-//! Implements storage and ordering for variable-length sequences.
-//!
-//! A vector's length lives in the layout rather than in a stored count: with
-//! fixed-width elements the count is the byte length divided by the width, and
-//! with variable-width elements it is however many prefixed elements the frame
-//! holds. So a `Vec<u8>` encodes to exactly its bytes, with no header of any
-//! kind, and a `Vec<u32>` to its elements concatenated. The one type this
-//! refuses is a sequence of zero-width elements, where no byte length can
-//! recover a count; see [`frame`](super::frame).
-//!
-//! `Input` is `[T]` rather than `Vec<T>`, so a caller can look up or insert
-//! from a slice without owning a vector first.
-//!
-//! Ordering is lexicographic and stops at the first element that decides it,
-//! with a shorter sequence ordering before a longer one that begins with it.
-//! Only the elements actually reached are decoded.
+//! Stored as its elements in a [`frame`](super::frame), up to the end of the
+//! bytes. Their number is not stored. A `Vec<u8>` is therefore stored as
+//! exactly its bytes, and a list of elements that take no bytes cannot be a
+//! key.
 
 use super::*;
 

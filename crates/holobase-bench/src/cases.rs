@@ -50,7 +50,7 @@ impl Sample {
     }
 }
 
-/// A database of either kind.
+/// A database of any kind.
 pub trait Contestant {
     /// Runs one round of the case with this number.
     fn run(&self, case: usize, round: usize) -> Sample;

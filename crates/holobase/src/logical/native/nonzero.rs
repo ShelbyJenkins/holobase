@@ -1,16 +1,7 @@
 //! Holobase - Native nonzero numeric logical types
 //! ========================================
 //!
-//! Implements storage and ordering for nonzero integer types.
-//!
-//! Stored exactly as the primitive inside, so the width and the ordering come
-//! from [`number`](super::number). What is not shared is reading: `view`
-//! rejects a zero, because zero is not a value of this type and handing one
-//! back would be constructing an invalid one.
-//!
-//! That check makes the nonzero form worth using as a column rather than a
-//! convenience at the edges. A column typed `NonZeroU64` cannot hold a zero
-//! even if something writes bytes that say it does.
+//! Stored like the number inside. Reading a zero panics.
 
 use super::*;
 use core::num::{

@@ -21,7 +21,7 @@ pub struct Sqlite {
 
 impl Sqlite {
     const FILE: &'static str = "database.sqlite";
-    /// What redb takes when nothing else is set, and holobase has no setting for it.
+    /// redb's default, which the other databases use.
     const CACHE_KIB: usize = 1 << 20;
 
     // An `INTEGER PRIMARY KEY` is the fastest key that SQLite has. `WITHOUT ROWID` saves
