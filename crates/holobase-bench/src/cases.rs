@@ -1,7 +1,7 @@
 //! Holobase Bench - Cases
 //! =======================
 //!
-//! Every case is written once and runs on both databases. In all of them a lower
+//! Every case is written once and runs on all databases. In all of them a lower
 //! number is better.
 
 #[cfg(any(windows, target_os = "linux"))]
@@ -72,11 +72,40 @@ pub struct Bench<'data, S: Store> {
 }
 
 impl<S: Store + 'static> Case<S> {
-    const BOTH: &'static [Setup] = &[Setup::Holobase, Setup::Sqlite];
-    const COMMITS: &'static [Setup] = &[Setup::Holobase, Setup::Sqlite, Setup::SqliteRelaxed];
-    const FILES: &'static [Setup] = &[Setup::Holobase, Setup::Sqlite, Setup::SqliteMapped];
-    const LOADS: &'static [Setup] = &[Setup::Holobase, Setup::Sqlite, Setup::SqliteJournal];
-    const ALONE: &'static [Setup] = &[Setup::Holobase, Setup::Sqlite, Setup::SqliteExclusive];
+    const USUAL: &'static [Setup] = &[
+        Setup::RedbBincode,
+        Setup::RedbRkyv,
+        Setup::Holobase,
+        Setup::Sqlite,
+    ];
+    const COMMITS: &'static [Setup] = &[
+        Setup::RedbBincode,
+        Setup::RedbRkyv,
+        Setup::Holobase,
+        Setup::Sqlite,
+        Setup::SqliteRelaxed,
+    ];
+    const FILES: &'static [Setup] = &[
+        Setup::RedbBincode,
+        Setup::RedbRkyv,
+        Setup::Holobase,
+        Setup::Sqlite,
+        Setup::SqliteMapped,
+    ];
+    const LOADS: &'static [Setup] = &[
+        Setup::RedbBincode,
+        Setup::RedbRkyv,
+        Setup::Holobase,
+        Setup::Sqlite,
+        Setup::SqliteJournal,
+    ];
+    const ALONE: &'static [Setup] = &[
+        Setup::RedbBincode,
+        Setup::RedbRkyv,
+        Setup::Holobase,
+        Setup::Sqlite,
+        Setup::SqliteExclusive,
+    ];
     const MIXES: &'static [Setup] = &[
         Setup::Holobase,
         Setup::Sqlite,
@@ -91,7 +120,7 @@ impl<S: Store + 'static> Case<S> {
             name,
             unit: Unit::Nanoseconds,
             rounds: 15,
-            setups: Self::BOTH,
+            setups: Self::USUAL,
             run,
         }
     }
@@ -424,6 +453,8 @@ impl<'data, S: Store + 'static> Bench<'data, S> {
     pub fn new(root: &Path, setup: Setup, data: &'data Data) -> Self {
         // All set-ups of SQLite have the same file.
         let loaded = root.join(match setup {
+            Setup::RedbBincode => "loaded-redb-bincode",
+            Setup::RedbRkyv => "loaded-redb-rkyv",
             Setup::Holobase => "loaded-holobase",
             _ => "loaded-sqlite",
         });
