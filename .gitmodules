@@ -1,4 +1,0 @@
-[submodule ".agent-guidance"]
-	path = .agent-guidance
-	url = https://github.com/ShelbyJenkins/guidance.git
-	branch = main
