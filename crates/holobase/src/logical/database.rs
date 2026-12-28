@@ -152,7 +152,8 @@ pub struct Database {
 }
 
 impl Database {
-    /// Covers Holobase metadata, table naming, encoding and ordering.
+    /// Covers Holobase metadata, table naming, encoding and ordering. Raising it is a breaking
+    /// change, so the version of the crate goes up with it.
     const FORMAT: u64 = 1;
     /// One row holds the Holobase format, application version and database name.
     const MARKER: TableDefinition<'static, (), (u64, u64, &'static [u8])> =
