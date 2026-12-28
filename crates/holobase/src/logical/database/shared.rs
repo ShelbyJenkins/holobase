@@ -57,15 +57,20 @@ impl<D> DatabaseBuilder<D> {
     /// on the same file to finish. There is no timeout. On an open handle,
     /// `try_write` skips the closure when another writer is busy.
     ///
+    /// redb also takes short internal locks. A peer suspended while it holds
+    /// one can stall `try_write`, `read`, opening and the final shared handle
+    /// drop indefinitely. A stalled `try_write` can hold the writer lock, so
+    /// other handles see a busy writer until the peer resumes or exits.
+    ///
     /// Drop all handles and snapshots before replacing the database file.
     /// Existing handles keep using the original file. New opens can use the
     /// replacement without warning.
     ///
     /// # Platforms
     ///
-    /// On Windows, redb uses a separate lock to check for readers. Suspending
-    /// a peer while it holds that lock can stall `try_write` and the final
-    /// shared handle drop indefinitely.
+    /// On Windows, redb uses one more internal lock to check for other handles.
+    /// A peer suspended while it opens the database or commits can hold it,
+    /// with the same effect.
     ///
     /// On Unix, a child created by `fork` without `exec` can keep database locks
     /// alive after the parent exits.

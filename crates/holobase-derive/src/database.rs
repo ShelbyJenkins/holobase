@@ -180,9 +180,10 @@ impl Database {
                 /// propagate as `Err`.
                 ///
                 /// Internal synchronization, disk I/O, user code and commit can still
-                /// block. On Windows, a peer suspended while redb checks reader locks
-                /// during commit can stall both this call and the final shared handle
-                /// drop indefinitely.
+                /// block. A peer suspended while it holds one of redb's short internal
+                /// locks can stall this call indefinitely, before or after the writer
+                /// lock is acquired. See the builder's `open_shared_existing` for what
+                /// else it stalls.
                 pub fn try_write<R, E: ::core::convert::From<#logical::TableErr>>(
                     &self,
                     change: impl ::core::ops::FnOnce(
