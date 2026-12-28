@@ -79,19 +79,6 @@ pub fn database(input: TokenStream) -> TokenStream {
         .into()
 }
 
-#[proc_macro_derive(RkyvAdmitted, attributes(rkyv, holobase))]
-pub fn derive_rkyv_admitted(input: TokenStream) -> TokenStream {
-    let input = parse_macro_input!(input as DeriveInput);
-    Error::new_spanned(
-        &input.ident,
-        "`#[derive(RkyvAdmitted)]` has been retired because it cannot prove a separately \
-         implemented archived graph; use `#[holobase]`, or write an explicit `impl \
-         RkyvAdmitted` after auditing the complete archived graph",
-    )
-    .into_compile_error()
-    .into()
-}
-
 // ------------------------------------------------------------------------- //
 // Emitted crate paths
 // ------------------------------------------------------------------------- //
