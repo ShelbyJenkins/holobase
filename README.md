@@ -1,6 +1,12 @@
 # Holobase
 
-Holobase is a typed database layer over redb. Records and keys are ordinary Rust structs and enums. Tables, indexes, and the database are declared with macros and checked when compiling.
+Holobase is a typed database layer over [redb](https://www.redb.org). Records and keys are ordinary Rust structs and enums. Tables, indexes, and the database are declared with macros and checked when compiling.
+
+[Website](https://shelbyjenkins.github.io/holobase/) | [Documentation](https://docs.rs/holobase) | [crates.io](https://crates.io/crates/holobase)
+
+```sh
+cargo add holobase
+```
 
 ```rust
 use holobase::{database, holobase, record_table};
@@ -39,7 +45,7 @@ fn example() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-The reasons behind the design are in [docs/design](docs/design/README.md).
+The reasons behind the design are in [docs/design](https://github.com/ShelbyJenkins/holobase/blob/main/docs/design/README.md).
 
 Conditions in which it may panic
 
