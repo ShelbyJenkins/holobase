@@ -1,41 +1,33 @@
 //! Holobase - Native container frame
 //! ==================================
 //!
-//! Lays out a container's root encoding as its elements' own root encodings,
-//! and reads them back one at a time.
+//! How a list, an array or a tuple is encoded as a key: its elements one after
+//! another, each in its own encoding. An element of variable width has its
+//! length in front.
 //!
-//! One rule decides the layout: an element carries a length prefix when its
-//! type is variable-width, and none when it is fixed-width. Both ends know the
-//! element type statically, so the rule needs nothing stored to describe it.
-//! A container of fixed-width elements is therefore pure concatenation, its
-//! element count is its byte length divided by the element width, and a
-//! fixed-arity container of them has a fixed width of its own.
-//!
-//! This is what keeps rkyv off the container root path. A framed container is
-//! read by walking byte ranges with checked slicing and handing each range to
-//! the element's own codec, so comparison touches only the elements it reaches
-//! before the order is decided, and malformed bytes panic rather than surface
-//! as unchecked archived access.
-//!
-//! Elements remain rkyv-archived when a container is a *field* rather than a
-//! column: the frame is the root encoding only. That is why every container
-//! keeps both comparators, and why the two must agree.
+//! Reading goes element by element, so a comparison decodes only the elements
+//! that it needs.
 
 use super::*;
+use std::borrow::Cow;
 
-/// Writes a length that is read back by [`read_length`].
-///
-/// Short lengths cost one byte, which is the common case for the element
-/// counts and small payloads a frame is made of.
-fn write_length(value: usize, output: &mut Vec<u8>) {
-    if value < 254 {
-        output.push(value as u8);
-    } else if value <= u16::MAX as usize {
-        output.push(254);
-        output.extend_from_slice(&(value as u16).to_le_bytes());
+/// Fixed-width elements have no prefix. Other lengths take one, three or five bytes.
+pub fn prefix<T: Storable>(len: usize, buf: &mut [u8; 5]) -> Result<&[u8], CodecErr> {
+    if let Some(width) = T::FIXED_WIDTH {
+        assert_eq!(len, width, "an element must have its type's width");
+        Ok(&[])
+    } else if len < 254 {
+        buf[0] = len as u8;
+        Ok(&buf[..1])
+    } else if let Ok(len) = u16::try_from(len) {
+        buf[0] = 254;
+        buf[1..3].copy_from_slice(&len.to_le_bytes());
+        Ok(&buf[..3])
     } else {
-        output.push(255);
-        output.extend_from_slice(&(value as u32).to_le_bytes());
+        let len = u32::try_from(len).map_err(|_| CodecErr)?;
+        buf[0] = 255;
+        buf[1..].copy_from_slice(&len.to_le_bytes());
+        Ok(buf)
     }
 }
 
@@ -51,14 +43,10 @@ fn read_length(bytes: &[u8]) -> (usize, usize) {
 
 /// Appends one element's root encoding, prefixed when its type needs it.
 pub(super) fn push<T: Storable>(value: &T::Input, output: &mut Vec<u8>) -> Result<(), CodecErr> {
-    let bytes = T::bytes(value)?;
+    let bytes = T::input_bytes(value)?;
     let bytes = bytes.as_ref();
 
-    match T::FIXED_WIDTH {
-        Some(width) => assert_eq!(bytes.len(), width, "an element must have its type's width"),
-        None => write_length(bytes.len(), output),
-    }
-
+    output.extend_from_slice(prefix::<T>(bytes.len(), &mut [0; 5])?);
     output.extend_from_slice(bytes);
     Ok(())
 }
@@ -97,7 +85,7 @@ impl<'a> Frame<'a> {
         element
     }
 
-    /// Rejects trailing bytes no element claimed.
+    /// Panics if bytes follow the last element.
     pub(super) fn finish(self) {
         if !self.is_empty() {
             Damaged::panic("bytes follow the last element");
@@ -105,15 +93,19 @@ impl<'a> Frame<'a> {
     }
 }
 
-/// Whether the elements are bytes. A frame of them is ordered as it is stored.
-pub(super) fn holds_bytes<T: Storable>() -> bool {
-    core::any::TypeId::of::<T>() == core::any::TypeId::of::<u8>()
+pub fn encode_slice<T: Storable>(values: &[T]) -> Result<Cow<'_, [u8]>, CodecErr> {
+    if let Some(as_bytes) = T::BYTE_SLICE {
+        return Ok(Cow::Borrowed(as_bytes(values)));
+    }
+
+    let mut output = Vec::with_capacity(T::FIXED_WIDTH.unwrap_or(2) * values.len());
+    for element in values {
+        push::<T>(element.as_input(), &mut output)?;
+    }
+    Ok(Cow::Owned(output))
 }
 
-/// Compares the next element of each frame through the element's own order.
-///
-/// The element is decoded only when it is reached, so a comparison that is
-/// already decided never looks at what follows it.
+/// Compares the next element of both frames.
 pub(super) fn cmp_next<T: Orderable>(
     left: &mut Frame<'_>,
     right: &mut Frame<'_>,
@@ -121,24 +113,17 @@ pub(super) fn cmp_next<T: Orderable>(
     T::cmp_key(left.take::<T>(), right.take::<T>())
 }
 
-/// Rejects an element type that occupies no bytes.
-///
-/// A variable-length sequence records its length in the layout itself, as a
-/// byte count divided by the element width, so a zero-width element leaves the
-/// count unrecoverable: every length encodes to the same empty frame. Storing a
-/// count instead would put a prefix on every sequence, including the byte
-/// sequences whose whole value is that their encoding is exactly their content.
-/// Fixed-arity containers know their count without it, so `[(); 4]` and
-/// `((), ())` stay legal; only `Vec<()>` is refused.
+/// Fails the build if the elements of a list take no bytes, or contain a list like
+/// that. A list does not store how many elements it has, so that number would be lost.
 pub(super) const fn assert_nonzero_width<T: Storable>() {
     assert!(
-        !matches!(T::FIXED_WIDTH, Some(0)),
+        !Vec::<T>::HAS_ZERO_WIDTH_SEQUENCE,
         "a sequence cannot record its length in zero-width elements"
     );
 }
 
-/// Counts a homogeneous frame's elements without decoding any of them. Panics if
-/// the last one is cut off.
+/// Counts the elements of a list without decoding them. Panics if the last one is cut
+/// off.
 pub(super) fn sequence_len<T: Storable>(bytes: &[u8]) -> usize {
     const { assert_nonzero_width::<T>() };
 
@@ -162,9 +147,7 @@ pub(super) fn sequence_len<T: Storable>(bytes: &[u8]) -> usize {
 
 #[cfg(test)]
 mod tests {
-    //! The frame's own layout has no public surface: a caller sees `Storable`
-    //! and never the byte ranges underneath. What is checked here is that
-    //! layout.
+    //! The layout cannot be seen from outside, so it is checked here.
 
     use super::*;
     use std::panic::catch_unwind;
@@ -216,7 +199,11 @@ mod tests {
     /// A sequence of fixed-width elements is its elements and nothing else.
     #[test]
     fn byte_sequences_encode_to_exactly_their_bytes() {
-        let value = vec![9u8, 8, 7, 0, 255];
+        let value = [9u8, 8, 7, 0, 255];
+        let array = <[u8; 5]>::input_bytes(&value).unwrap();
+        let vector = Vec::<u8>::input_bytes(&value).unwrap();
+        assert!(core::ptr::eq(array.as_ref(), value.as_slice()));
+        assert!(core::ptr::eq(vector.as_ref(), value.as_slice()));
         assert_eq!(<Vec<u8> as Storable>::bytes(&value).unwrap(), value);
         assert!(<Vec<u8> as Storable>::bytes(&[]).unwrap().is_empty());
 
@@ -237,6 +224,8 @@ mod tests {
         assert!(is_rejected::<[u8; 4]>(&[0, 0, 0]));
         assert!(is_rejected::<[u8; 4]>(&[0, 0, 0, 0, 0]));
         assert!(is_rejected::<Option<u64>>(&[]));
+        assert!(is_rejected::<Option<u64>>(&[1]));
+        assert!(is_rejected::<Option<u64>>(&[0, 123, 0, 0, 0, 0, 0, 0, 0]));
         assert!(is_rejected::<Option<u64>>(&[2, 0, 0, 0, 0, 0, 0, 0, 0]));
         assert!(is_rejected::<Option<String>>(&[0, b'a']));
         assert!(is_rejected::<Vec<String>>(&[9, b'a']));
@@ -246,6 +235,19 @@ mod tests {
 
     #[test]
     fn a_comparison_checks_only_what_it_reads() {
+        let one = &[1];
+        assert!(
+            catch_unwind(|| bool::cmp_key_part(&StoredPart::root(&[2]), &StoredPart::root(one)))
+                .is_err()
+        );
+        assert!(
+            catch_unwind(|| core::num::NonZeroU8::cmp_key_part(
+                &StoredPart::root(one),
+                &StoredPart::root(&[0])
+            ))
+            .is_err()
+        );
+
         // These keys end after their text, without a number.
         let compare = |left, right| catch_unwind(|| <(String, u64)>::cmp_key(left, right));
         assert!(compare(&[1, b'a'], &[1, b'b']).unwrap().is_lt());

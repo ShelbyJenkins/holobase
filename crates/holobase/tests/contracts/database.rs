@@ -7,6 +7,8 @@
 
 use super::new_path;
 use core::num::NonZeroU64;
+#[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
+use holobase::logical::SharedOpenErr;
 use holobase::{
     holobase,
     logical::{DatabaseErr, TableErr},
@@ -51,7 +53,7 @@ macro_rules! declare {
             record_table!($($table)*);
 
             database! {
-                pub AppDatabase {
+                pub AppDatabase<1> {
                     humans: Humans<1>,
                 }
             }
@@ -99,14 +101,17 @@ fn a_new_file_has_every_table_and_opens_again() {
     let path = new_path("new.redb");
     let missing = indexed::AppDatabase::open_existing(&path);
     assert!(matches!(missing, Err(DatabaseErr::FileMissing)));
+    let missing_parent = indexed::AppDatabase::create_new(path.join("child.redb"));
+    assert!(matches!(missing_parent, Err(DatabaseErr::FileMissing)));
 
-    let database = indexed::AppDatabase::create_new(&path).unwrap();
-    let second = indexed::AppDatabase::create_new(&path);
+    let builder = indexed::AppDatabase::builder().cache_size(4096);
+    let database = builder.create_new(&path).unwrap();
+    let second = builder.create_new(&path);
     assert!(matches!(second, Err(DatabaseErr::FileExists)));
     // A read keeps the file open.
     let read = database.read().unwrap();
     drop(database);
-    let second = indexed::AppDatabase::open_or_create(&path);
+    let second = builder.open_or_create(&path);
     assert!(matches!(second, Err(DatabaseErr::AlreadyOpen)));
     assert_eq!(read.humans.len().unwrap(), 0);
     drop(read);
@@ -129,41 +134,368 @@ fn a_new_file_has_every_table_and_opens_again() {
     );
     drop((read, database));
 
+    // A new version of a table can coexist with the old one in the same database.
+    use holobase::{database, record_table};
+
+    record_table!(u64, HumanWithName, Humans, 2);
+    database! {
+        AppDatabase<1> {
+            humans: indexed::Humans<1>,
+            with_names: Humans<2>,
+        }
+    }
+    #[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
+    {
+        let before = fs::read(&path).unwrap();
+        for result in [
+            AppDatabase::read_existing(&path).map(drop),
+            AppDatabase::builder().open_shared_existing(&path).map(drop),
+        ] {
+            assert!(matches!(
+                result,
+                Err(SharedOpenErr::TableMissing { table: "Humans:2" })
+            ));
+        }
+        assert!(fs::read(&path).unwrap() == before);
+    }
+    let extended = AppDatabase::open_existing(&path).unwrap();
+    assert_eq!(extended.read().unwrap().with_names.len().unwrap(), 0);
+    drop(extended);
     assert!(indexed::AppDatabase::open_or_create(&path).is_ok());
+}
+
+#[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
+#[test]
+fn read_existing_needs_only_read_permission() {
+    use indexed::AppDatabase;
+
+    let path = new_path("readonly.redb");
+    let directory = path.parent().unwrap();
+    assert!(AppDatabase::read_existing(directory).is_err());
+    assert!(
+        AppDatabase::builder()
+            .open_shared_existing(directory)
+            .is_err()
+    );
+    assert!(matches!(
+        AppDatabase::read_existing(&path),
+        Err(SharedOpenErr::Database(DatabaseErr::FileMissing))
+    ));
+    fs::File::create_new(&path).unwrap();
+    assert!(AppDatabase::read_existing(&path).is_err());
+    assert_eq!(fs::metadata(&path).unwrap().len(), 0);
+
+    let db = AppDatabase::open_or_create(&path).unwrap();
+    db.write(|tx| tx.humans.insert(&1, &Human::new(7, "a@x")))
+        .unwrap();
+    drop(db);
+
+    let before = fs::read(&path).unwrap();
+    let original = fs::metadata(&path).unwrap().permissions();
+    let mut readonly = original.clone();
+    readonly.set_readonly(true);
+    fs::set_permissions(&path, readonly).unwrap();
+    #[cfg(windows)]
+    let write = fs::OpenOptions::new().write(true).open(&path);
+    let first = AppDatabase::read_existing(&path);
+    let second = AppDatabase::read_existing(&path);
+    fs::set_permissions(&path, original).unwrap();
+
+    #[cfg(windows)]
+    assert_eq!(
+        write.unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    let first: indexed::AppDatabaseRead = first.unwrap();
+    let second = second.unwrap();
+    assert_eq!(
+        first.humans.get(&1).unwrap().unwrap().to_owned(),
+        Human::new(7, "a@x")
+    );
+    drop(first);
+    assert!(matches!(
+        AppDatabase::open_existing(&path),
+        Err(DatabaseErr::AlreadyOpen)
+    ));
+    assert_eq!(
+        second.humans.email().get_owned("a@x").unwrap(),
+        Some((1, Human::new(7, "a@x")))
+    );
+    drop(second);
+    assert!(fs::read(&path).unwrap() == before);
+    drop(AppDatabase::open_existing(&path).unwrap());
+}
+
+#[test]
+fn try_write_commits_conditional_changes_and_preserves_application_errors() {
+    #[derive(Debug, thiserror::Error)]
+    enum ChangeErr {
+        #[error(transparent)]
+        Table(#[from] TableErr),
+        #[error("application would block")]
+        WouldBlock,
+    }
+
+    let path = new_path("try-write.redb");
+    let database = indexed::AppDatabase::create_new(&path).unwrap();
+    let mut calls = 0;
+    let count = database.try_write(|tx| {
+        calls += 1;
+        tx.humans.insert(&1, &Human::new(7, "a@x"))?;
+        tx.humans.len()
+    });
+    assert_eq!(count.unwrap(), Some(1));
+    assert_eq!(calls, 1);
+
+    let aborted = database.try_write(|tx| {
+        assert!(tx.humans.remove(&1)?);
+        tx.humans.insert(&2, &Human::new(8, "a@x"))?;
+        Err::<(), _>(ChangeErr::WouldBlock)
+    });
+    assert!(matches!(aborted, Err(ChangeErr::WouldBlock)));
+    let read = database.read().unwrap();
+    assert_eq!(read.humans.len().unwrap(), 1);
+    assert_eq!(
+        read.humans.email().get_owned("a@x").unwrap(),
+        Some((1, Human::new(7, "a@x")))
+    );
+
+    let remove_if_created = |expected| {
+        database.try_write(|tx| {
+            if tx
+                .humans
+                .get(&1)?
+                .is_some_and(|row| row.view().created() == expected)
+            {
+                tx.humans.remove(&1)
+            } else {
+                Ok(false)
+            }
+        })
+    };
+    assert_eq!(remove_if_created(8).unwrap(), Some(false));
+    assert_eq!(remove_if_created(7).unwrap(), Some(true));
+    assert_eq!(database.read().unwrap().humans.len().unwrap(), 0);
+    drop((read, database));
+    indexed::AppDatabase::check_integrity(&path).unwrap();
+}
+
+#[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
+#[test]
+fn shared_handles_see_commits_and_keep_the_catalog_fixed() {
+    let path = new_path("shared.redb");
+    let builder = indexed::AppDatabase::builder().cache_size(0);
+    let exclusive = builder.create_new(&path).unwrap();
+    assert!(matches!(
+        builder.open_shared_existing(&path),
+        Err(SharedOpenErr::Database(DatabaseErr::AlreadyOpen))
+    ));
+    drop(exclusive);
+
+    let first = builder.open_shared_existing(&path).unwrap();
+    for result in [
+        plain::AppDatabase::read_existing(&path).map(drop),
+        plain::AppDatabase::builder()
+            .open_shared_existing(&path)
+            .map(drop),
+    ] {
+        assert!(matches!(
+            result,
+            Err(SharedOpenErr::Database(DatabaseErr::IndexesChanged { .. }))
+        ));
+    }
+    let second = builder.open_shared_existing(&path).unwrap();
+    let old = first.read().unwrap();
+    second
+        .write(|tx| tx.humans.insert(&1, &Human::new(7, "a@x")))
+        .unwrap();
+    assert_eq!(old.humans.len().unwrap(), 0);
+    let current = first.read().unwrap();
+    assert_eq!(
+        current.humans.email().get_owned("a@x").unwrap(),
+        Some((1, Human::new(7, "a@x")))
+    );
+    assert_eq!(current.humans.created().get_owned(&7).unwrap().len(), 1);
+    assert!(matches!(
+        first.write(|tx| tx.humans.insert(&2, &Human::new(8, "a@x"))),
+        Err(TableErr::ValueExists { .. })
+    ));
+    drop((first, second, current));
+    assert!(matches!(
+        plain::AppDatabase::reconcile(&path),
+        Err(DatabaseErr::AlreadyOpen)
+    ));
+    drop(old);
+    builder.check_integrity(&path).unwrap();
+
+    crash(&path);
+    let before = fs::read(&path).unwrap();
+    assert!(matches!(
+        builder.open_shared_existing(&path),
+        Err(SharedOpenErr::RecoveryRequired)
+    ));
+    assert!(fs::read(&path).unwrap() == before);
+    drop(builder.open_existing(&path).unwrap());
+    assert!(builder.open_shared_existing(&path).is_ok());
 }
 
 #[test]
 fn other_files_are_refused_and_stay_as_they_are() {
+    use holobase::{database, record_table};
+
+    record_table!(u64, Human, Visitors, 1);
+    database! { OtherDatabase<1> { visitors: Visitors<1> } }
+    database! { AppDatabase<2> { humans: plain::Humans<1> } }
+
+    let builder = plain::AppDatabase::builder().cache_size(4096);
     let refused = |path: &Path| {
         let before = fs::read(path).unwrap();
-        let error = plain::AppDatabase::open_existing(path).err().unwrap();
-        assert!(plain::AppDatabase::open_or_create(path).is_err());
+        assert!(plain::AppDatabase::read_existing(path).is_err());
+        assert!(builder.open_shared_existing(path).is_err());
+        let errors = [
+            plain::AppDatabase::open_existing(path).map(drop),
+            plain::AppDatabase::open_or_create(path).map(drop),
+            plain::AppDatabase::reconcile(path).map(drop),
+            plain::AppDatabase::check_integrity(path),
+            builder.open_existing(path).map(drop),
+            builder.check_integrity(path),
+        ]
+        .map(Result::unwrap_err);
         assert!(fs::read(path).unwrap() == before);
 
-        error
+        errors
     };
 
-    let path = new_path("text.redb");
-    fs::write(&path, "not a database").unwrap();
-    assert!(matches!(refused(&path), DatabaseErr::Backend { .. }));
+    let text = new_path("text.redb");
+    fs::write(&text, "not a database").unwrap();
+    assert!(matches!(refused(&text)[0], DatabaseErr::Backend { .. }));
+
+    let unidentified = new_path("unidentified.redb");
+    change(&unidentified, |write| {
+        let marker = TableDefinition::<(), u64>::new("holobase");
+        write.open_table(marker).unwrap().insert((), 1).unwrap();
+    });
+    for error in refused(&unidentified) {
+        assert!(matches!(error, DatabaseErr::FileForeign));
+    }
 
     let path = new_path("foreign.redb");
     change(&path, |write| {
         let numbers = TableDefinition::<u64, u64>::new("numbers");
         write.open_table(numbers).unwrap();
     });
-    assert!(matches!(refused(&path), DatabaseErr::FileForeign));
 
-    let path = new_path("format.redb");
-    drop(plain::AppDatabase::create_new(&path).unwrap());
-    change(&path, |write| {
-        let marker = TableDefinition::<(), u64>::new("holobase");
-        write.open_table(marker).unwrap().insert((), 2).unwrap();
-    });
+    // What an interrupted creation leaves. Only an open that can create finishes it.
+    let unfinished = new_path("unfinished.redb");
+    drop(redb::Database::create(&unfinished).unwrap());
+    // redb writes the file length, then the header, and its magic number last.
+    let mut stages = vec![fs::read(&unfinished).unwrap()];
+    let (header, rest) = stages[0].split_at(320);
+    let without_magic = [&[0; 9], &header[9..], &vec![0; rest.len()]].concat();
+    stages.push(vec![0; without_magic.len()]);
+    stages.push(without_magic);
+    stages.push(Vec::new());
+    for stage in stages {
+        let path = new_path("stage.redb");
+        fs::write(&path, &stage).unwrap();
+        assert!(plain::AppDatabase::open_existing(&path).is_err());
+        assert!(plain::AppDatabase::read_existing(&path).is_err());
+        assert!(builder.open_shared_existing(&path).is_err());
+        assert!(fs::read(&path).unwrap() == stage);
+        drop(plain::AppDatabase::open_or_create(&path).unwrap());
+        plain::AppDatabase::check_integrity(&path).unwrap();
+
+        #[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
+        {
+            fs::write(&path, &stage).unwrap();
+            drop(builder.open_shared_or_create(&path).unwrap());
+            plain::AppDatabase::check_integrity(&path).unwrap();
+        }
+    }
+    let mut data_after_zeros = vec![0; 100_000];
+    *data_after_zeros.last_mut().unwrap() = 1;
+    let zeros = new_path("zeros.bin");
+    fs::write(&zeros, data_after_zeros).unwrap();
+    assert!(matches!(refused(&zeros)[0], DatabaseErr::Backend { .. }));
+    #[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
     assert!(matches!(
-        refused(&path),
-        DatabaseErr::FileFormat { found: 2 }
+        plain::AppDatabase::read_existing(&unfinished),
+        Err(SharedOpenErr::Database(DatabaseErr::FileForeign))
     ));
+    for error in [
+        plain::AppDatabase::open_existing(&unfinished).err(),
+        plain::AppDatabase::reconcile(&unfinished).err(),
+        plain::AppDatabase::check_integrity(&unfinished).err(),
+    ] {
+        assert!(matches!(error, Some(DatabaseErr::FileForeign)));
+    }
+    drop(plain::AppDatabase::open_or_create(&unfinished).unwrap());
+    plain::AppDatabase::check_integrity(&unfinished).unwrap();
+
+    let format = new_path("format.redb");
+    let marker = TableDefinition::<(), (u64, u64, &[u8])>::new("holobase");
+    change(&format, |write| {
+        let mut table = write.open_table(marker).unwrap();
+        table.insert((), (2, 1, b"AppDatabase".as_slice())).unwrap();
+    });
+    let other = new_path("other.redb");
+    drop(OtherDatabase::create_new(&other).unwrap());
+    let newer = new_path("newer.redb");
+    drop(AppDatabase::open_or_create(&newer).unwrap());
+    #[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
+    for file in [&text, &unidentified, &zeros, &path, &format, &other, &newer] {
+        let before = fs::read(file).unwrap();
+        assert!(builder.open_shared_or_create(file).is_err());
+        assert!(fs::read(file).unwrap() == before);
+    }
+    for crashed in [false, true] {
+        if crashed {
+            for file in [&path, &format, &other, &newer] {
+                crash(file);
+            }
+        }
+        for error in refused(&path) {
+            assert!(matches!(error, DatabaseErr::FileForeign));
+        }
+        for error in refused(&format) {
+            assert!(matches!(error, DatabaseErr::FileFormat { found: 2 }));
+        }
+        for error in refused(&other) {
+            assert!(
+                matches!(error, DatabaseErr::FileIdentity { expected: "AppDatabase", found }
+                if found == "OtherDatabase")
+            );
+        }
+        for error in refused(&newer) {
+            assert!(
+                matches!(error, DatabaseErr::DatabaseVersion { stored, declared }
+                if stored.get() == 2 && declared.get() == 1)
+            );
+        }
+    }
+    AppDatabase::check_integrity(&newer).unwrap();
+    OtherDatabase::open_existing(&other).unwrap();
+
+    let older = new_path("older.redb");
+    drop(plain::AppDatabase::create_new(&older).unwrap());
+    let before = fs::read(&older).unwrap();
+    assert!(matches!(AppDatabase::open_or_create(&older),
+        Err(DatabaseErr::DatabaseVersion { stored, declared })
+        if stored.get() == 1 && declared.get() == 2));
+    assert!(fs::read(&older).unwrap() == before);
+
+    for (version, name) in [(0, b"AppDatabase".as_slice()), (1, b""), (1, b"\xff")] {
+        change(&format, |write| {
+            write
+                .open_table(marker)
+                .unwrap()
+                .insert((), (1, version, name))
+                .unwrap();
+        });
+        for error in refused(&format) {
+            assert!(matches!(error, DatabaseErr::FileDamaged { .. }));
+        }
+    }
 }
 
 #[test]
@@ -171,7 +503,29 @@ fn a_table_with_other_types_is_refused() {
     let path = new_path("types.redb");
     drop(plain::AppDatabase::open_or_create(&path).unwrap());
 
+    #[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
+    {
+        let before = fs::read(&path).unwrap();
+        for result in [
+            nonzero_key::AppDatabase::read_existing(&path).map(drop),
+            with_name::AppDatabase::read_existing(&path).map(drop),
+            nonzero_key::AppDatabase::builder()
+                .open_shared_existing(&path)
+                .map(drop),
+            with_name::AppDatabase::builder()
+                .open_shared_existing(&path)
+                .map(drop),
+        ] {
+            assert!(matches!(
+                result,
+                Err(SharedOpenErr::Database(DatabaseErr::TableChanged { .. }))
+            ));
+        }
+        assert!(fs::read(&path).unwrap() == before);
+    }
+
     for refused in [
+        nonzero_key::AppDatabase::check_integrity(&path).err(),
         nonzero_key::AppDatabase::open_existing(&path).err(),
         nonzero_key::AppDatabase::reconcile(&path).err(),
         with_name::AppDatabase::open_existing(&path).err(),
@@ -202,14 +556,17 @@ fn reconcile_gives_a_file_the_declared_indexes() {
     assert_eq!(*keys, [1_u64, 2].map(|key| key.to_le_bytes().to_vec()));
     assert!(plain::AppDatabase::open_existing(&path).is_ok());
 
+    let builder = indexed::AppDatabase::builder().cache_size(0);
     let reconcile = |email: &str| {
-        let database = indexed::AppDatabase::reconcile(&path).unwrap();
-        let humans = database.read().unwrap().humans;
+        let database = builder.reconcile(&path).unwrap();
+        let humans = &database.read().unwrap().humans;
         let second = humans.email().get_owned(email).unwrap();
         assert_eq!(second, Some((2, Human::new(7, email))));
         assert_eq!(humans.email().range(..).unwrap().count(), 2);
         assert_eq!(humans.created().get_owned(&7).unwrap().len(), 2);
     };
+    let check = || builder.check_integrity(&path);
+    assert!(matches!(check(), Err(DatabaseErr::IndexesChanged { .. })));
     let refused = indexed::AppDatabase::open_existing(&path);
     assert!(matches!(refused, Err(DatabaseErr::IndexesChanged { .. })));
     reconcile("b@x");
@@ -222,14 +579,81 @@ fn reconcile_gives_a_file_the_declared_indexes() {
     drop(database);
     reconcile("c@x");
 
-    change(&path, |write| {
-        let mut tables = write.list_tables().unwrap();
-        let email = tables.find(|table| table.name().contains("index:email"));
-        write.delete_table(email.unwrap()).unwrap();
-    });
+    check().unwrap();
+    let email = TableDefinition::<(), ()>::new("<Humans:1>index:email:set");
+    let backup = TableDefinition::<(), ()>::new("backup");
+    change(&path, |write| write.rename_table(email, backup).unwrap());
+    #[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
+    {
+        let before = fs::read(&path).unwrap();
+        for result in [
+            indexed::AppDatabase::read_existing(&path).map(drop),
+            builder.open_shared_existing(&path).map(drop),
+        ] {
+            assert!(matches!(
+                result,
+                Err(SharedOpenErr::Database(DatabaseErr::IndexMissing { .. }))
+            ));
+        }
+        assert!(fs::read(&path).unwrap() == before);
+    }
     let refused = indexed::AppDatabase::open_existing(&path);
     assert!(matches!(refused, Err(DatabaseErr::IndexMissing { .. })));
+    assert!(matches!(check(), Err(DatabaseErr::IndexMissing { .. })));
     reconcile("c@x");
+
+    // Restoring only the old index keeps its count but changes a mapping.
+    let database = indexed::AppDatabase::open_existing(&path).unwrap();
+    database
+        .write(|tx| tx.humans.replace(&2, &Human::new(7, "d@x")))
+        .unwrap();
+    drop(database);
+    change(&path, |write| {
+        write.delete_table(email).unwrap();
+        write.rename_table(backup, email).unwrap();
+    });
+    let before = fs::read(&path).unwrap();
+    assert!(
+        matches!(check(), Err(DatabaseErr::FileDamaged { message }) if message.contains("email"))
+    );
+    assert!(fs::read(&path).unwrap() == before);
+    crash(&path);
+    assert!(matches!(check(), Err(DatabaseErr::FileDamaged { .. })));
+    change(&path, |write| {
+        write.delete_table(email).unwrap();
+    });
+    reconcile("d@x");
+    check().unwrap();
+
+    // A primary that stopped maintaining the indexes can leave them stale.
+    let plain = TableDefinition::<(), ()>::new("<Humans:1>record:unindexed_set");
+    change(&path, |write| {
+        let mut tables = write.list_tables().unwrap();
+        let records = tables.find(|table| table.name().contains(">record:"));
+        write.rename_table(records.unwrap(), plain).unwrap();
+    });
+    let before = fs::read(&path).unwrap();
+    assert!(matches!(
+        indexed::AppDatabase::reconcile(&path),
+        Err(DatabaseErr::FileDamaged { .. })
+    ));
+    assert!(fs::read(&path).unwrap() == before);
+
+    // A missing primary cannot be rebuilt from the surviving indexes.
+    change(&path, |write| {
+        write.delete_table(plain).unwrap();
+    });
+    let before = fs::read(&path).unwrap();
+    for result in [
+        indexed::AppDatabase::check_integrity(&path),
+        indexed::AppDatabase::open_existing(&path).map(drop),
+        indexed::AppDatabase::open_or_create(&path).map(drop),
+        indexed::AppDatabase::reconcile(&path).map(drop),
+        plain::AppDatabase::reconcile(&path).map(drop),
+    ] {
+        assert!(matches!(result, Err(DatabaseErr::FileDamaged { .. })));
+    }
+    assert!(fs::read(&path).unwrap() == before);
 }
 
 #[test]
@@ -269,26 +693,29 @@ fn damage_panics_and_never_stores_half_a_write() {
 
     damage(&path, b"damaged@x", 0xFF);
     let database = nonzero_key::AppDatabase::open_existing(&path).unwrap();
-    let humans = database.read().unwrap().humans;
+    let read = database.read().unwrap();
+    let humans = &read.humans;
     assert!(panics(|| humans.get(&first).unwrap().unwrap().to_owned()));
     database
         .write(|tx| tx.humans.insert(&second, &Human::new(2, "b@x")))
         .unwrap();
-    drop((humans, database));
+    drop((read, database));
 
     // A key that is zero cannot be compared.
     damage(&path, &second.get().to_le_bytes(), 0);
     let database = nonzero_key::AppDatabase::open_existing(&path).unwrap();
     assert!(panics(|| database.write(|tx| tx.humans.remove(&first))));
-    let written = database.write(|tx| {
+    let change = |tx: &mut nonzero_key::AppDatabaseWrite<'_>| {
         assert!(panics(|| tx.humans.remove(&first)));
 
         Ok::<_, TableErr>(())
-    });
-    assert!(matches!(
-        written,
-        Err(TableErr::Database(DatabaseErr::WriteFailed))
-    ));
+    };
+    for written in [database.write(change).map(Some), database.try_write(change)] {
+        assert!(matches!(
+            written,
+            Err(TableErr::Database(DatabaseErr::WriteFailed))
+        ));
+    }
     assert_eq!(database.read().unwrap().humans.len().unwrap(), 2);
 }
 
@@ -303,8 +730,8 @@ fn only_the_field_that_is_read_is_checked() {
 
     damage(&path, b"damaged@x", 0xFF);
     let database = created_first::AppDatabase::open_existing(&path).unwrap();
-    let humans = database.read().unwrap().humans;
-    let human = humans.get(&1).unwrap().unwrap();
+    let read = database.read().unwrap();
+    let human = read.humans.get(&1).unwrap().unwrap();
     assert_eq!(human.view().created(), 1);
     assert!(panics(|| human.view().email()));
     assert!(panics(|| human.to_owned()));
@@ -317,4 +744,57 @@ fn only_the_field_that_is_read_is_checked() {
         Ok::<_, TableErr>(())
     });
     assert!(written.is_err());
+}
+
+#[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
+#[test]
+fn close_waits_for_no_snapshot_and_leaves_a_clean_file() {
+    use holobase::logical::CloseErr;
+    use indexed::AppDatabase;
+
+    let path = new_path("close.redb");
+    let human = || Human::new(7, "a@x");
+    let database = AppDatabase::create_new(&path).unwrap();
+    database.write(|tx| tx.humans.insert(&1, &human())).unwrap();
+
+    // A snapshot keeps the database, which comes back still open.
+    let read = database.read().unwrap();
+    let Err(CloseErr::SnapshotsOpen(database)) = database.close() else {
+        panic!("closed under a snapshot")
+    };
+    assert_eq!(read.humans.get(&1).unwrap().unwrap().to_owned(), human());
+    assert!(matches!(
+        AppDatabase::open_existing(&path),
+        Err(DatabaseErr::AlreadyOpen)
+    ));
+    database
+        .write(|tx| tx.humans.insert(&2, &Human::new(8, "b@x")))
+        .unwrap();
+    drop(read);
+    database.close().unwrap();
+
+    // `read_existing` never repairs, so the file was left clean and unlocked.
+    let read = AppDatabase::read_existing(&path).unwrap();
+    assert_eq!(read.humans.len().unwrap(), 2);
+    drop(read);
+    AppDatabase::open_existing(&path).unwrap().close().unwrap();
+
+    // One shared handle closes without the other.
+    let builder = AppDatabase::builder();
+    let first = builder.open_shared_existing(&path).unwrap();
+    let second = builder.open_shared_existing(&path).unwrap();
+    first.close().unwrap();
+    assert!(second.write(|tx| tx.humans.remove(&2)).unwrap());
+    assert_eq!(second.read().unwrap().humans.len().unwrap(), 1);
+    second.close().unwrap();
+    assert_eq!(
+        AppDatabase::read_existing(&path)
+            .unwrap()
+            .humans
+            .len()
+            .unwrap(),
+        1
+    );
+    AppDatabase::open_existing(&path).unwrap().close().unwrap();
+    AppDatabase::check_integrity(&path).unwrap();
 }

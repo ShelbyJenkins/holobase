@@ -1,13 +1,14 @@
 //! Holobase Bench - Data
 //! ======================
 //!
-//! The records that both databases store. They are the same in every run.
+//! The records that all databases store. They are the same in every run.
 
 use holobase::holobase;
+use serde::{Deserialize, Serialize};
 use std::{hint::black_box, ops::Range};
 
 #[holobase]
-#[derive(Clone, Hash)]
+#[derive(Clone, Hash, Serialize, Deserialize)]
 pub struct User {
     pub email: String,
     pub team: u64,
@@ -28,12 +29,14 @@ impl User {
 }
 
 #[holobase]
+#[derive(Serialize, Deserialize)]
 pub struct Message {
     pub author: u64,
     pub text: String,
 }
 
 #[holobase]
+#[derive(Serialize, Deserialize)]
 pub struct Object {
     pub size: u64,
     pub kind: u64,
@@ -60,7 +63,7 @@ impl Data {
     /// Goes up when the data, a case or what holobase promises changes, because times from
     /// before cannot be compared then. A new case does not count if it is the last one and
     /// needs no other data, and a comparison leaves it out.
-    pub const VERSION: u32 = 2;
+    pub const VERSION: u32 = 4;
     pub const CHANNELS: Range<u64> = 1000..1200;
     /// A tenth of the users are in it. The teams after it have about 100.
     pub const LARGE_TEAM: u64 = 1000;
@@ -71,9 +74,7 @@ impl Data {
         let mut users = Self::users(0..rows + rows / 2, rows, rng);
         let new_users = users.split_off(rows as usize);
         let mut shuffled = Vec::from_iter(0..rows);
-        for at in (1..shuffled.len()).rev() {
-            shuffled.swap(at, rng.below(at as u64 + 1) as usize);
-        }
+        rng.shuffle(&mut shuffled);
         let some_users = shuffled[..1000]
             .iter()
             .map(|id| users[*id as usize].clone());
@@ -161,6 +162,12 @@ impl Rng {
     pub fn below(&mut self, limit: u64) -> u64 {
         // From the high bits, because the low ones depend on those of the last number.
         ((u128::from(self.bits()) * u128::from(limit)) >> 64) as u64
+    }
+
+    pub fn shuffle(&mut self, ids: &mut [u64]) {
+        for at in (1..ids.len()).rev() {
+            ids.swap(at, self.below(at as u64 + 1) as usize);
+        }
     }
 
     /// From 0 to under 1.

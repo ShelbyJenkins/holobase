@@ -1,19 +1,8 @@
 //! Holobase - Native string logical type
 //! ========================================
 //!
-//! Implements storage and ordering for owned UTF-8 strings.
-//!
-//! The one variable-width leaf, and the one whose stored bytes are its content:
-//! `Bytes` borrows the caller's `str` and encoding copies nothing. Because
-//! UTF-8 sorts bytewise the way it sorts by code point, comparison is a byte
-//! comparison with nothing decoded.
-//!
-//! `Input` is `str` rather than `String`, so looking a row up by name does not
-//! require allocating one first. `as_input` exists for the case where a
-//! container holds `String` elements and has to reach the `str` inside.
-//!
-//! Being variable-width, a string carries a length prefix inside a container
-//! frame, and gives no fixed width to a column it appears in.
+//! Stored as its UTF-8 bytes. They sort like the text itself, so a comparison
+//! decodes nothing.
 
 use super::*;
 

@@ -1,9 +1,8 @@
 //! Holobase - Logical layer
 //! =========================
 //!
-//! Defines the logical schema, storage and comparison contracts, native-type
-//! implementations, table access, and managed map/index contracts used to adapt
-//! logical values to redb.
+//! Storage and comparison of Rust values in redb, and the tables, indexes and
+//! databases built on them.
 
 mod database;
 #[doc(hidden)]
@@ -37,7 +36,7 @@ pub use orderable::Orderable;
 pub use storable::Storable;
 
 pub use self::redb::{KeyAccess, StorableAccess};
-pub use database::{DatabaseErr, Transaction};
+pub use database::{CloseErr, DatabaseBuilder, DatabaseErr, SharedOpenErr, Transaction};
 pub use table::{
     IndexReader, IndexedRecordWriter, MultimapIndexReader, MultimapValues, OwnedRow, RecordReader,
     RecordRow, RecordWriter, TableErr,
@@ -52,7 +51,7 @@ pub use table::{
 #[doc(hidden)]
 pub mod __private {
     pub use super::{
-        database::{Database, ReadTransaction, WriteTransaction},
+        database::{Database, DatabaseId, ReadSnapshot, ReadTransaction, WriteTransaction},
         rkyv::{
             Damaged, RkyvAdmitted, StoredPart, assert_archived_size_sum, assert_storable,
             cmp_field_at, cmp_key_field_at, to_bytes,
@@ -60,7 +59,7 @@ pub mod __private {
         sealed::{PrivateField, Sealed},
         table::{
             Index, IndexSchemaIdentity, IndexSpec, IndexWriter, IndexedRecordTable, MultimapIndex,
-            ReaderInWrite, RecordTable, TableSpec, UnindexedRecordTable,
+            ReaderInWrite, RecordTable, TableReference, TableSpec, UnindexedRecordTable,
         },
     };
     pub use crate::identity::{Ident, IdentErr};

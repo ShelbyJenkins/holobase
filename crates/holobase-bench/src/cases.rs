@@ -1,7 +1,7 @@
 //! Holobase Bench - Cases
 //! =======================
 //!
-//! Every case is written once and runs on both databases. In all of them a lower
+//! Every case is written once and runs on all databases. In all of them a lower
 //! number is better.
 
 #[cfg(any(windows, target_os = "linux"))]
@@ -20,10 +20,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     slice,
-    sync::{
-        Barrier,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -53,7 +50,7 @@ impl Sample {
     }
 }
 
-/// A database of either kind.
+/// A database of any kind.
 pub trait Contestant {
     /// Runs one round of the case with this number.
     fn run(&self, case: usize, round: usize) -> Sample;
@@ -75,11 +72,40 @@ pub struct Bench<'data, S: Store> {
 }
 
 impl<S: Store + 'static> Case<S> {
-    const BOTH: &'static [Setup] = &[Setup::Holobase, Setup::Sqlite];
-    const COMMITS: &'static [Setup] = &[Setup::Holobase, Setup::Sqlite, Setup::SqliteRelaxed];
-    const FILES: &'static [Setup] = &[Setup::Holobase, Setup::Sqlite, Setup::SqliteMapped];
-    const LOADS: &'static [Setup] = &[Setup::Holobase, Setup::Sqlite, Setup::SqliteJournal];
-    const ALONE: &'static [Setup] = &[Setup::Holobase, Setup::Sqlite, Setup::SqliteExclusive];
+    const USUAL: &'static [Setup] = &[
+        Setup::RedbBincode,
+        Setup::RedbRkyv,
+        Setup::Holobase,
+        Setup::Sqlite,
+    ];
+    const COMMITS: &'static [Setup] = &[
+        Setup::RedbBincode,
+        Setup::RedbRkyv,
+        Setup::Holobase,
+        Setup::Sqlite,
+        Setup::SqliteRelaxed,
+    ];
+    const FILES: &'static [Setup] = &[
+        Setup::RedbBincode,
+        Setup::RedbRkyv,
+        Setup::Holobase,
+        Setup::Sqlite,
+        Setup::SqliteMapped,
+    ];
+    const LOADS: &'static [Setup] = &[
+        Setup::RedbBincode,
+        Setup::RedbRkyv,
+        Setup::Holobase,
+        Setup::Sqlite,
+        Setup::SqliteJournal,
+    ];
+    const ALONE: &'static [Setup] = &[
+        Setup::RedbBincode,
+        Setup::RedbRkyv,
+        Setup::Holobase,
+        Setup::Sqlite,
+        Setup::SqliteExclusive,
+    ];
     const MIXES: &'static [Setup] = &[
         Setup::Holobase,
         Setup::Sqlite,
@@ -94,7 +120,7 @@ impl<S: Store + 'static> Case<S> {
             name,
             unit: Unit::Nanoseconds,
             rounds: 15,
-            setups: Self::BOTH,
+            setups: Self::USUAL,
             run,
         }
     }
@@ -205,18 +231,38 @@ impl<S: Store + 'static> Case<S> {
         })
         .bytes(),
         Self::new("load: record with 3 indexes", |bench, _| {
-            bench.load(bench.data.users.len(), |store| {
-                store.insert_users(&bench.data.users)
-            })
+            bench.load(
+                bench.data.users.len(),
+                |store| store.insert_users(&bench.data.users),
+                |store| {
+                    assert_eq!(store.user_count(), bench.data.rows, "incomplete user load");
+                    store.hash_users()
+                },
+            )
         })
         .with(Self::LOADS)
         .rounds(7),
         Self::new(
             "load: small record with a random 32-byte key",
             |bench, _| {
-                bench.load(bench.data.objects.len(), |store| {
-                    store.insert_objects(&bench.data.objects)
-                })
+                let objects = &bench.data.objects;
+                bench.load(
+                    objects.len(),
+                    |store| store.insert_objects(objects),
+                    |store| {
+                        let mut expected = Vec::from_iter(objects);
+                        expected.sort_unstable_by_key(|(key, _)| *key);
+                        let mut expected = expected.into_iter();
+                        let mut count = 0;
+                        store.scan_objects(|hash, size, kind| {
+                            let (key, object) = expected.next().expect("unexpected object");
+                            assert_eq!((hash, size, kind), (*key, object.size, object.kind));
+                            count += 1;
+                        });
+                        assert_eq!(count, objects.len() as u64, "incomplete object load");
+                        count
+                    },
+                )
             },
         )
         .with(Self::LOADS)
@@ -407,6 +453,8 @@ impl<'data, S: Store + 'static> Bench<'data, S> {
     pub fn new(root: &Path, setup: Setup, data: &'data Data) -> Self {
         // All set-ups of SQLite have the same file.
         let loaded = root.join(match setup {
+            Setup::RedbBincode => "loaded-redb-bincode",
+            Setup::RedbRkyv => "loaded-redb-rkyv",
             Setup::Holobase => "loaded-holobase",
             _ => "loaded-sqlite",
         });
@@ -532,14 +580,20 @@ impl<'data, S: Store + 'static> Bench<'data, S> {
     }
 
     /// Writes into a new file.
-    fn load(&self, operations: usize, load: impl FnOnce(&S)) -> Sample {
+    fn load(
+        &self,
+        operations: usize,
+        load: impl FnOnce(&S),
+        check: impl FnOnce(&S) -> u64,
+    ) -> Sample {
         let dir = self.folder("load");
         fs::create_dir(&dir).unwrap();
         let store = S::create(&dir, self.setup);
         let start = Instant::now();
         load(&store);
         store.settle();
-        let sample = Sample::new(start.elapsed(), operations, 0);
+        let time = start.elapsed();
+        let sample = Sample::new(time, operations, check(&store));
         drop(store);
         fs::remove_dir_all(dir).unwrap();
 
@@ -551,39 +605,68 @@ impl<'data, S: Store + 'static> Bench<'data, S> {
         const THREADS: usize = 4;
 
         let users = &self.data.new_users[..Case::<S>::SINGLE];
-        let start_line = Barrier::new(THREADS + 1);
-        let is_done = AtomicBool::new(false);
+        let data = self.data;
         let sample = thread::scope(|scope| {
+            let writer = self.store.connect(THREADS + 1);
+            // Dropping the writer's only strong reference also stops readers on panic.
+            let writing = Arc::new(());
+            let (ready, waiting) = mpsc::channel();
             let threads: [_; THREADS] = core::array::from_fn(|thread| {
                 let store = self.store.connect(THREADS + 1);
-                let ids = self.data.ids(round + thread, 20_000);
-                let (start_line, is_done) = (&start_line, &is_done);
+                let writing = Arc::downgrade(&writing);
+                let ready = ready.clone();
                 scope.spawn(move || {
-                    store.users(ids);
-                    start_line.wait();
+                    let mut ids = data.ids(round + thread, 20_000).to_vec();
+                    Rng::new(thread as u64, round).shuffle(&mut ids);
+                    let sum = |ids: &[u64]| {
+                        ids.iter()
+                            .map(|id| data.users[*id as usize].1.sum())
+                            .sum::<u64>()
+                    };
+                    let full = sum(&ids);
+                    assert_eq!(store.users(&ids), full, "wrong reader warmup");
+                    let (start, wait) = mpsc::channel();
+                    if ready.send(start).is_err() {
+                        return 0;
+                    }
+                    drop(ready);
+                    if wait.recv().is_err() {
+                        return 0;
+                    }
                     let mut gets = 0;
+                    let mut concurrent = 0;
+                    let mut answer = 0;
                     // A new transaction after 100 gets sees what was written.
                     for ids in ids.chunks(100).cycle() {
-                        if is_done.load(Ordering::Relaxed) {
+                        answer += store.users(ids);
+                        gets += ids.len();
+                        // Check every batch, but count only those finished before the stop.
+                        if writing.strong_count() == 0 {
                             break;
                         }
-                        store.users(ids);
-                        gets += ids.len();
+                        concurrent = gets;
                     }
-                    gets
+                    let expected = full * (gets / ids.len()) as u64 + sum(&ids[..gets % ids.len()]);
+                    assert_eq!(answer, expected, "wrong concurrent read");
+                    concurrent
                 })
             });
-            let writer = self.store.connect(THREADS + 1);
-            start_line.wait();
+            drop(ready);
+            let readers = Vec::from_iter(waiting);
+            assert_eq!(readers.len(), THREADS, "reader failed during warmup");
             let start = Instant::now();
+            for reader in readers {
+                reader.send(()).unwrap();
+            }
             users
                 .iter()
                 .for_each(|user| writer.insert_users(slice::from_ref(user)));
+            drop(writing);
             let time = start.elapsed();
-            is_done.store(true, Ordering::Relaxed);
-            let gets = threads.map(|thread| thread.join().unwrap()).iter().sum();
+            let gets = threads.map(|thread| thread.join().unwrap());
+            assert!(!gets.contains(&0), "a reader completed no concurrent reads");
 
-            Sample::new(time, gets, 0)
+            Sample::new(time, gets.iter().sum(), 0)
         });
         self.store.remove_users(&Self::ids(users));
         self.store.settle();
@@ -617,20 +700,18 @@ impl<'data, S: Store + 'static> Bench<'data, S> {
     /// Returns the bytes per record of a closed file. More changes than these do not let it
     /// grow any further.
     fn size(&self) -> Sample {
-        const ROWS: usize = Data::MIN_ROWS as usize;
-
         let dir = self.folder("size");
         fs::create_dir(&dir).unwrap();
         let store = S::create(&dir, self.setup);
-        store.insert_users(&self.data.users[..ROWS]);
-        let ids = self.data.shuffled.iter().copied();
-        let old = Vec::from_iter(ids.filter(|id| *id < Data::MIN_ROWS));
-        let new = &self.data.new_users[..ROWS / 2];
+        store.insert_users(&self.data.users);
+        let new = &self.data.new_users;
+        let old = &self.data.shuffled[..new.len()];
         for (old, new) in old.chunks(1000).zip(new.chunks(1000)) {
             store.remove_users(old);
             store.insert_users(new);
         }
         let answer = store.user_count();
+        assert_eq!(answer, self.data.rows, "replacements changed the row count");
         drop(store);
         let files = fs::read_dir(&dir).unwrap();
         let size: u64 = files

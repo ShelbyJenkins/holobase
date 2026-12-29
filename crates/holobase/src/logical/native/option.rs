@@ -1,18 +1,9 @@
 //! Holobase - Native optional logical types
 //! ========================================
 //!
-//! Implements storage and ordering for optional values.
-//!
-//! One tag byte, then the contained value's own encoding. The payload runs to
-//! the end of the buffer, so unlike a frame element it needs no length prefix
-//! of its own.
-//!
-//! `None` is padded out to the contained width when that width is fixed, so
-//! `Option<u64>` stays fixed-width at nine bytes rather than costing the column
-//! its layout for the sake of one byte. The padding is never read: the tag
-//! decides, and a `None` compares equal to every other `None`.
-//!
-//! Ordering puts `None` before `Some`, matching `Ord` for `Option`.
+//! Stored as a tag byte and then the value. If the value has a fixed width,
+//! `None` is filled up with zeros to the same length: an `Option<u64>` always
+//! takes nine bytes.
 
 use super::*;
 
@@ -23,8 +14,12 @@ const SOME: u8 = 1;
 fn split<T: Storable>(bytes: &[u8]) -> Option<&[u8]> {
     match bytes.split_first() {
         // The tag of a `Some` can be damaged, and then its value follows.
-        Some((&NONE, rest)) if rest.len() == T::FIXED_WIDTH.unwrap_or(0) => None,
-        Some((&SOME, rest)) => Some(rest),
+        Some((&NONE, rest))
+            if rest.len() == T::FIXED_WIDTH.unwrap_or(0) && rest.iter().all(|&byte| byte == 0) =>
+        {
+            None
+        }
+        Some((&SOME, rest)) if T::FIXED_WIDTH.is_none_or(|width| rest.len() == width) => Some(rest),
         _ => Damaged::panic("invalid option"),
     }
 }
@@ -45,6 +40,7 @@ where
     Self: ::rkyv::Archive<Archived = ::rkyv::option::ArchivedOption<::rkyv::Archived<T>>>,
 {
     const SCHEMA: &'static Schema = &Schema::Optional(T::SCHEMA);
+    const HAS_ZERO_WIDTH_SEQUENCE: bool = T::HAS_ZERO_WIDTH_SEQUENCE;
     const FIXED_WIDTH: Option<usize> = match T::FIXED_WIDTH {
         Some(width) => Some(width + 1),
         None => None,
@@ -69,7 +65,7 @@ where
         match value {
             Some(value) => {
                 output.push(SOME);
-                output.extend_from_slice(T::bytes(value.as_input())?.as_ref());
+                output.extend_from_slice(T::input_bytes(value.as_input())?.as_ref());
             }
             None => {
                 output.push(NONE);

@@ -1,7 +1,7 @@
 //! Holobase Bench - Store
 //! =======================
 //!
-//! What both databases have to do. Every function does a whole batch in one
+//! What all databases have to do. Every function does a whole batch in one
 //! transaction, and those that read return a sum of what they read, so that a wrong
 //! answer is noticed.
 
@@ -11,6 +11,8 @@ use std::path::Path;
 /// A database and how it is set up.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Setup {
+    RedbBincode,
+    RedbRkyv,
     Holobase,
     /// Promises what holobase does: a commit has reached the disk when it returns.
     Sqlite,
@@ -21,7 +23,11 @@ pub enum Setup {
 }
 
 impl Setup {
-    pub const ALL: [Self; 6] = [
+    /// Every round runs them in this order or the reverse, so holobase is between the
+    /// ones it is compared with.
+    pub const ALL: [Self; 8] = [
+        Self::RedbBincode,
+        Self::RedbRkyv,
         Self::Holobase,
         Self::Sqlite,
         Self::SqliteRelaxed,
@@ -30,8 +36,18 @@ impl Setup {
         Self::SqliteJournal,
     ];
 
+    /// How many of them `--quick` runs.
+    pub const QUICK: usize = 4;
+
+    /// Is it redb without holobase? That only runs our own cases.
+    pub const fn is_redb(self) -> bool {
+        matches!(self, Self::RedbBincode | Self::RedbRkyv)
+    }
+
     pub const fn name(self) -> &'static str {
         match self {
+            Self::RedbBincode => "redb + bincode",
+            Self::RedbRkyv => "redb + rkyv",
             Self::Holobase => "holobase",
             Self::Sqlite => "SQLite",
             Self::SqliteRelaxed => "SQLite relaxed",
@@ -90,6 +106,7 @@ pub trait Store: Send + Sized {
     fn score_sum(&self) -> u64;
     /// Reads every field of every user without copying it.
     fn scan_users(&self) -> u64;
+    fn scan_objects(&self, visit: impl FnMut(Hash, u64, u64));
 
     /// Hashes a table in the order of its key and of each index, to compare what the
     /// databases hold after a write.

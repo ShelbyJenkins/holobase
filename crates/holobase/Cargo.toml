@@ -1,8 +1,13 @@
 [package]
-description="Holobase: Make Redb a DB."
+categories=["database-implementations"]
+description="A typed database layer over redb."
 edition="2024"
+homepage.workspace=true
+keywords=["database", "embedded-database", "key-value", "redb", "rkyv"]
 license="MIT OR Apache-2.0"
 name="holobase"
+readme="../../README.md"
+repository.workspace=true
 rust-version="1.92.0"
 version="0.1.0"
 
@@ -10,8 +15,11 @@ version="0.1.0"
 const_format.workspace=true
 const_panic.workspace=true
 redb.workspace=true
-holobase-derive={path="../holobase-derive", version="0.1.0"}
+holobase-derive={path="../holobase-derive", version="=0.1.0"}
 rkyv.workspace=true
 thiserror.workspace=true
 tstr.workspace=true
 uuid.workspace=true
+
+[target.'cfg(any(target_os = "linux", target_vendor = "apple"))'.dependencies]
+libc = "0.2.174"

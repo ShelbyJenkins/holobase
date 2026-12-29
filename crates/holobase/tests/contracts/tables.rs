@@ -52,7 +52,7 @@ impl Human {
 record_table!(String, Human, pub Humans, 1, indexes(unique email, many created, unique badge));
 
 database! {
-    pub AppDatabase {
+    pub AppDatabase<1> {
         humans: Humans<1>,
         places: Places<1>,
     }
@@ -243,7 +243,7 @@ fn all_key_fields_participate_in_inserts_and_replacements() {
     });
     assert!(matches!(refused, Ok(Err(TableErr::KeyExists))));
 
-    let places = database.read().unwrap().places;
+    let places = &database.read().unwrap().places;
     assert_eq!(places.len().unwrap(), 2);
     assert_eq!(places.get(&first).unwrap().unwrap().to_owned(), first);
     assert_eq!(places.get(&other).unwrap().unwrap().to_owned(), other);

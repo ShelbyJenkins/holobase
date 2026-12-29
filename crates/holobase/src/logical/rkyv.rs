@@ -24,7 +24,8 @@ impl ::rkyv::rancor::Trace for Damaged {
     }
 }
 
-/// Encodes a record. rkyv panics if it is too large, which is an error here.
+/// Encodes a struct or an enum. rkyv panics if it is too large, which is returned as an
+/// error here.
 pub fn to_bytes<T: RkyvAdmitted>(value: &T) -> Result<::rkyv::util::AlignedVec, CodecErr> {
     catch_unwind(AssertUnwindSafe(|| {
         ::rkyv::to_bytes::<::rkyv::rancor::Panic>(value)
@@ -36,11 +37,7 @@ pub fn to_bytes<T: RkyvAdmitted>(value: &T) -> Result<::rkyv::util::AlignedVec, 
     .ok_or(CodecErr)
 }
 
-/// Compares one declared field after checking its position in the declaration.
-///
-/// The descriptor list is evaluated only by the compile-time assertion. The
-/// runtime operation remains a statically dispatched archived projection and
-/// value comparison.
+/// Compares one field. The build fails if it is not at `POSITION` in the declaration.
 #[inline(always)]
 pub fn cmp_field_at<Owner, Name, const POSITION: usize>(
     left: &::rkyv::Archived<Owner>,
@@ -61,8 +58,7 @@ where
     )
 }
 
-/// Compares one declared field like [`cmp_field_at`], inside keys that nothing
-/// has checked yet.
+/// Like [`cmp_field_at`], inside keys that nothing has checked yet.
 #[inline(always)]
 pub fn cmp_key_field_at<Owner, Name, const POSITION: usize>(
     left: &StoredPart<'_, ::rkyv::Archived<Owner>>,
@@ -130,8 +126,8 @@ impl<'stored, T> StoredPart<'stored, T> {
 }
 
 impl<'stored> StoredPart<'stored, ::rkyv::string::ArchivedString> {
-    /// Reads text as the bytes that order it, after checking that they lie
-    /// inside the stored bytes.
+    /// Returns the bytes of a text, which sort like the text itself, after checking
+    /// that they lie inside the stored value.
     #[inline(always)]
     pub fn text(&self) -> &'stored [u8] {
         let Ok(repr) = ::rkyv::api::low::access::<::rkyv::string::repr::ArchivedStringRepr, Damaged>(
@@ -151,30 +147,16 @@ impl<'stored> StoredPart<'stored, ::rkyv::string::ArchivedString> {
     }
 }
 
-/// Marks a type as complete and safe for the direct redb-backed rkyv path.
+/// A type whose archived form can be read at any address, which is needed because redb
+/// does not align the bytes that it returns.
 ///
-/// Most of what this trait stands for is proved rather than promised. The
-/// supertraits are checked by the compiler, and [`assert_storable`] checks that
-/// `Archived<Self>` has alignment one, so a wrong claim about `Self` fails the
-/// build. Exactly one thing cannot be checked.
+/// [`assert_storable`] checks that `Archived<Self>` needs no alignment. That does not
+/// cover what lies behind a pointer in it, such as the elements of an `ArchivedVec<T>`,
+/// so every implementation names the types inside it in
+/// [`STRUCTURE_CHECK`](Self::STRUCTURE_CHECK).
 ///
-/// An impl promises that [`STRUCTURE_CHECK`](Self::STRUCTURE_CHECK) admits
-/// **every** type reachable from `Archived<Self>`. Nothing can verify that: the
-/// compiler cannot enumerate what an archived graph reaches, so completeness is
-/// the impl author's claim and no assertion will catch its absence.
-///
-/// The root alignment check does not stand in for it. Alignment propagates
-/// upward through *inline* members, so an over-aligned field would already fail
-/// `assert_storable::<Self>()` on its own. It does not propagate through
-/// *out-of-line* ones: `ArchivedVec<T>` is a relative pointer and a length,
-/// alignment one whatever `T` is, while its elements sit elsewhere in the
-/// buffer. A type that reaches an over-aligned archived type through a vector
-/// therefore passes the root check, and only this trait's recursion into the
-/// element type rejects it.
-///
-/// `#[holobase]` emits `STRUCTURE_CHECK` from the field and variant list, so
-/// for a derived type the claim is made mechanically. A hand-written impl is
-/// making it by hand.
+/// Nothing can verify that this list is complete. `#[holobase]` writes it from the
+/// fields and variants.
 #[doc(hidden)]
 pub trait RkyvAdmitted:
     ::rkyv::Archive<
@@ -190,21 +172,16 @@ pub trait RkyvAdmitted:
         >,
     > + Sized
 {
-    /// Admits the types reachable from this type's archived form.
+    /// Calls `assert_storable::<Child>()` for every type inside this one, such as that
+    /// of a field or an element. `()` claims that there is none.
     ///
-    /// Derived types use this to check fields and variant payloads. Containers
-    /// use it to check element types. Leaf types usually use `()`, which is a
-    /// claim that nothing is reachable, not a way to opt out of checking.
-    ///
-    /// Every entry is one `assert_storable::<Child>()`, which checks that
-    /// child's alignment and then recurses into its own admission, so admitting
-    /// the root walks the whole graph. Omitting a child stops that walk.
-    ///
-    /// Do not check `Self` here; `assert_storable::<Self>()` does that.
+    /// `Self` must not be in it, because `assert_storable::<Self>()` evaluates this
+    /// constant.
     const STRUCTURE_CHECK: ();
 }
 
-/// Checks the archived placement proof required by [`Storable`].
+/// Fails the build unless the archived forms of `T` and of every type inside it can be
+/// read at any address.
 #[doc(hidden)]
 pub const fn assert_storable<T: Storable>() {
     const {
@@ -221,13 +198,9 @@ pub const fn assert_storable<T: Storable>() {
     }
 }
 
-/// Checks that a derived archived struct has the expected inline layout.
-///
-/// The controlled macro passes the sum of the archived field sizes. The check
-/// assumes its generated align-one archived struct has no hidden fields or
-/// padding and fails closed if rustc or rkyv changes that assumption. It is a
-/// canary for inline layout, not proof of the out-of-line archived graph. For an
-/// enum the sum is the tag and the fields of its largest variant.
+/// Fails the build unless an archived type is exactly as large as its declared fields.
+/// Any other size means hidden fields or padding. For an enum, the sum is the tag and
+/// the fields of its largest variant.
 #[doc(hidden)]
 pub const fn assert_archived_size_sum<T: Storable>(field_size_sum: usize) {
     let archived_size = ::core::mem::size_of::<::rkyv::Archived<T>>();

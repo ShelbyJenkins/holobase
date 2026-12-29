@@ -1,17 +1,11 @@
 //! Holobase - Native logical types
 //! =================================
 //!
-//! Defines root codecs, schemas, placement proofs, and archived comparison for
-//! the supported standard-library types.
+//! Storage and ordering for the supported standard-library types.
 //!
-//! Two root codecs live here. A leaf writes its own bytes directly, and a
-//! container writes its elements' bytes into a `frame`. Neither uses rkyv for
-//! its root encoding; rkyv appears at the root only for a `#[holobase]` record,
-//! whose fields have no meaning apart from their archived layout. Every type
-//! here is still archived when it appears as a field, so each carries a second
-//! comparator for that form, and the two must order values identically.
-//!
-//! Each module documents what its type needs that the others do not.
+//! As a key or an index key, a type has the encoding that its module describes.
+//! Inside a struct or an enum, rkyv stores it instead. Each type therefore has
+//! two comparisons, which must give the same order.
 
 use self::frame::Frame;
 use super::{

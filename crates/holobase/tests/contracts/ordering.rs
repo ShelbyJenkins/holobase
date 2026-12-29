@@ -1,7 +1,7 @@
 //! Holobase Contracts - Structural ordering
 //! ==========================================
 //!
-//! Exercises generated comparison behavior from a downstream crate.
+//! The order of stored keys, and of the same values as fields.
 
 use core::{cmp::Ordering, marker::PhantomData, num::NonZero};
 use holobase::{

@@ -277,14 +277,14 @@ impl Zipfian {
 record_table!(String, Record, pub UserTable, 1);
 
 database! {
-    pub Ycsb {
+    pub Ycsb<1> {
         usertable: UserTable<1>,
     }
 }
 
 impl Ycsb {
     fn get(&self, key: &str) -> u64 {
-        let usertable = self.read().unwrap().usertable;
+        let usertable = &self.read().unwrap().usertable;
         let record = usertable.get(key).unwrap().unwrap();
 
         record.to_owned().sum()
@@ -313,7 +313,7 @@ impl Ycsb {
                 0
             }
             Operation::Scan { start, limit } => {
-                let usertable = self.read().unwrap().usertable;
+                let usertable = &self.read().unwrap().usertable;
                 let keys = (Bound::Included(start.as_str()), Bound::Unbounded);
                 let records = usertable.range(keys).unwrap().take(*limit);
                 records.map(|row| row.unwrap().1.to_owned().sum()).sum()

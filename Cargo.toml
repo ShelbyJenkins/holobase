@@ -3,6 +3,10 @@
 members=["crates/holobase"]
 resolver="3"
 
+[workspace.package]
+homepage="https://shelbyjenkins.github.io/holobase/"
+repository="https://github.com/ShelbyJenkins/holobase"
+
 [workspace.dependencies]
 const_format={version="0.2.36", features=["fmt"]}
 const_panic="0.2.15"

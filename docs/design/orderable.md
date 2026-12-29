@@ -8,7 +8,7 @@ The redb `Key` trait is required for ordinary-table keys, multimap keys, and mul
 fn compare(data1: &[u8], data2: &[u8]) -> Ordering;
 ```
 
-Comparator *equality is identity*. Different encoded bytes may represent the same key or member when comparison returns `Equal`, including when the bytes differ only in fields marked `#[holobase(payload)]`. Therefore, a comparator must return `Equal` only for the same logical member. *Duplicates are not allowed*; if two types compare equal, redb treats them as the same type. 
+Comparator *equality is identity*. If two keys compare equal, redb treats them as the same key, even when their bytes differ. Therefore, a comparator must return `Equal` only for the same logical key or member. *Duplicates are not allowed*.
 
 Ordinary tables and multimap tables apply this rule differently:
 
@@ -17,11 +17,13 @@ Ordinary tables and multimap tables apply this rule differently:
 
 `Key::compare` has no error channel. Invalid key bytes therefore cannot be reported as an ordinary codec error during comparison. Validation or decoding failure is treated as an invariant violation and causes comparison to panic.
 
+Keys are not validated as a whole before they are compared. The comparator checks what it reads. Text is found with one unsafe call, which is made only after the header of the text was checked. The position it returns is then checked against the stored bytes.
+
 # Zero-copy archived comparison and short-circuiting
 
 A conventional encoded key must usually be fully deserialized before its Rust `Ord` implementation can run. This is costly because ordering is hot-path work: lookups, inserts, removals, range scans, cursor movement, and tree maintenance may compare a key many times during one logical operation. A lot of those bytes moved around might never even be used for actual ordering operations.
 
-An rkyv archive can instead be validated and compared through its archived view. The comparator walks fields in ordering sequence and stops as soon as the result is known. It does not deserialize either key into its owned Rust type.
+An rkyv archive can instead be compared through its archived form. The comparator walks fields in declaration order, checks each one when it reaches it, and stops as soon as the result is known. It does not deserialize either key into its owned Rust type.
 
 ```rust
 struct ScheduledJob {
@@ -50,17 +52,17 @@ Ordering must guarantee totality, determinism, and equality for **identical** ob
 
 Changes in order cause changes in database behavior: lookups may miss existing keys, range boundaries may select the wrong records, removals may target the wrong key, and iteration may no longer follow the tree's physical order. Therefore, ordering compatibility is independent from storage compatibility. 
 
-A key's redb type identity contains both its storage identity and its ordering identity as part of it's `type_name`. 
+A key's redb `type_name` is its schema, which covers both storage and order. 
 
 Changes cannot be detected at compile time, so they will be detected and returned as errors on database open, before any record is accessed.
 
-This rule is recursive. If type `Bar` changes its ordering, than `Foo(Bar)` also changes it's ordering.
+This rule is recursive. If type `Bar` changes its ordering, then `Foo(Bar)` also changes its ordering.
 
 # Ordering for archived and composite types
 
 Composite archived values compare recursively without reconstructing their owned values. Comparison stops at the first unequal participating component.
 
-Local precedence defaults to declaration order(mirroring `Ord`) after payload fields are excluded. Numeric `#[holobase(<position>)]` helpers select an exhaustive permutation within one sibling group, with position zero most significant. Struct fields, enum variants, and each variant's fields are independent groups. A payload field consumes no position and cannot also be positioned.
+Fields and variants compare in declaration order, mirroring a derived `Ord`. This applies to the fields of a struct, the variants of an enum, and the fields of each variant. To compare fields in another order, declare them in that order.
 
 The recursive rules are:
 
@@ -71,52 +73,37 @@ The recursive rules are:
 - `Result<T, E>` orders `Ok` before `Err`, then compares the selected payload;
 - `Box<T>` compares its pointee;
 - `PhantomData<T>` values compare equal;
-- structs compare participating fields in resolved local order;
-- enums compare variants in resolved local order, then participating fields within the selected variant.
+- structs compare fields in declaration order;
+- enums compare variants in declaration order, then the fields of the selected variant.
 
 Every nested component used by the structural comparator provides its own ordering.
 
-# Payload fields
+# Every field participates
 
-`#[holobase(payload)]` marks one stored field occurrence as excluded from its enclosing comparison. It does not remove the field from encoding, admission, validation, reconstruction, or the logical schema.
+A field cannot be excluded from comparison. redb treats equal keys as the same key, so a comparator that skipped a field would turn two different keys into one entry.
 
-A struct with no participating fields compares equal for every valid stored representation. Within an enum variant, differences confined to payload fields also compare equal, but the enum's variant order still participates. Payload status is therefore part of the logical type contract, not an optimization hint.
-
-Payload remains in the unified schema in every column role, including ordinary values that redb never compares. Marking or unmarking a payload field changes schema identity.
+Data that should not take part in the order of a key belongs in the record.
 
 # Ordering roles
 
-All members of tables and all nested children within them must implement the base storage traits, and ordering is derived as part of this.
+Every stored type has an order. Any of them can be a primary key, an indexed field, or a member of a multimap table.
 
-However, because the `payload` tag, not all members are guaranteed to be orderable.
-
-Therefore, the `Orderable` trait is nessecary to prove that a type is capable of being a key or value in multimap table.
-
+`Orderable` is separate from `Storable` because the two are needed in different places. Ordinary values are stored but never compared.
 
 # Root newtypes
 
-A `#[holobase(newtype)]` root is a module-scope, one-field nominal wrapper around an owned root. It delegates encoding, fixed width, view construction, owned reconstruction, and root comparison to the inner type.
-
-The unified schema wraps the inner schema with the wrapper's definition-qualified name. Two newtypes around the same inner root therefore compare the same way and use the same bytes, but remain distinct logical column types. Renaming the wrapper or moving its definition to another module changes its schema identity; a re-export does not.
-
-It is a transparent standalone root adapter and accepts no ordering or payload helpers.
+A `#[holobase(newtype)]` struct has exactly one field and compares like that field. It has the same bytes and the same schema, so two newtypes around the same type are the same column type to the database.
 
 # `Ord` is a black box
 
-It would be nice if we could reuse an `Ord` trait implementation. However, `Ord` does not expose the field sequence or decision points used by the implementation, and it cannot be injected with archived-field access. It is a black box, and cannot be reused for here for incremental comparisons.
+It would be nice if we could reuse an `Ord` trait implementation. However, `Ord` does not expose the field sequence or decision points used by the implementation, and it cannot be injected with archived-field access. It is a black box, and cannot be reused here for incremental comparisons.
 
-While we *could* use it by first deserializing and materalizing the entire object before calling `Ord`, it would defeat the purpose of this project.
+While we *could* use it by first deserializing and materializing the entire object before calling `Ord`, it would defeat the purpose of this project.
 
 # Persistent compatibility
 
-There is no separate storage identity or ordering identity. `SchemaId` describes the complete logical column.
- 
-For structural types, the schema records complete stored structure in declaration order, field and variant names, payload markers, non-default resolved precedence, and nested schemas while omitting structural type names. 
+There is no separate storage identity or ordering identity. The schema describes the complete logical column. Comparison follows declaration order, so a schema that records declaration order covers both. What it records is defined in [schema.md](schema.md).
 
-todo: check for accuracy, remove information duplicated in holobase/docs/design/schema.md, and link to it instead.
- 
-A nominal newtype instead records its definition-qualified name and inner root schema. Non-default precedence annotates child occurrences without reordering the stored shape, and explicit positions that reproduce declaration order are canonicalized away.
-
-Schema-recorded changes propagate recursively, including metadata nested beneath payload occurrences, and cause an incompatible typed table to be rejected on open. 
+Changes propagate recursively and cause an incompatible typed table to be rejected on open.
 
 The schema is not the entire persistent format: native comparison policies, sequence and container algorithms, and other global comparator rules may change behavior without changing its rendering. Existing ordered data must be migrated and the database-format contract advanced before any such rule changes.

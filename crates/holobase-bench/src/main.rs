@@ -1,12 +1,13 @@
 //! Holobase Bench
 //! ===============
 //!
-//! Compares holobase with SQLite, or two versions of holobase with each other.
+//! Compares holobase with SQLite and with redb alone, or two versions of holobase with each other.
 
 mod cases;
 mod data;
 mod holobase;
 mod players;
+mod redb;
 mod report;
 mod sqlite;
 mod store;
@@ -15,7 +16,7 @@ mod tatp;
 mod ycsb;
 
 use crate::{
-    cases::*, data::*, holobase::Holobase, report::*, sqlite::Sqlite, store::*, system::*,
+    cases::*, data::*, holobase::Holobase, redb::*, report::*, sqlite::Sqlite, store::*, system::*,
 };
 use std::{
     fs,
@@ -50,8 +51,12 @@ fn main() -> ExitCode {
     };
 
     match args.compare(old) {
-        0 => ExitCode::SUCCESS,
-        _ => ExitCode::FAILURE,
+        Ok(0) => ExitCode::SUCCESS,
+        Ok(_) => ExitCode::FAILURE,
+        Err(err) => {
+            eprintln!("{err}");
+            ExitCode::from(2)
+        }
     }
 }
 
@@ -66,27 +71,28 @@ struct Args {
 
 impl Args {
     const USAGE: &'static str = "\
-Compares holobase with SQLite. Both store the same records, do the same work and
-promise the same: a commit has reached the disk when it returns.
+Compares holobase with SQLite and with redb alone. All store the same records, do the same
+work and promise the same: a commit has reached the disk when it returns.
 
 cargo run --release -- [WORD] [OPTIONS]
 
   WORD               run only the cases that have this in their name
-  --quick            for a look while working on holobase: only 3 rounds, 20000 records and
+  --quick            for a look while working on holobase: only 3 rounds, --rows 20000 and
                      one set-up of SQLite. With a WORD like `get` it takes a few seconds.
   --against PROGRAM  run an older build of this program and this one in turns, 7 times
                      each, and fail if a case got over 5% slower (or 2% larger) every
                      time. Copy the old one out of `target` first. Goes with --quick.
-  --rows N           records in each table, at least 20000 (100000)
+  --rows N           workload scale, at least 20000 (100000). Player cases start with
+                     one player per ten rows.
   --dir FOLDER       where to put the databases (the system's temporary folder). Ctrl+C
                      leaves them there.
-  --save FILE        write the value of every round to a file
+  --save FILE        write every round to a file. Cannot be used with --against.
 
 With `cargo run --release --features published -- [WORD] [OPTIONS]` it runs the cases of
 published benchmarks instead of our own: TATP, YCSB, and the player of the Rust serialization
 benchmark.
 
-Not measured: memory use (both may keep 1 GiB), several threads that write at once,
+Not measured: memory use (each may keep 1 GiB), several threads that write at once,
 databases larger than the memory, files that the system has not cached, several programs
 with one file, large values.";
 
@@ -112,6 +118,10 @@ with one file, large values.";
                 _ => parsed.word = arg,
             }
         }
+        if parsed.against.is_some() && parsed.save.is_some() {
+            eprintln!("--save cannot be used with --against.");
+            return None;
+        }
         if parsed.is_quick {
             parsed.rows = Data::MIN_ROWS;
         }
@@ -135,6 +145,9 @@ with one file, large values.";
     fn run(&self) {
         let folder = Folder::new(&self.dir);
         let mut file = Run::workload(self.rows);
+        if self.is_quick {
+            print!("{file}");
+        }
         file += &format!("{}\n{}\n", System::describe(), Holobase::describe());
         file += &format!("{}\n", Sqlite::describe(&folder.0));
         let flush = System::flush_time(&folder.0);
@@ -147,12 +160,14 @@ with one file, large values.";
         }
 
         let data = Data::new(self.rows);
-        let setups = if self.is_quick {
-            &Setup::ALL[..2]
-        } else {
-            &Setup::ALL
-        };
-        let contestants = Contestants::new(&folder.0, setups, &data);
+        let mut setups = Setup::ALL.to_vec();
+        if self.is_quick {
+            setups.truncate(Setup::QUICK);
+        }
+        if cfg!(feature = "published") {
+            setups.retain(|setup| !setup.is_redb());
+        }
+        let contestants = Contestants::new(&folder.0, &setups, &data);
         Measured::print_head();
         for (at, case) in self.cases() {
             let rounds = if self.is_quick {
@@ -181,48 +196,69 @@ with one file, large values.";
     }
 
     /// Returns how many cases got worse since the old program.
-    fn compare(&self, old: &Path) -> usize {
+    fn compare(&self, old: &Path) -> Result<usize, String> {
         const PAIRS: usize = 7;
 
         let folder = Folder::new(&self.dir);
-        let file = folder.0.join("run");
         let new = std::env::current_exe().unwrap();
         if fs::read(old).ok() == fs::read(&new).ok() {
             eprintln!("Both programs are the same, so this only shows how much the times vary.");
         }
-        let run = |program: &Path| {
+        let mut run_number = 0;
+        let mut run = |program: &Path| {
+            run_number += 1;
+            let file = folder.0.join(format!("run-{run_number}"));
             let mut child = Command::new(program);
             child
                 .arg(&self.word)
                 .args(["--quick", "--rows", &self.rows.to_string()]);
             child.arg("--dir").arg(&folder.0).arg("--save").arg(&file);
-            let status = child.stdout(Stdio::null()).status().unwrap();
-            assert!(
-                status.success(),
-                "{} failed, or has none of these cases",
-                program.display()
-            );
-            Run::load(&file, self.rows)
+            let status = child
+                .stdout(Stdio::null())
+                .status()
+                .map_err(|err| format!("{}: {err}", program.display()))?;
+            if !status.success() {
+                return Err(format!(
+                    "{} failed, or has none of these cases",
+                    program.display()
+                ));
+            }
+            Run::load(&file, self.rows).map_err(|err| format!("{}: {err}", program.display()))
         };
         let pair = |at| {
             eprintln!("pair {} of {PAIRS}", at + 1);
-            if at % 2 == 0 {
-                let old = run(old);
+            let pair = if at % 2 == 0 {
                 Pair {
-                    old,
-                    new: run(&new),
+                    old: run(old)?,
+                    new: run(&new)?,
                 }
             } else {
-                let new = run(&new);
-                Pair { old: run(old), new }
-            }
+                let new = run(&new)?;
+                Pair {
+                    old: run(old)?,
+                    new,
+                }
+            };
+            Ok(pair)
         };
-        let pairs = Vec::from_iter((0..PAIRS).map(pair));
+        let pairs = (0..PAIRS).map(pair).collect::<Result<Vec<_>, String>>()?;
+        print!("{}", Run::workload(self.rows));
         Pair::print_head();
 
-        self.cases()
-            .filter(|(_, case)| Pair::print(&pairs, case.name, case.unit))
-            .count()
+        let (mut compared, mut skipped, mut worse) = (0, 0, 0);
+        for (_, case) in self.cases() {
+            if let Some(is_worse) = Pair::print(&pairs, case.name, case.unit) {
+                compared += 1;
+                worse += usize::from(is_worse);
+            } else {
+                skipped += 1;
+            }
+        }
+        println!("{compared} compared, {skipped} skipped, {worse} worse");
+        if compared == 0 {
+            return Err("The programs have no comparable cases.".into());
+        }
+        Ok(worse)
     }
 }
 
@@ -253,6 +289,14 @@ impl<'data> Contestants<'data> {
     fn new(dir: &Path, setups: &[Setup], data: &'data Data) -> Self {
         let contestant = |setup: &Setup| -> (Setup, Box<dyn Contestant + 'data>) {
             match setup {
+                Setup::RedbBincode => (
+                    *setup,
+                    Box::new(Bench::<Redb<Bincode>>::new(dir, *setup, data)),
+                ),
+                Setup::RedbRkyv => (
+                    *setup,
+                    Box::new(Bench::<Redb<Rkyv>>::new(dir, *setup, data)),
+                ),
                 Setup::Holobase => (*setup, Box::new(Bench::<Holobase>::new(dir, *setup, data))),
                 _ => (*setup, Box::new(Bench::<Sqlite>::new(dir, *setup, data))),
             }
@@ -307,6 +351,10 @@ impl<'data> Contestants<'data> {
         let data = Data::new(rows.parse().unwrap());
         if setup == Setup::Holobase.name() {
             Bench::<Holobase>::write_and_crash(&dir, Setup::Holobase, &data)
+        } else if setup == Setup::RedbBincode.name() {
+            Bench::<Redb<Bincode>>::write_and_crash(&dir, Setup::RedbBincode, &data)
+        } else if setup == Setup::RedbRkyv.name() {
+            Bench::<Redb<Rkyv>>::write_and_crash(&dir, Setup::RedbRkyv, &data)
         } else {
             Bench::<Sqlite>::write_and_crash(&dir, Setup::Sqlite, &data)
         }

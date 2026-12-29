@@ -1,57 +1,37 @@
 //! Holobase - Root and archived comparison
 //! =========================================
 //!
-//! Defines the comparison contract for the types redb orders: ordinary-table
-//! keys, multimap keys, and multimap members. [`storable`](super::storable)
-//! owns storage.
-//!
-//! redb reads comparison equality as identity, so a comparator that cannot
-//! separate two distinct values makes them one entry.
+//! The order of keys, index keys and multimap members. redb treats keys that
+//! compare equal as one key, so different values must never compare equal.
 
 use super::{__private::StoredPart, *};
 
-/// How one root is compared, standalone and inside an archive.
+/// The order of a type, which a key or an index key needs. Every [`Storable`] type has
+/// one.
 ///
-/// Comparison must separate distinct values and agree for stored bytes and
-/// archived values. Records compare all fields in declaration order.
-///
-/// Native roots implement this in [`native`](super::native). Each one either
-/// compares its whole value or, like `()` and `PhantomData`, has a single
-/// logical value. A container implements it only when its elements do, because
-/// its comparator is written in terms of theirs.
+/// Fields and enum variants compare in declaration order.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` has no order",
     label = "this type cannot be compared, so it cannot go here",
     note = "keys, index keys, and multimap members must implement `Orderable`"
 )]
 pub trait Orderable: Storable {
-    /// Compares two stored keys.
+    /// Compares two stored keys. redb calls this several times for each lookup and
+    /// write, so it checks only the bytes that it reads.
     ///
-    /// Comparison runs once per node visited, for every lookup, insert, removal
-    /// and range step, so anything done here is paid per comparison rather than
-    /// per operation. A validating read is affordable per operation and is not
-    /// affordable here: for a root whose validation walks its whole archived
-    /// graph, every comparison re-checks fields the comparator never reads.
-    ///
-    /// A type made of others checks only what the comparison reads.
-    ///
-    /// The comparison must be deterministic, total, antisymmetric, and
-    /// transitive. Root and archived comparison must agree.
+    /// The order must be total, and the same as that of `cmp_archived`.
     fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering;
 
-    /// Compares two archived occurrences of this type.
-    ///
-    /// `Equal` means logical comparison equality, not archived-byte equality.
+    /// Compares two values in rkyv's form, where equal values can have different bytes.
     #[doc(hidden)]
     fn cmp_archived(
         left: &::rkyv::Archived<Self>,
         right: &::rkyv::Archived<Self>,
     ) -> core::cmp::Ordering;
 
-    /// Compares two archived occurrences that nothing has checked yet.
-    ///
-    /// The default checks each one whole. An override checks everything it reads
-    /// and orders like [`cmp_archived`](Self::cmp_archived).
+    /// Like [`cmp_archived`](Self::cmp_archived), for parts of keys that nothing has
+    /// checked yet. The default checks both parts as a whole. An override must check
+    /// what it reads.
     #[doc(hidden)]
     fn cmp_key_part(
         left: &StoredPart<'_, ::rkyv::Archived<Self>>,

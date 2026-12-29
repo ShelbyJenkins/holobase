@@ -1,8 +1,10 @@
 [package]
 description="Derive macros for holobase."
 edition="2024"
+homepage.workspace=true
 license="MIT OR Apache-2.0"
 name="holobase-derive"
+repository.workspace=true
 rust-version="1.92.0"
 version="0.1.0"
 

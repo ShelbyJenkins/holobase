@@ -1,21 +1,8 @@
-//! What a record or enum declares about itself.
+//! What a struct or an enum declares about itself, written by `#[holobase]`.
 //!
-//! A field is declared by one [`FieldSchema`] implementation keyed by the
-//! field's type-level name, and a record's order is one [`FieldsSchema::FIELDS`]
-//! slice of [`FieldDesc`]. Enums mirror this with [`VariantSchema`] and
-//! [`VariantsSchema`].
-//!
-//! Splitting the two is what keeps this small. Declaration answers "what is the
-//! field named `email`", which is a lookup and wants to be keyed by name.
-//! Ordering answers "which field comes first", which is a list and wants to be
-//! a list. Neither job needs the other's shape, and neither needs a type-level
-//! linked list to walk.
-//!
-//! [`render`](super::render) reads these lists to build an id. Comparison never
-//! reads them: `#[holobase]` knows the order at expansion time and emits a
-//! straight-line comparator, so the comparison path stays fully monomorphized.
-//! The list records that the order exists so it lands in the persistent id; it
-//! does not implement it.
+//! [`FieldSchema`] finds a field by its name, and [`FieldsSchema`] lists the
+//! fields in order. Enums have [`VariantSchema`] and [`VariantsSchema`]. The
+//! lists are read only when compiling, for the schema id and for checks.
 
 use super::render::Schema;
 use crate::{
@@ -28,18 +15,8 @@ use crate::{
 // Fields
 // ------------------------------------------------------------------------- //
 
-/// One declared field of `Self`, keyed by its persistent name.
-///
-/// The implementation is the only declaration of the field: it names the value
-/// type and how to borrow it. Everything else about the field is derived. The
-/// name is a type parameter rather than an associated type because a name is
-/// how callers address a field, so keying on it makes lookup ordinary trait
-/// resolution — `<Human as FieldSchema<TS!(email)>>::Value` — with no search
-/// through a chain and no inference-driven path parameter.
-///
-/// `Self` is the record, so the implementation always has a local type to hang
-/// off. That is not incidental: a marker struct owned by this crate could not
-/// be the implementing type in a downstream crate.
+/// One field of the struct `Self`. `Name` is the name of the field as a type, so
+/// `<Human as FieldSchema<TS!(email)>>::Value` is the type of the field `email`.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` has no field with this name",
     label = "no such field on this record",
@@ -66,18 +43,10 @@ pub trait FieldSchema<Name: tstr::IsTStr + ?Sized>: Storable {
     }
 }
 
-/// The value type of `Owner`'s field named `Name`.
-///
-/// A field's value type is a lookup result rather than something a caller
-/// restates, so it cannot drift from the declaration.
+/// The type of `Owner`'s field `Name`.
 pub type FieldValue<Owner, Name> = <Owner as FieldSchema<Name>>::Value;
 
-/// One field in its declared position, with its owner and value type erased.
-///
-/// Erasure is what makes the order a plain slice. The value type survives as
-/// `value_schema`, which can only have come from the declared
-/// [`FieldSchema::Value`], so an entry cannot claim a schema its field does not
-/// have.
+/// The name and the schema of a field, as an entry of [`FieldsSchema::FIELDS`].
 pub struct FieldDesc {
     name: Ident<'static>,
     value_schema: &'static Schema,
@@ -96,36 +65,30 @@ impl FieldDesc {
         }
     }
 
-    /// Returns the persistent field name.
     pub const fn name(&self) -> &Ident<'static> {
         &self.name
     }
 
-    /// Returns this field's value schema.
     pub const fn value_schema(&self) -> &'static Schema {
         self.value_schema
     }
 }
 
 /// A record's fields in declaration order.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be used as a table record",
+    label = "expected a struct declared with plain `#[holobase]`",
+    note = "pass a record struct as the second argument of `record_table!`. Enums and \
+            `#[holobase(newtype)]` wrappers can be keys or fields"
+)]
 pub trait FieldsSchema: Sealed + 'static {
     const FIELDS: &'static [FieldDesc];
 }
 
-/// The checks a record's descriptor list has to pass.
-///
-/// These read `Owner::FIELDS`, which is a list of these, so they belong to the
-/// descriptor rather than to a free function beside it. An inherent impl also
-/// keeps them `const`, which a trait cannot, and keeps them out of reach of the
-/// records they check: a record supplies the list and this crate supplies the
-/// judgement of it.
+/// The checks that a record's list of fields has to pass.
 impl FieldDesc {
-    /// Rejects a record that declares one name twice.
-    ///
-    /// A duplicate would render an ambiguous id and give two fields the same
-    /// index target. Two distinct Rust names can normalize to one persistent
-    /// [`Ident`], so this is not something the macro emitting `FIELDS` can rule
-    /// out by construction.
+    /// Rejects a record that declares one name twice, because its schema id would be
+    /// ambiguous.
     pub const fn assert_unique_names<Owner: FieldsSchema + ?Sized>() {
         let fields = Owner::FIELDS;
 
@@ -160,7 +123,7 @@ impl FieldDesc {
         );
     }
 
-    /// Checks the field name at this position in the declaration.
+    /// Checks that the field at `POSITION` has this name.
     pub const fn assert_at<Owner, Name, const POSITION: usize>()
     where
         Owner: FieldsSchema + FieldSchema<Name> + ?Sized,
@@ -197,29 +160,23 @@ impl FieldDesc {
 // Variants
 // ------------------------------------------------------------------------- //
 
-/// One declared variant of an enum, keyed by its persistent name.
-///
-/// The mirror of [`FieldSchema`] for enums: the implementation is the only
-/// declaration of the variant's payload, so a variant list can name a variant
-/// but cannot invent its shape. A unit variant declares `Payload = ()`.
+/// One variant of the enum `Self`, like [`FieldSchema`] for a field.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` has no variant with this name",
     label = "no such variant on this enum"
 )]
 pub trait VariantSchema<Name: tstr::IsTStr + ?Sized>: Sealed {
-    /// The variant's stored payload.
+    /// The values of the variant as a tuple, or `()` if it has none.
     type Payload: Storable + ?Sized;
 }
 
-/// One variant in its declared position, with its owner and payload erased.
+/// The name and the schema of a variant, as an entry of [`VariantsSchema::VARIANTS`].
 pub struct VariantDesc {
     name: Ident<'static>,
     payload_schema: &'static Schema,
 }
 
 impl VariantDesc {
-    /// Describes the variant named `Name`, taking its payload from the owner's
-    /// [`VariantSchema`] implementation.
     pub const fn of<Owner, Name>() -> Self
     where
         Owner: VariantSchema<Name>,
@@ -231,21 +188,16 @@ impl VariantDesc {
         }
     }
 
-    /// Returns the persistent variant name.
     pub const fn name(&self) -> &Ident<'static> {
         &self.name
     }
 
-    /// Returns this variant's payload schema.
     pub const fn payload_schema(&self) -> &'static Schema {
         self.payload_schema
     }
 }
 
-/// An enum's variants, in declared order.
-///
-/// The counterpart of [`FieldsSchema`]: variant declaration order is the
-/// comparison order of the discriminants and is recorded in the persistent id.
+/// An enum's variants in declaration order.
 pub trait VariantsSchema: Sealed + 'static {
     const VARIANTS: &'static [VariantDesc];
 }

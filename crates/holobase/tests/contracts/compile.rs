@@ -1,7 +1,7 @@
 //! Holobase Contracts - Valid macro expansion
 //! =============================================
 //!
-//! Compiles unified macro resolution and accepted helper syntax under denied warnings.
+//! Definitions that the macros must accept without a warning.
 
 #![allow(dead_code)]
 
@@ -29,9 +29,25 @@ record_table!(
 );
 record_table!(u64, Parent, E, 1);
 
+type BoxedUnit = Box<()>;
+
+#[holobase(newtype)]
+struct WrappedList(Vec<BoxedUnit>);
+
+#[holobase]
+struct ArchivedList {
+    values: Vec<BoxedUnit>,
+    wrapped: WrappedList,
+    flag: [(); 2],
+}
+
+record_table!(ArchivedList, ArchivedList, Lists, 0xff, indexes(unique flag));
+type ListAlias<const N: u128> = Lists<255>;
+database! { ListsDb<1u64> { lists: ListAlias<18446744073709551617> } }
+
 database! {
     /// A comment on a database, whose tables have the names of type parameters.
-    CommentedDatabase {
+    CommentedDatabase<1> {
         /// A comment on its table.
         r: R<1>,
         e: E<1>,
@@ -112,6 +128,7 @@ struct UnrelatedMarker;
 struct UnrelatedMarkerField {
     id: u8,
     marker: PhantomData<UnrelatedMarker>,
+    borrowed_marker: PhantomData<&'static str>,
 }
 
 #[holobase]

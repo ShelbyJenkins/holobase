@@ -1,7 +1,7 @@
 //! Holobase Contracts - Persistent logical schema identity
 //! ========================================================
 //!
-//! Pins exact logical schemas and schema identities.
+//! The exact schema id of every kind of type.
 
 #![allow(dead_code)]
 

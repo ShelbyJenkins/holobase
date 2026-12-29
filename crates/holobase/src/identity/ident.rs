@@ -49,17 +49,8 @@ impl core::fmt::Display for IdentErr {
 
 impl core::error::Error for IdentErr {}
 
-/// A short name that survives both encodings it has to travel through.
-///
-/// Record fields, enum variants, and indexed fields all reach storage as one of
-/// these. Two encodings read them back: a schema id, which needs the name to
-/// avoid its punctuation, and a table name, which needs it to fit. Neither
-/// constraint implies the other, so both are checked and the type is named for
-/// what it holds rather than for either caller.
-///
-/// Every value is a Rust identifier in practice, since `#[holobase]` derives
-/// them from the definition it expands on. The checks are what stand between a
-/// declaration that did not come from there and the encodings.
+/// The name of a field, an enum variant or a database, with 1 to 128 bytes. The macros
+/// take it from a Rust identifier.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Ident<'a> {
     value: &'a str,
@@ -130,21 +121,14 @@ impl<'a> Ident<'a> {
         self.value
     }
 
-    /// Rejects a name that a persistent schema id could not be read back from.
-    ///
-    /// [`try_new`](Self::try_new) bounds a name so it fits a table name. This
-    /// bounds its alphabet, which the schema id needs and the table name does
-    /// not, so the two checks stay separate even though every name passes both.
+    /// Rejects characters that a schema id uses as punctuation. A database name is in
+    /// no schema id, so [`try_new`](Self::try_new) does not check this.
     pub const fn validate_schema_name(&self) {
         crate::schema::grammar::validate_schema_text(self.encode(), "schema field or variant name");
     }
 
-    /// Validates a type-level name into its persistent form.
-    ///
-    /// Every persistent name reaches storage through here, so a name that would
-    /// corrupt the id grammar fails at compile time rather than being written
-    /// to a table. Derived names come from Rust identifiers and pass trivially;
-    /// this stands between a hand-written declaration and the encodings.
+    /// Reads a name that is given as a type, such as `TS!(email)`. A name that cannot
+    /// be stored fails the build.
     pub const fn from_type_name<Name: tstr::IsTStr + ?Sized>() -> Ident<'static> {
         let ident = match Ident::try_new(Name::STR) {
             Ok(ident) => ident,

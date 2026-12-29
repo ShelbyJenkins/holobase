@@ -1,10 +1,13 @@
 //! Holobase - Schema identity
 //! ===========================
 //!
-//! A stored type carries a fixed [`Schema`] graph. Generic schemas compose by
-//! referring to child graphs, so their Rust representation never depends on
-//! the rendered length. [`schema_id!`](crate::schema_id) measures and renders
-//! that graph into an exact static string where the complete type is concrete.
+//! Every stored type has a [`Schema`], which describes its structure. Rendered
+//! as text, it is the type's schema id, which redb stores with a table and
+//! compares when the table is opened.
+//!
+//! A generic type such as `Vec<T>` cannot render its own id, because Rust
+//! cannot compute the length of the text from `T`.
+//! [`schema_id!`](crate::schema_id) renders it where the whole type is known.
 
 mod catalog;
 pub(crate) mod grammar;
@@ -12,11 +15,7 @@ mod render;
 
 pub use render::Schema;
 
-/// Implementation support for `#[holobase]`.
-///
-/// Everything a macro expansion has to name, and nothing a caller does. Naming
-/// one of these paths by hand still does not get an implementation through:
-/// every trait here is sealed.
+/// What the code written by the macros has to name. Not meant for callers.
 #[doc(hidden)]
 pub mod __private {
     pub use super::catalog::{

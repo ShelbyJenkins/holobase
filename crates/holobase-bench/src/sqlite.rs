@@ -21,7 +21,7 @@ pub struct Sqlite {
 
 impl Sqlite {
     const FILE: &'static str = "database.sqlite";
-    /// What redb takes when nothing else is set, and holobase has no setting for it.
+    /// redb's default, which the other databases use.
     const CACHE_KIB: usize = 1 << 20;
 
     // An `INTEGER PRIMARY KEY` is the fastest key that SQLite has. `WITHOUT ROWID` saves
@@ -468,6 +468,16 @@ impl Store for Sqlite {
 
             Ok(text(0) + number(1) + number(2) + text(3) + number(4) + text(5))
         })
+    }
+
+    fn scan_objects(&self, mut visit: impl FnMut(Hash, u64, u64)) {
+        self.scan("SELECT hash, size, kind FROM objects ORDER BY hash")
+            .each([], |row| {
+                let size = row.get::<_, i64>(1)? as u64;
+                let kind = row.get::<_, i64>(2)? as u64;
+                visit(row.get(0)?, size, kind);
+                Ok(0)
+            });
     }
 
     fn hash_users(&self) -> u64 {

@@ -1,13 +1,13 @@
 //! holobase-derive - record tables
 //! ================================
 //!
-//! `record_table!` writes out a table and, if it has indexes, its reader with
-//! a function for each of them. A write selects through the same reader.
+//! `record_table!` writes out a table and, if it has indexes, its reader with a
+//! function for each of them. A write transaction uses the same reader.
 
 use super::*;
 use proc_macro2::Span;
 use syn::{
-    Attribute, LitInt, LitStr, Visibility,
+    Attribute, LitStr, Visibility,
     parse::{Parse, ParseStream},
 };
 
@@ -17,7 +17,7 @@ pub struct RecordTable {
     record: Type,
     vis: Visibility,
     name: Ident,
-    version: LitInt,
+    version: Version,
     indexes: Vec<TableIndex>,
 }
 
@@ -29,18 +29,29 @@ impl RecordTable {
             record,
             vis,
             name,
-            version,
+            version: Version(version),
             indexes,
         } = self;
         let runtime = resolve_runtime_path()?;
         let stored_name = name.unraw().to_string();
         // Only the declared version is a table.
         let table = quote!(#name<#version>);
+        let check_key = quote_spanned! {key.span()=>
+            const _: () = {
+                ::core::assert!(
+                    !<#key as #runtime::logical::Storable>::HAS_ZERO_WIDTH_SEQUENCE,
+                    "a primary key cannot contain a sequence of zero-width elements",
+                );
+                #runtime::__private::assert_storable::<#key>();
+            };
+        };
 
         let (table_items, index_items) = if indexes.is_empty() {
             let table_items = quote! {
                 type Reader = #runtime::logical::RecordReader<Self>;
                 type Writer<'write> = #runtime::logical::RecordWriter<'write, Self>;
+                const TABLE_SPEC: #runtime::__private::TableSpec =
+                    <Self as #runtime::__private::UnindexedRecordTable>::SPEC;
             };
             let unindexed = quote!(impl #runtime::__private::UnindexedRecordTable for #table {});
             (table_items, unindexed)
@@ -50,6 +61,8 @@ impl RecordTable {
                 type Reader = #reader<#version>;
                 type Writer<'write> = #runtime::logical::IndexedRecordWriter<'write, Self>;
 
+                const TABLE_SPEC: #runtime::__private::TableSpec =
+                    <Self as #runtime::__private::IndexedRecordTable>::SPEC;
                 const PHYSICAL_NAME: &'static str =
                     <Self as #runtime::__private::IndexedRecordTable>::INDEXED_PHYSICAL_NAME;
             };
@@ -60,6 +73,10 @@ impl RecordTable {
             #(#docs)*
             #[derive(::core::clone::Clone, ::core::marker::Copy)]
             #vis struct #name<const VERSION: u64>;
+
+            impl<const VERSION: u64> #runtime::__private::TableReference for #name<VERSION> {
+                type Declared = #table;
+            }
 
             impl #runtime::__private::Sealed for #table {}
 
@@ -75,6 +92,7 @@ impl RecordTable {
                 #table_items
             }
 
+            #check_key
             #index_items
 
             // Lets `cargo check` report a name or version that is refused.
@@ -87,7 +105,7 @@ impl RecordTable {
             record,
             vis,
             name,
-            version,
+            version: Version(version),
             indexes,
             ..
         } = self;
@@ -129,6 +147,12 @@ impl RecordTable {
                 #runtime::__private::IndexSpec::#spec::<#field_name>(),
             });
             schema_ids.extend(quote_spanned! {span=>
+                const _: () = ::core::assert!(
+                    !<#runtime::__private::FieldValue<#record, #field_name>
+                        as #runtime::logical::Storable>::HAS_ZERO_WIDTH_SEQUENCE,
+                    "an index key cannot contain a sequence of zero-width elements",
+                );
+
                 impl #runtime::__private::IndexSchemaIdentity<#field_name> for #table {
                     const SCHEMA_ID: &'static str = #runtime::schema_id!(
                         #runtime::__private::FieldValue<#record, #field_name>
@@ -228,8 +252,10 @@ impl Parse for RecordTable {
     fn parse(input: ParseStream<'_>) -> Result<Self, Error> {
         let docs = table_attributes(input)?;
         let key = input.parse()?;
+        reject_borrowed(&key)?;
         input.parse::<Token![,]>()?;
         let record = input.parse()?;
+        reject_borrowed(&record)?;
         input.parse::<Token![,]>()?;
         let vis = input.parse()?;
         let name = input.parse()?;
@@ -248,8 +274,8 @@ impl Parse for RecordTable {
             let list;
             syn::parenthesized!(list in input);
             for index in Punctuated::<TableIndex, Token![,]>::parse_terminated(&list)? {
-                let field = &index.field;
-                if indexes.iter().any(|listed| listed.field == *field) {
+                let field = index.field.unraw();
+                if indexes.iter().any(|listed| listed.field.unraw() == field) {
                     return Err(Error::new(
                         field.span(),
                         format!("`{field}` already has an index, so remove one of the two"),

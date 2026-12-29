@@ -1,31 +1,25 @@
 //! Holobase - Native numeric logical types
 //! ========================================
 //!
-//! Implements storage and ordering for primitive integer and floating-point types.
+//! Stored as little-endian bytes, as in rkyv's form. Such bytes do not sort
+//! like the numbers, so a comparison decodes both sides.
 //!
-//! Every one of these is fixed-width little-endian, which makes them the
-//! elements a container frame can concatenate without storing anything about
-//! where they begin and end.
-//!
-//! Little-endian is chosen for the archived form and kept here so the two agree
-//! in size, unlike [`character`](super::character). It does mean byte order is
-//! not numeric order, so comparison decodes both sides rather than comparing
-//! bytes; a big-endian encoding would allow the memcmp but would disagree with
-//! the archived form and cost every read a swap.
-//!
-//! Floats order by `total_cmp`, so `NaN` has a definite position rather than
-//! making comparison partial. A partial order would break the tree: redb needs
-//! every pair of keys to have an answer, and needs that answer to be the same
-//! one every time.
+//! Floats compare with `total_cmp`, because redb needs an order for every two
+//! keys, `NaN` included.
 
 use super::*;
 
 macro_rules! native_scalar_storage {
+    (@byte_slice u8) => {
+        const BYTE_SLICE: Option<fn(&[Self]) -> &[u8]> = Some(|bytes| bytes);
+    };
+    (@byte_slice $other:ident) => {};
     ($(($type:ident, $compare:expr, $archived_compare:expr)),* $(,)?) => {
         $(
             impl Sealed for $type {}
 
             impl Storable for $type {
+                native_scalar_storage!(@byte_slice $type);
                 const SCHEMA: &'static Schema = &Schema::Leaf(stringify!($type));
                 const FIXED_WIDTH: Option<usize> = Some(::core::mem::size_of::<$type>());
                 type Input = $type;

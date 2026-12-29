@@ -60,22 +60,19 @@ every reachable archived object requires only byte alignment.
 asserts that the archived root and every reachable archived object satisfy the
 placement requirement under Holobase's pinned rkyv configuration.
 
-`assert_admitted` is the compile-time gate. It checks the archived root alignment
+`assert_storable` is the compile-time gate. It checks the archived root alignment
 and evaluates the type's recursive structure check.
 
-The derive and ordinary attribute modes provide the normal user-facing archived
-path:
+The attribute macro provides the normal user-facing archived path:
 
-- `#[holobase::value]` admits a stored value and provides its root storage
-  implementation.
-- `#[holobase::key]` provides the same admission and storage behavior, plus
-  ordering.
-- `#[derive(RkyvAdmitted)]` admits a nested type that is not independently stored
-  as a root.
+- `#[holobase]` admits a struct or an enum and provides its storage and ordering.
+  A type that only occurs inside other types uses the same attribute.
+- `#[holobase(newtype)]` admits a struct with one field and delegates storage and
+  ordering to that field. The newtype has an archived form of its own, so that it
+  can also be a field.
 
-Newtype mode delegates to an existing root codec and does not derive an archived
-representation for the wrapper. It therefore does not require or produce
-`RkyvAdmitted` for the wrapper.
+The macro names every field and variant payload in the structure check, so the
+claim does not depend on the author of the type.
 
 A parent requires admission from its children but never implements admission for
 them. Each type owns its own implementation, so trait coherence prevents
@@ -90,23 +87,23 @@ type is first read.
 Derived structs also check that the archived struct size equals the sum of its
 archived field sizes. With alignment 1 there is no padding, so a mismatch means
 the archived layout no longer corresponds to the declared field structure.
-Enums do not use this check because their tag and maximum-payload layout does not
-have the same size identity.
+Enums are checked against the size of their tag and the fields of their largest
+variant.
 
 # Foreign type floor
 
 Types owned by other crates cannot use Holobase's attributes. The runtime library
 therefore provides a small audited floor for supported foreign types:
 
-- integer and floating-point scalars;
+- integer and floating-point scalars, and nonzero integers;
 - `bool`, `char`, `()`, `String`, and `PhantomData<T>`;
-- `Vec<T>` and `Option<T>`;
+- `Vec<T>`, `Option<T>`, `Box<T>`, and `Result<T, E>`;
 - fixed arrays;
 - tuples with one through twelve elements.
 
-Generic containers require admission for their contained types. Bare arrays and
-tuples are admitted only as archived members unless they also have a separate
-root storage implementation.
+Generic containers require admission for their contained types. All of these
+types can also be stored as roots, with the encoding described in
+[storable.md](storable.md).
 
 Each foreign admission is an audit claim. Concrete witnesses verify leaf roots
 and container headers where one representative instantiation proves the generic
@@ -138,16 +135,20 @@ therefore part of the compile-time design.
 
 The derived rkyv path accepts one concrete archived shape. It rejects:
 
-- unions;
-- lifetime parameters;
-- type and const parameters on the admitted user type;
+- unions, tuple structs, and enums without variants;
+- lifetime, type, and const parameters on the admitted user type;
+- variants with named fields or with more than twelve fields;
+- enums with more than 256 variants, because the stored tag is one byte;
+- explicit discriminants and `#[repr(...)]` on enums;
+- `#[repr(align(...))]` and `#[repr(packed)]` on structs;
 - custom `#[rkyv(...)]` attributes on the type, variants, or fields;
-- visible `#[repr(align(...))]` overrides.
+- conditional attributes on the type, variants, or fields.
 
-Custom rkyv attributes and alignment overrides can change the archived subject,
-layout, graph, or bounds without being represented by the derive's proof. Such
-types require a separate manually audited implementation or another storage
-path.
+A newtype may be a tuple struct, because it has only one field.
+
+Custom rkyv attributes and layout overrides can change the archived layout
+without being represented by the schema or the admission proof. Conditional
+members would make the stored shape depend on how the program was built.
 
 Concrete uses of generic containers remain supported. A field of type `Vec<Job>`
 is concrete even though `Vec<T>` is generic.
@@ -158,13 +159,14 @@ type is admitted as a stored root or nested member.
 
 # Runtime validation
 
-Admission proves placement independence, not byte validity. Every read still
-uses rkyv's validating access.
+Admission proves placement independence, not byte validity. Reads still use
+rkyv's validating access. A field of a record is validated when it is read, and a
+comparison checks only what it reads.
 
 Runtime validation detects malformed or incompatible bytes, including truncated
 archives, invalid relative pointers, invalid enum tags, and invalid archived
-string data. The storage and ordering identities separately detect persistent
-schema mismatches when a table is opened.
+string data. Such bytes cause a panic. The schema separately detects persistent
+mismatches when a table is opened.
 
 # Considered alternative: aligned copy
 
@@ -186,8 +188,7 @@ runtime copies.
 
 The following work is outside the current admission design:
 
-- audited support for additional containers such as boxes, results, maps, and
-  sets
+- audited support for additional containers such as maps and sets
 
 # Outstanding questions
 

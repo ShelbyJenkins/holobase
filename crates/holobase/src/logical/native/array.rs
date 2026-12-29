@@ -1,19 +1,8 @@
 //! Holobase - Native array logical types
 //! ========================================
 //!
-//! Implements storage and ordering for fixed-length arrays.
-//!
-//! An array knows its element count from its type, so nothing about the count
-//! is stored and elements follow the ordinary frame rule. With a fixed-width
-//! element the encoding is a bare concatenation and the array itself is
-//! fixed-width, `T::FIXED_WIDTH * N`. That product is only correct because a
-//! frame stores element *root* encodings: the archived form of an element can
-//! be a different size, as `char` is, three bytes at the root and four
-//! archived.
-//!
-//! A fixed-width array is the shape worth caring about here. `[u8; 32]` is what
-//! a content hash or an identifier is, and reporting a width lets redb lay out
-//! the column without per-entry offsets.
+//! Stored as its elements in a [`frame`](super::frame). Their number is part of
+//! the type, so an array of fixed-width elements has a fixed width too.
 
 use super::*;
 
@@ -36,6 +25,7 @@ where
         item: T::SCHEMA,
         length: N,
     };
+    const HAS_ZERO_WIDTH_SEQUENCE: bool = T::HAS_ZERO_WIDTH_SEQUENCE;
     const FIXED_WIDTH: Option<usize> = match T::FIXED_WIDTH {
         Some(width) => Some(width * N),
         None => None,
@@ -51,16 +41,16 @@ where
     }
 
     fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
+        Ok(Self::input_bytes(value)?.into())
+    }
+
+    fn input_bytes(
+        value: &Self::Input,
+    ) -> Result<impl AsRef<[u8]> + Into<Self::Bytes<'_>> + '_, CodecErr> {
         const {
             assert_storable::<Self>();
         }
-
-        let mut output = Vec::with_capacity(T::FIXED_WIDTH.unwrap_or(2) * N);
-        for element in value {
-            frame::push::<T>(element.as_input(), &mut output)?;
-        }
-
-        Ok(output)
+        frame::encode_slice(value)
     }
 
     fn view(bytes: &[u8]) -> Self::View<'_> {
@@ -89,7 +79,7 @@ where
     Self: ::rkyv::Archive<Archived = [::rkyv::Archived<T>; N]>,
 {
     fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
-        if frame::holds_bytes::<T>() {
+        if T::BYTE_SLICE.is_some() {
             return left.cmp(right);
         }
 

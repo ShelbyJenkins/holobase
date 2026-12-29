@@ -1,22 +1,10 @@
 //! Holobase - Native vector logical types
 //! ========================================
 //!
-//! Implements storage and ordering for variable-length sequences.
-//!
-//! A vector's length lives in the layout rather than in a stored count: with
-//! fixed-width elements the count is the byte length divided by the width, and
-//! with variable-width elements it is however many prefixed elements the frame
-//! holds. So a `Vec<u8>` encodes to exactly its bytes, with no header of any
-//! kind, and a `Vec<u32>` to its elements concatenated. The one type this
-//! refuses is a sequence of zero-width elements, where no byte length can
-//! recover a count; see [`frame`](super::frame).
-//!
-//! `Input` is `[T]` rather than `Vec<T>`, so a caller can look up or insert
-//! from a slice without owning a vector first.
-//!
-//! Ordering is lexicographic and stops at the first element that decides it,
-//! with a shorter sequence ordering before a longer one that begins with it.
-//! Only the elements actually reached are decoded.
+//! Stored as its elements in a [`frame`](super::frame), up to the end of the
+//! bytes. Their number is not stored. A `Vec<u8>` is therefore stored as
+//! exactly its bytes, and a list of elements that take no bytes cannot be a
+//! key.
 
 use super::*;
 
@@ -41,6 +29,8 @@ where
     Self: ::rkyv::Archive<Archived = ::rkyv::vec::ArchivedVec<::rkyv::Archived<T>>>,
 {
     const SCHEMA: &'static Schema = &Schema::Sequence(T::SCHEMA);
+    const HAS_ZERO_WIDTH_SEQUENCE: bool =
+        matches!(T::FIXED_WIDTH, Some(0)) || T::HAS_ZERO_WIDTH_SEQUENCE;
     type Input = [T];
     type Owned = Vec<T::Owned>;
     type View<'a> = &'a [u8];
@@ -52,21 +42,17 @@ where
     }
 
     fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
+        Ok(Self::input_bytes(value)?.into())
+    }
+
+    fn input_bytes(
+        value: &Self::Input,
+    ) -> Result<impl AsRef<[u8]> + Into<Self::Bytes<'_>> + '_, CodecErr> {
         const {
             assert_storable::<Self>();
             frame::assert_nonzero_width::<T>();
         }
-
-        let mut output = match T::FIXED_WIDTH {
-            Some(width) => Vec::with_capacity(value.len() * width),
-            None => Vec::with_capacity(value.len() * 2),
-        };
-
-        for element in value {
-            frame::push::<T>(element.as_input(), &mut output)?;
-        }
-
-        Ok(output)
+        frame::encode_slice(value)
     }
 
     fn view(bytes: &[u8]) -> Self::View<'_> {
@@ -96,7 +82,7 @@ where
     Self: ::rkyv::Archive<Archived = ::rkyv::vec::ArchivedVec<::rkyv::Archived<T>>>,
 {
     fn cmp_key(left: &[u8], right: &[u8]) -> core::cmp::Ordering {
-        if frame::holds_bytes::<T>() {
+        if T::BYTE_SLICE.is_some() {
             return left.cmp(right);
         }
 

@@ -13,9 +13,9 @@ Every logical column is presented to redb as opaque bytes and stored bytes are r
 
 This prevents redb from eagerly producing an owned logical value when a record is read. 
 
-While redb owns the bytes and their guard lifetime; the logical layer allows the user to decide whether the caller needs a borrowed view or an owned value.
+While redb owns the bytes and their guard lifetime, the logical layer allows the user to decide whether the caller needs a borrowed view or an owned value.
 
-Additionally, `Value`'s `as_bytes` and `from_bytes` cannot return codec errors, so we can offer a safer (optional) API. However, it's a bit moot because the `Key` trait's `compare` function also returns no errors, so we are forced to panic there on decoding errors. So safe operation must be enforced by the logical contract.
+Additionally, `Value`'s `as_bytes` and `from_bytes` cannot return errors. The logical layer encodes a value before passing it to redb, so a value that is too large is returned as an error. Malformed stored bytes cause a panic. They have to in the `Key` trait's `compare` function, which cannot return errors, and reads follow the same rule.
 
 # Performance with zero-copy and incremental access
 
@@ -44,106 +44,87 @@ fn borrow_str(
     a.other
 }
 ```
-Partial access means that unused fields do not need to be deserialized, allocated, or materialized after validation. This allows us to bypass expensive access when not required.
+Partial access means that unused fields are not validated, deserialized, allocated, or materialized. This allows us to bypass expensive access when not required.
 
 # Library storage implementation
 
 `Storable` defines the root storage contract for one logical column type. It owns:
 
-- `STORAGE_SCHEMA` - the persistent storage schema
-- `Input`          - the input accepted by writes
-- `View`           - the borrowed or by-value view returned from stored bytes
-- `Owned`          - the owned value produced from that view
-- `Bytes`          - the encoded byte representation supplied to redb
-- `fixed_width`    - the optional fixed width
+- `SCHEMA`      - the persistent schema
+- `Input`       - the input accepted by writes
+- `View`        - the borrowed or by-value view returned from stored bytes
+- `Owned`       - the owned value produced from that view
+- `Bytes`       - the encoded byte representation supplied to redb
+- `FieldView`   - what the view of a record returns for a field of this type
+- `FIXED_WIDTH` - the optional fixed width
 - functions for conversion between those representations
-  - `view` validates and exposes the stored representation without constructing the
-  owned logical value
+  - `view` exposes the stored representation without constructing the owned logical value
   - `to_owned` materializes the owned logical value from that view
 
-These representations are separate because they need not be the same type: 
-- A string write may accept an owned string or a string slice, while both forms read as a borrowed string slice and materialize as an owned string. 
-- A native scalar reads by value, while an archived payload reads as a borrowed archived reference.
+These representations are separate because they need not be the same type:
+- A string write accepts a string slice, reads as a borrowed string slice, and materializes as an owned string.
+- A native scalar reads by value.
+- A struct reads as a view with one function for each field. The function checks and returns that field and no other.
+- An enum is checked as a whole and reads as a borrowed archived reference.
 
-`Storable` applies only to a standalone stored root. A type that may occur inside an archived root does not need to be independently storable.
+Every type inside a stored type must be `Storable` too: the type of each field, the values of each enum variant, and the elements of a container.
  
-However, types *anywhere* in the archived graph must implement `RkyvAdmitted`. This proves that the archived root and every archived object reachable from it require only byte alignment under the pinned rkyv configuration. This makes direct access independent of the address at which redb returns the stored byte slice.
+`Storable` includes `RkyvAdmitted`, so types *anywhere* in the archived graph implement it. This proves that the archived root and every archived object reachable from it require only byte alignment under the pinned rkyv configuration. This makes direct access independent of the address at which redb returns the stored byte slice.
 
 # Write behavior is not zero-copy
 
 Writes cannot be zero-copy because redb copies inserted bytes into its own pages, and archived values must first serialize into a separate buffer; avoiding that copy would require a reserve-based write path with the exact serialized length known up front.
 
-# Nominal newtypes with transparent encoding
+# Newtypes
 
-`#[holobase::value(newtype)]` defines a nominal root wrapper around exactly one
-owned `Storable` field. The wrapper reuses the inner type's byte encoding,
-borrowed view, owned conversion, and fixed width. The wrapper itself is not
-archived as the root representation.
-
-Its storage identity remains nominal. The wrapper's stable Rust identifier wraps
-the inner storage schema:
-
-```text
-!name(inner)
-```
-
-For example:
+`#[holobase(newtype)]` goes on a struct with exactly one field. The newtype is stored exactly like that field, with the same bytes, schema, fixed width, and order.
 
 ```rust
-#[holobase::value(newtype)]
+#[holobase(newtype)]
 struct UserId(u64);
 
-#[holobase::value(newtype)]
+#[holobase(newtype)]
 struct OrderId(u64);
 ```
 
-Both types use the same bytes as `u64`, but their storage schemas are distinct:
+Both are stored as a `u64`. The difference between them exists only in Rust. Renaming a newtype, or replacing a `u64` with one, does not affect stored data.
 
-```text
-!UserId(u64)
-!OrderId(u64)
-```
+A newtype is read as itself, never as the type inside it. Reading one therefore copies its content.
 
-Renaming either wrapper is therefore a persistent storage-schema change. This is
-an intentional exception to structurally derived structs and enums, whose Rust
-type names are not part of storage identity. The newtype's sole field name and
-Rust memory layout are not part of the identity.
+# Native storage
 
-`#[holobase::key(newtype)]` applies the same nominal storage behavior and
-delegates ordering to the inner key. Its `ORDER_ID` is the inner key's
-`ORDER_ID`, because the wrapper does not alter comparison semantics. Two key
-newtypes around the same inner key therefore share an ordering identity but
-remain different persistent key types through their nominal `STORAGE_ID`.
+The supported standard-library types have their own root encoding, which does not use rkyv. Numbers are stored as little-endian bytes and text as its UTF-8 bytes.
+
+A list, an array, or a tuple is stored as the encodings of its elements, one after the other. An element of a variable-width type is preceded by its length. An element of a fixed-width type is not, so an array or a tuple of fixed-width elements has a fixed width itself. redb stores no offsets for such a column.
+
+A list does not store its number of elements. A list of elements that take no bytes, such as `Vec<()>`, therefore cannot be a key or an index key.
+
+This encoding is used only when the type is the whole key, value, or index key. The same type inside a struct or an enum is part of the rkyv archive. The two encodings can differ, but they must order values identically.
 
 # Archived storage
 
-Custom types implement rkyv's feature set to satisfy `Storable`. 
+Structs and enums are stored as rkyv archives. Their fields have no meaning apart from the archived layout.
 
 Admission is a compile-time property; validation of the actual bytes remains a runtime property. Neither replaces the other.
 
-The rkyv serializer configuration is part of the persistent encoding contract. Changing endianness, pointer width, or alignment mode is breaks any existing storage.
+The rkyv serializer configuration is part of the persistent encoding contract. Changing endianness, pointer width, or alignment mode breaks any existing storage.
 
 # Storage identity
 
-`STORAGE_ID` encodes exactly what is stored. For a structural archived value it
-includes every stored field in declaration shape, including fields excluded
-from comparison with `payload`. Comparison precedence and descending direction
-also leave storage identity unchanged. Ordering annotations are not storage
-annotations and do not alter encoding or `STORAGE_ID`.
+The schema is the storage identity. It is defined in [schema.md](schema.md) and includes every stored field in declaration order.
 
 The storage identity of a type must be stable and any changes must be detected:
 
-* Generated at compile time from the payload’s declared persistent structure and recursively from every type reached through its fields..
-  * It is not versioned or manually named. Structural root identities do not contain Rust type names; nominal newtypes deliberately contain their wrapper identifier.
-  * It schema, not Rust memory layout. It must not depend on field offsets, padding, enum layout, compiler version, target architecture, or any other toolchain-specific detail. This makes the identity deterministic across toolchains: the same declared schema under the same encoding must produce the same storage identity wherever the library is built.
+* Generated at compile time from the payload's declared persistent structure and recursively from every type reached through its fields.
+  * It is not versioned or manually named. It does not contain the names of structs, enums, or newtypes.
+  * It describes the schema, not Rust memory layout. It must not depend on field offsets, padding, enum layout, compiler version, target architecture, or any other toolchain-specific detail. This makes the identity deterministic across toolchains: the same declared schema under the same encoding must produce the same storage identity wherever the library is built.
   * This is a persistent format: once stored we cannot change how they are generated. This commits the project to the algorithm that produced it.
 * The derived identity must change whenever the schema is added to, removed from, reordered, or structurally changed, including when that change occurs in any nested type reached through fields.
 * Stored as part of its `type_name`.
 * Changes cannot be detected at compile time, so they will be detected and returned as errors on database open.
 
-Structurally derived struct and enum type names are *not* present. Renaming one
-does not change compatibility. A nominal newtype is the deliberate exception:
-renaming its wrapper changes storage identity.
+The type names of structs, enums, and newtypes are *not* present. Renaming one
+does not change compatibility.
 
 Named fields, variant names, and their order *are* present. They preserve logical meaning when two components have the same representation. Their order is declaration order, not alphabetical order.
 

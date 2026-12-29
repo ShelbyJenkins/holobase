@@ -1,28 +1,11 @@
-//! The reserved alphabet shared by every persistent name.
+//! The characters that separate the parts of a schema id, which no name in it
+//! may contain.
 //!
-//! A name written into a schema id has to survive being read back out of it, so
-//! it may not contain the punctuation the encoding uses to separate its parts.
-//! The predicates are here rather than beside one of the readers because the
-//! alphabet is a property of the encoding, and several unrelated shapes
-//! validate against it.
-//!
-//! Nothing user-written reaches these checks. Every name they see is a Rust
-//! identifier the attribute derived or a literal this crate wrote, and both
-//! pass by construction. What they stand against is a forged
-//! `Sealed` impl handing in a `TS!()` that is
-//! neither. A caller's own name for a record is checked by
-//! [`RecordName`](crate::identity::RecordName) instead, against different
-//! rules, and never arrives here.
-//!
-//! That narrow purpose sets the depth. A reserved character breaks readback and
-//! is rejected. Anything that merely reads oddly is not this module's problem,
-//! so the scan is over bytes and stops at ASCII.
+//! Field and variant names are Rust identifiers, so only an implementation
+//! written by hand can fail these checks.
 
-/// Reports whether a byte is punctuation the schema grammar reserves.
-///
-/// `!`, `{` and `}` are unused by the builders today and held anyway, so
-/// adding a shape that needs them cannot be blocked by a name already in a
-/// database.
+/// Whether a schema id uses this byte as punctuation. `!`, `{` and `}` are only
+/// reserved.
 pub(crate) const fn is_schema_delimiter(byte: u8) -> bool {
     matches!(
         byte,
@@ -42,21 +25,14 @@ pub(crate) const fn is_schema_delimiter(byte: u8) -> bool {
     )
 }
 
-/// Reports whether a byte is ASCII whitespace or an ASCII control character.
-///
-/// A byte test rather than a character test, which is exact rather than a
-/// shortcut: UTF-8 encodes every multi-byte sequence entirely above `0x7f`, so
-/// no byte in this range can belong to one and no decoding is needed to be sure
-/// of it. Non-ASCII spacing passes, and is meant to: it renders an id that
-/// still reads back correctly.
+/// Whether this byte is an ASCII space or control character. UTF-8 never uses such a
+/// byte inside another character.
 pub(crate) const fn is_whitespace_or_control(byte: u8) -> bool {
     byte < 0x21 || byte == 0x7f
 }
 
-/// Rejects text that cannot appear verbatim in a persistent name.
-///
-/// `description` names what is being checked so one predicate can serve
-/// several shapes without blurring their diagnostics.
+/// Rejects text that is empty or contains punctuation, a space or a control character.
+/// `description` names the text in the message.
 pub(crate) const fn validate_schema_text(text: &str, description: &str) {
     let bytes = text.as_bytes();
     if bytes.is_empty() {
@@ -96,10 +72,7 @@ pub(crate) const fn validate_schema_text(text: &str, description: &str) {
     }
 }
 
-/// Rejects a terminal token that the grammar has already spoken for.
-///
-/// A leaf renders as its token with no delimiters around it, so a token equal
-/// to a reserved word would render an id that reads back as a different shape.
+/// Rejects a type name that a schema id already uses for `box(..)` or `result(..)`.
 pub(crate) const fn validate_leaf_token(token: &str) {
     validate_schema_text(token, "schema leaf token");
 

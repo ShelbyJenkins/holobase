@@ -330,7 +330,7 @@ record_table!((u32, u8), SpecialFacility, pub SpecialFacilities, 1);
 record_table!((u32, u8, u8), CallForwarding, pub CallForwardings, 1);
 
 database! {
-    pub Tatp {
+    pub Tatp<1> {
         subscribers: Subscribers<1>,
         access_infos: AccessInfos<1>,
         special_facilities: SpecialFacilities<1>,
@@ -355,7 +355,7 @@ impl Tatp {
     fn run_one(&self, transaction: &Transaction) -> u64 {
         match transaction {
             Transaction::GetSubscriberData { s_id } => {
-                let subscribers = self.read().unwrap().subscribers;
+                let subscribers = &self.read().unwrap().subscribers;
                 let subscriber = subscribers.get(s_id).unwrap().unwrap();
                 subscriber.to_owned().sum()
             }
@@ -385,7 +385,7 @@ impl Tatp {
                     .sum()
             }
             Transaction::GetAccessData { s_id, ai_type } => {
-                let access_infos = self.read().unwrap().access_infos;
+                let access_infos = &self.read().unwrap().access_infos;
                 let access_info = access_infos.get(&(*s_id, *ai_type)).unwrap();
                 access_info.map_or(0, |found| found.to_owned().sum())
             }
@@ -703,7 +703,13 @@ impl Runs<Transaction> for Sqlite {
             } => {
                 begin.run([]);
                 let s_id = get_id.one([sub_nbr], Self::number);
-                black_box(get_types.each([s_id as i64], Self::number));
+                let matches = get_types.each([s_id as i64], |row| {
+                    Ok(u64::from(row.get::<_, u8>(0)? == *sf_type))
+                });
+                if matches == 0 {
+                    rollback.run([]);
+                    return 0;
+                }
                 let inserted = insert.statement.execute(params![
                     s_id as i64,
                     sf_type,

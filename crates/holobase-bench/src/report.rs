@@ -3,7 +3,7 @@
 //!
 //! Turns the times of all rounds into something to read.
 
-use crate::{data::Data, store::Setup};
+use crate::{data::Data, players::Player, store::Setup};
 use std::{fmt::Write, fs, path::Path};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -41,9 +41,12 @@ impl Measured {
 One quick run can be off by a third, and by much more while other programs are busy. Run it
 again if a number surprises you, and use --against to compare two versions of holobase.";
     pub const OWN_NOTES: &'static str = "\
-SQLite adds up by itself. With holobase the program does that.
-After a crash holobase reads all records and SQLite only its log, so that difference grows
-with --rows.
+redb + bincode: redb without holobase. Every read decodes the whole record.
+redb + rkyv: redb without holobase. Every read checks the whole record and decodes nothing
+that is not needed.
+SQLite adds up by itself. With holobase and redb the program does that.
+After a crash holobase and redb read all records and SQLite only its log, so that difference
+grows with --rows.
 The file of holobase doubles when it is full, so it can be 2 to 3 times as large as that of
 SQLite, depending on the number of records.";
     pub const PUBLISHED_NOTES: &'static str = "\
@@ -60,7 +63,7 @@ rounds, so it can differ from that of the two times. In brackets is the range th
 ratio of this run is in with a probability of 95%. Another start of the program can differ
 by more.
 
-holobase: only one program can use the file, with any number of threads.
+holobase and redb: only one program can use the file, with any number of threads.
 SQLite relaxed: a power cut can undo the last commits (synchronous=NORMAL).
 SQLite mapped: a disk error while reading ends the program (mmap_size=1 GiB).
 SQLite exclusive: only one connection can use the file (locking_mode=EXCLUSIVE).
@@ -84,30 +87,38 @@ SQLite journal: reading and writing hold each other up (journal_mode=TRUNCATE)."
 
     pub fn print(&self) {
         let [holobase, sqlite] = [Setup::Holobase, Setup::Sqlite].map(|setup| self.rounds(setup));
+        let show = |rounds: &Rounds| self.unit.show(rounds.middle().median);
+        println!(
+            "{:<54}{:>10}{:>10}   {}",
+            self.case,
+            show(holobase),
+            show(sqlite),
+            self.verdict(sqlite)
+        );
+        for (setup, rounds) in &self.setups {
+            let (name, time) = (setup.name(), show(rounds));
+            if setup.is_redb() {
+                println!("{name:>54}{:>10}{time:>10}   {}", "", self.verdict(rounds));
+            } else if !matches!(setup, Setup::Holobase | Setup::Sqlite) {
+                println!("{:<64}{time:>10}   {name}", "");
+            }
+        }
+    }
+
+    /// How holobase compares with another set-up.
+    fn verdict(&self, other: &Rounds) -> String {
         let [better, worse] = match self.unit {
             Unit::Nanoseconds => ["faster", "slower"],
             Unit::Bytes => ["smaller", "larger"],
         };
-        let Middle { low, median, high } = holobase.ratio(sqlite);
-        let verdict = if low > 1.0 {
+        let Middle { low, median, high } = self.rounds(Setup::Holobase).ratio(other);
+        if low > 1.0 {
             format!("{median:.2} times {better} ({low:.2} to {high:.2})")
         } else if high < 1.0 {
             let [low, median, high] = [high, median, low].map(f64::recip);
             format!("{median:.2} times {worse} ({low:.2} to {high:.2})")
         } else {
             format!("about the same ({low:.2} to {high:.2} times {better})")
-        };
-        let show = |rounds: &Rounds| self.unit.show(rounds.middle().median);
-        println!(
-            "{:<54}{:>10}{:>10}   {verdict}",
-            self.case,
-            show(holobase),
-            show(sqlite)
-        );
-        for (setup, rounds) in &self.setups {
-            if !matches!(setup, Setup::Holobase | Setup::Sqlite) {
-                println!("{:<64}{:>10}   {}", "", show(rounds), setup.name());
-            }
         }
     }
 
@@ -129,18 +140,23 @@ impl Run {
     /// The first line of the file. Only runs that did the same can be compared.
     pub fn workload(rows: u64) -> String {
         let (version, sqlite) = (Data::VERSION, rusqlite::version());
+        let workload = if cfg!(feature = "published") {
+            let players = Player::count(rows);
+            format!("(published) at scale {rows} ({players} initial players)")
+        } else {
+            format!("(own) with {rows} records")
+        };
 
-        format!("workload {version} with {rows} records and SQLite {sqlite}\n")
+        format!("workload {version} {workload} and SQLite {sqlite}\n")
     }
 
-    pub fn load(path: &Path, rows: u64) -> Self {
-        let run = fs::read_to_string(path).unwrap();
-        assert!(
-            run.starts_with(&Self::workload(rows)),
-            "the programs do not do the same"
-        );
+    pub fn load(path: &Path, rows: u64) -> Result<Self, &'static str> {
+        let run = fs::read_to_string(path).map_err(|_| "no readable benchmark results")?;
+        if !run.starts_with(&Self::workload(rows)) {
+            return Err("different suite, workload version, row count or SQLite version");
+        }
 
-        Self(run)
+        Ok(Self(run))
     }
 
     /// Returns nothing if the program does not have the case.
@@ -177,7 +193,7 @@ impl Pair {
 
     /// Prints what changed in a case, and returns if it got worse. SQLite is the same in
     /// both programs, so it shows how fast the computer was.
-    pub fn print(pairs: &[Self], case: &str, unit: Unit) -> bool {
+    pub fn print(pairs: &[Self], case: &str, unit: Unit) -> Option<bool> {
         // By chance alone all of 7 pairs are on the same side of 1 once in 64 cases, and
         // much more rarely this far from it.
         let limit = match unit {
@@ -186,8 +202,8 @@ impl Pair {
         };
         let change = |pair: &Self| Some(pair.old.ratio(case)? / pair.new.ratio(case)?);
         let Some(mut changes) = pairs.iter().map(change).collect::<Option<Vec<_>>>() else {
-            println!("{case:<54}{:>8}   not in the old program", "");
-            return false;
+            println!("{case:<54}{:>8}   missing from one or more runs", "");
+            return None;
         };
         changes.sort_unstable_by(f64::total_cmp);
         let middle = changes[changes.len() / 2];
@@ -203,7 +219,7 @@ impl Pair {
         };
         println!("{case:<54}{middle:>8.2}   {least:.2} to {most:.2}   {verdict}");
 
-        is_worse
+        Some(is_worse)
     }
 }
 

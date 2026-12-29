@@ -1,93 +1,46 @@
 //! Holobase - Schema rendering
 //! ===========================
 //!
-//! Defines the fixed schema graph carried by generic stored types and the
-//! exact const renderer used once a complete stored type is concrete.
+//! Defines [`Schema`] and renders it as text when compiling.
 
 use super::{
     catalog::{FieldDesc, VariantDesc},
     grammar::validate_leaf_token,
 };
 
-/// A stored type's composable logical schema.
+/// The structure of a stored type. Rendered as text, it is the type's schema id.
 ///
-/// Every node has one fixed Rust type. Generic containers can therefore refer
-/// to their children's schemas without allocating a rendered string. A caller
-/// materializes the graph only after the complete stored type is concrete.
+/// In the examples, `T`, `U` and `E` stand for the schema ids of those types.
 #[derive(Clone, Copy)]
 pub enum Schema {
-    /// A project-owned terminal token, such as `u64`.
+    /// A type without parts is a single word, such as `u64`, or `unit` for `()`.
     Leaf(&'static str),
-    /// An out-of-line boxed child.
+    /// `Box<T>` is `box(T)`.
     Boxed(&'static Schema),
-    /// A variable-length sequence.
+    /// `Vec<T>` is `(T)`.
     Sequence(&'static Schema),
-    /// An optional child.
+    /// `Option<T>` is `?(T)`.
     Optional(&'static Schema),
-    /// The two sides of a result.
+    /// `Result<T, E>` is `result(T,E)`.
     Result {
-        /// The `Ok` schema.
         ok: &'static Schema,
-        /// The `Err` schema.
         err: &'static Schema,
     },
-    /// A fixed-length sequence.
+    /// `[T; 4]` is `(T;4)`.
     Array {
-        /// The repeated item schema.
         item: &'static Schema,
-        /// The number of items.
         length: usize,
     },
-    /// Positional children.
+    /// `(T, U)` is `(T,U)`, and `(T,)` is `(T,)`.
     Tuple(&'static [&'static Schema]),
-    /// Named record fields.
+    /// A struct with the fields `a: T` and `b: U` is `<(a:T),(b:U)>`.
     Fields(&'static [FieldDesc]),
-    /// Named enum variants.
+    /// An enum with the variants `A(T)` and `B` is `[A:(T,)|B:unit]`.
     Variants(&'static [VariantDesc]),
 }
 
 impl Schema {
-    /// Constructs a terminal schema.
-    pub const fn leaf(token: &'static str) -> Self {
-        Self::Leaf(token)
-    }
-
-    /// Constructs a boxed schema.
-    pub const fn boxed(inner: &'static Self) -> Self {
-        Self::Boxed(inner)
-    }
-
-    /// Constructs a sequence schema.
-    pub const fn sequence(item: &'static Self) -> Self {
-        Self::Sequence(item)
-    }
-
-    /// Constructs an optional schema.
-    pub const fn optional(inner: &'static Self) -> Self {
-        Self::Optional(inner)
-    }
-
-    /// Constructs an array schema.
-    pub const fn array(item: &'static Self, length: usize) -> Self {
-        Self::Array { item, length }
-    }
-
-    /// Constructs a tuple schema.
-    pub const fn tuple(elements: &'static [&'static Self]) -> Self {
-        Self::Tuple(elements)
-    }
-
-    /// Constructs a record schema from its declared fields.
-    pub const fn fields(fields: &'static [FieldDesc]) -> Self {
-        Self::Fields(fields)
-    }
-
-    /// Constructs an enum schema from its declared variants.
-    pub const fn variants(variants: &'static [VariantDesc]) -> Self {
-        Self::Variants(variants)
-    }
-
-    /// Returns the exact byte length of this schema's persistent id.
+    /// The length of the schema id in bytes.
     pub const fn rendered_len(&self) -> usize {
         match self {
             Self::Leaf(token) => {
@@ -165,10 +118,8 @@ impl Schema {
         }
     }
 
-    /// Renders this schema into an array of the requested exact length.
-    ///
-    /// A mismatched length is a const-evaluation failure. Callers should obtain
-    /// it from [`rendered_len`](Self::rendered_len).
+    /// Renders the schema id. `LENGTH` must be its
+    /// [`rendered_len`](Self::rendered_len).
     pub const fn render_into<const LENGTH: usize>(&self) -> [u8; LENGTH] {
         let mut rendered = [0u8; LENGTH];
         let written = self.render_at(&mut rendered, 0);
@@ -318,7 +269,8 @@ const fn assert_rendered(written: usize, expected: usize) {
     );
 }
 
-/// Materializes the exact persistent schema id for a concrete stored type.
+/// The schema id of a type: the text that redb stores as the type of a column. For
+/// example, `schema_id!(Option<u8>)` is `"?(u8)"`.
 #[macro_export]
 macro_rules! schema_id {
     ($stored:ty) => {{

@@ -1,18 +1,8 @@
 //! Holobase - Native boxed logical types
 //! ========================================
 //!
-//! Implements storage and ordering for boxed values.
-//!
-//! A box is transparent at the root: it stores its pointee's encoding byte for
-//! byte, borrows its pointee's view, and inherits its fixed width. Indirection
-//! is a Rust representation choice, and a column has no representation to
-//! indirect through, so nothing about it reaches storage.
-//!
-//! It is not transparent when archived. `ArchivedBox` is a relative pointer to
-//! an out-of-line pointee, so a boxed *field* costs a pointer and a hop that
-//! the same field unboxed would not. As a column type it is therefore never
-//! preferable to its pointee, and exists here only so that a type reachable
-//! through a box is not blocked from being stored.
+//! Stored exactly like the value inside, but its schema id is `box(..)`. Adding
+//! or removing a box therefore changes the stored type.
 
 use super::*;
 
@@ -32,6 +22,7 @@ where
     Self: ::rkyv::Archive<Archived = ::rkyv::boxed::ArchivedBox<::rkyv::Archived<T>>>,
 {
     const SCHEMA: &'static Schema = &Schema::Boxed(T::SCHEMA);
+    const HAS_ZERO_WIDTH_SEQUENCE: bool = T::HAS_ZERO_WIDTH_SEQUENCE;
     const FIXED_WIDTH: Option<usize> = T::FIXED_WIDTH;
     type Input = T::Input;
     type Owned = Box<T::Owned>;
@@ -45,6 +36,12 @@ where
 
     fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
         T::bytes(value)
+    }
+
+    fn input_bytes(
+        value: &Self::Input,
+    ) -> Result<impl AsRef<[u8]> + Into<Self::Bytes<'_>> + '_, CodecErr> {
+        T::input_bytes(value)
     }
 
     fn view(bytes: &[u8]) -> Self::View<'_> {

@@ -1,20 +1,21 @@
 //! Holobase - Native tuple logical types
 //! ========================================
 //!
-//! Implements schemas, storage, and ordering for tuples through arity twelve.
-//!
-//! The compound key: `(u64, String)` orders by its first element and then its
-//! second, which is what a two-part key is for. Arity is bounded at twelve
-//! because each one is a separate implementation, and a key wanting more than
-//! twelve parts wants a record, which can name them.
-//!
-//! Elements are heterogeneous, so the frame rule applies per element rather
-//! than to the tuple: a `u64` sits bare beside a length-prefixed `String`, and
-//! the tuple is fixed-width only when every element is.
+//! Stored as its elements in a [`frame`](super::frame). A tuple has a fixed
+//! width if all of its elements do. It can have up to twelve elements, and a
+//! longer key can be a struct.
 
 use super::*;
 
 macro_rules! native_tuple {
+    (@encode $value:ident; $a:ident:$first:tt, $b:ident:$second:tt) => {
+        PairBytes::encode(&$value.$first, &$value.$second)
+    };
+    (@encode $value:ident; $($element:ident:$field:tt),+) => {{
+        let mut output = Vec::with_capacity(Self::FIXED_WIDTH.unwrap_or(64));
+        $(frame::push::<$element>($value.$field.as_input(), &mut output)?;)+
+        Ok(output)
+    }};
     ($(($archived:ident; $($element:ident : $field:tt),+)),+ $(,)?) => {
         $(
             impl<$($element),+> Sealed for ($($element,)+) {}
@@ -37,6 +38,7 @@ macro_rules! native_tuple {
                 >,
             {
                 const SCHEMA: &'static Schema = &Schema::Tuple(&[$($element::SCHEMA),+]);
+                const HAS_ZERO_WIDTH_SEQUENCE: bool = false $(|| $element::HAS_ZERO_WIDTH_SEQUENCE)+;
                 const FIXED_WIDTH: Option<usize> = {
                     let mut total = Some(0);
                     $(
@@ -59,15 +61,16 @@ macro_rules! native_tuple {
                 }
 
                 fn bytes(value: &Self::Input) -> Result<Self::Bytes<'_>, CodecErr> {
+                    Ok(Self::input_bytes(value)?.into())
+                }
+
+                fn input_bytes(
+                    value: &Self::Input,
+                ) -> Result<impl AsRef<[u8]> + Into<Self::Bytes<'_>> + '_, CodecErr> {
                     const {
                         assert_storable::<Self>();
                     }
-
-                    // Enough for most keys, because growing it takes long.
-                    let mut output = Vec::with_capacity(Self::FIXED_WIDTH.unwrap_or(64));
-                    $(frame::push::<$element>(value.$field.as_input(), &mut output)?;)+
-
-                    Ok(output)
+                    native_tuple!(@encode value; $($element:$field),+)
                 }
 
                 fn view(bytes: &[u8]) -> Self::View<'_> {
@@ -130,6 +133,64 @@ macro_rules! native_tuple {
             }
         )+
     };
+}
+
+/// The bytes of a tuple with two elements. Up to 64, length prefixes included, are kept
+/// without an allocation.
+enum PairBytes {
+    Inline([u8; 64], usize),
+    Heap(Vec<u8>),
+}
+
+impl PairBytes {
+    #[inline]
+    fn encode<A: Storable, B: Storable>(first: &A, second: &B) -> Result<Self, CodecErr> {
+        let first = A::input_bytes(first.as_input())?;
+        let second = B::input_bytes(second.as_input())?;
+        let (first, second) = (first.as_ref(), second.as_ref());
+        let (mut left, mut right) = ([0; 5], [0; 5]);
+        let parts = [
+            frame::prefix::<A>(first.len(), &mut left)?,
+            first,
+            frame::prefix::<B>(second.len(), &mut right)?,
+            second,
+        ];
+
+        let mut bytes = [0; _];
+        let len = parts
+            .iter()
+            .try_fold(0usize, |len, part| len.checked_add(part.len()))
+            .filter(|&len| len <= isize::MAX as usize)
+            .ok_or(CodecErr)?;
+        if len > bytes.len() {
+            return Ok(Self::Heap(parts.concat()));
+        }
+
+        let mut at = 0;
+        for part in parts {
+            bytes[at..at + part.len()].copy_from_slice(part);
+            at += part.len();
+        }
+        Ok(Self::Inline(bytes, len))
+    }
+}
+
+impl AsRef<[u8]> for PairBytes {
+    fn as_ref(&self) -> &[u8] {
+        match self {
+            Self::Inline(bytes, len) => &bytes[..*len],
+            Self::Heap(bytes) => bytes,
+        }
+    }
+}
+
+impl From<PairBytes> for Vec<u8> {
+    fn from(pair: PairBytes) -> Self {
+        match pair {
+            PairBytes::Heap(bytes) => bytes,
+            inline => inline.as_ref().to_vec(),
+        }
+    }
 }
 
 native_tuple!(

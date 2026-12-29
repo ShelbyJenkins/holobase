@@ -1,18 +1,9 @@
 //! Holobase - Native phantom logical type
 //! ========================================
 //!
-//! Implements storage and ordering for marker-only phantom data.
-//!
-//! Zero bytes and one logical value, like [`unit`](super::unit), and carrying
-//! the same consequences: ordered because equality is identity, and refused as
-//! a `Vec` element because a count of nothing cannot be recovered.
-//!
-//! `T` is deliberately absent from the schema id. A phantom marks a Rust type
-//! parameter that has no stored representation, so `PhantomData<A>` and
-//! `PhantomData<B>` are the same column shape, and changing the parameter does
-//! not change the persistent identity of a record containing it.
-//!
-//! `T` is not required to be storable, since nothing about it is stored.
+//! Stored as no bytes, like [`unit`](super::unit). `T` need not be storable and
+//! is not part of the schema id, so changing it does not change the stored
+//! type.
 
 use super::*;
 

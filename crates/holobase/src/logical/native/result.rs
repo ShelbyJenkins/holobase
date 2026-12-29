@@ -1,16 +1,8 @@
 //! Holobase - Native result logical types
 //! ========================================
 //!
-//! Implements storage and ordering for result values.
-//!
-//! One tag byte, then the selected side's own encoding, which runs to the end
-//! of the buffer. Unlike [`option`](super::option) there is no padding and no
-//! fixed width, because the two sides are different types: even when both are
-//! fixed-width they are rarely the same width, and a column cannot be fixed at
-//! two sizes.
-//!
-//! Ordering puts `Ok` before `Err`, then compares within the selected side, so
-//! the two payload types never compare against each other.
+//! Stored as a tag byte and then the value. The two sides can differ in length,
+//! so a result never has a fixed width.
 
 use super::*;
 
@@ -50,6 +42,7 @@ where
         ok: T::SCHEMA,
         err: E::SCHEMA,
     };
+    const HAS_ZERO_WIDTH_SEQUENCE: bool = T::HAS_ZERO_WIDTH_SEQUENCE || E::HAS_ZERO_WIDTH_SEQUENCE;
     type Input = Self;
     type Owned = Result<T::Owned, E::Owned>;
     type View<'a> = &'a [u8];
@@ -69,11 +62,11 @@ where
         match value {
             Ok(value) => {
                 output.push(OK);
-                output.extend_from_slice(T::bytes(value.as_input())?.as_ref());
+                output.extend_from_slice(T::input_bytes(value.as_input())?.as_ref());
             }
             Err(value) => {
                 output.push(ERR);
-                output.extend_from_slice(E::bytes(value.as_input())?.as_ref());
+                output.extend_from_slice(E::input_bytes(value.as_input())?.as_ref());
             }
         }
 

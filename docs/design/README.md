@@ -6,9 +6,7 @@ Holobase is a typed persistence layer over redb. It gives an application a recor
 
 The crate is not a relational database, object mapper, or query engine. redb remains the storage engine and owns the physical file format, B-tree storage, ACID transactions, crash recovery, and MVCC. Holobase defines the logical data model, the comparator contract, the persistent identities supplied to redb, and the Rust API used by an embedding application.
 
-The implementation baseline recorded for this design is Rust 1.96.0 with the 2024 edition and redb 4.1.0. No nightly-only behavior is part of the design.
-
-todo: rewrite the baseline above, the code now uses redb 5.0.1.
+The implementation baseline for this design is Rust 1.92 with the 2024 edition and redb 5.0.1. No nightly-only behavior is part of the design.
 
 ## Goals
 
@@ -22,29 +20,33 @@ todo: rewrite the baseline above, the code now uses redb 5.0.1.
 
 The redb file is authoritative for every record managed by Holobase. There is no second project-owned journal or external metadata file. redb owns physical recovery, while Holobase owns the logical format layered on top of the file.
 
-A valid redb file is not automatically a valid Holobase file. An existing file that contains tables but lacks the Holobase database marker is rejected rather than adopted or modified implicitly.
+A valid redb file is not automatically a valid Holobase file. The Holobase database marker records the format and the name and version of the application's database. An existing file that contains tables but lacks the marker, or whose marker differs, is rejected rather than adopted.
 
 ## Logical model
 
 Every standalone column type implements `Storable`. That contract provides one logical schema, one deterministic codec, and one persistent total comparator.
 
-The logical schema records complete stored structure together with occurrence-level comparison metadata. Comparison follows resolved local precedence, defaulting to declaration order, while fields marked as payload remain stored but do not participate in their enclosing comparison.
+The logical schema records the complete stored structure. Comparison reads every field and follows declaration order, which the schema records too.
 
-The rendered schema is wrapped once as `{SCHEMA_ID:...}`. The same identity and the same `ValueBytes` adapter are used for ordinary values, ordinary-table keys, multimap keys, and multimap members. A column's role determines whether redb invokes the comparator; it does not select another codec, schema, identity, or adapter.
+The rendered schema is the redb type name of a column. The same schema and the same internal byte adapter are used for ordinary values, ordinary-table keys, multimap keys, and multimap members. A column's role determines whether redb invokes the comparator; it does not select another codec, schema, or adapter.
 
-Structural root identities omit Rust type names. Nominal root newtypes deliberately include their stable wrapper name and delegate encoding and comparison to their inner root.
+Schemas omit Rust type names, so renaming a struct or an enum changes nothing. A newtype has the schema and the bytes of the type inside it.
 
-Table names are persistent application identity, not Rust implementation detail. They are global within one database and include an explicit application-controlled version.
+Table names are persistent application identity. A table is stored under the name it is declared with, so renaming the declaration selects a different table. Names are global within one database and include an explicit application-controlled version.
 
 The schema language and its compatibility rules are defined in [schema.md](schema.md). Storage, comparison, archived admission, and table behavior are defined in their corresponding documents rather than redefining that grammar.
 
 ## Database lifecycle
 
-`Database` opens or creates a database at a caller-provided path. Choosing a filename or current-working-directory policy belongs to the application, not the library. One authoritative database declaration owns the complete set of managed maps and indexes.
+A database is opened or created at a caller-provided path. Choosing a filename or current-working-directory policy belongs to the application, not the library. One authoritative database declaration names and versions the database and owns the complete set of managed tables and indexes.
 
-The API provides create-new, open-existing, and open-or-create constructors so an application can distinguish an expected new database from a missing or incompatible existing database.
+An exclusive open gives the file to one process. Separate functions create a new database, open an existing one, or do either, so an application can distinguish an expected new database from a missing or incompatible existing one. Another changes the stored indexes to match the declaration.
 
-Opening checks inexpensive database and table-catalog invariants. It does not scan or decode every application record. Stored records are validated when they are read, while table kind and logical schema identity are checked before record access.
+A shared open lets several processes read and write the same file. One function requires a prepared database. The other also creates a missing file or missing tables and recovers after a crash. An existing database can also be opened read-only, as a single snapshot.
+
+Opening checks inexpensive database and table-catalog invariants, including table kind and logical schema identity. It does not scan application records, so it does not find damage in them. An explicit integrity check scans the whole file and compares the declared indexes with their records.
+
+Dropping a database closes it and ignores errors. Closing it explicitly returns them. A read transaction keeps the file open until it is dropped.
 
 ## Table creation and validation
 
@@ -60,16 +62,18 @@ Holobase exposes project-owned transaction and record abstractions while redb su
 
 A read view borrows from storage owned by its transaction. The view must be cloned into its owned representation or dropped before an operation that requires conflicting mutable access. Writes become visible to later transactions only after commit; aborting or dropping an uncommitted write transaction does not publish them.
 
-Codec, validation, and logical errors are reported by the Holobase layer before a view is exposed. The narrow redb trait callbacks that lack an error channel are isolated behind the internal byte adapter.
+There is one write transaction at a time, across all processes that share the file. Starting one waits for the active one to end, unless the caller asks not to wait. A write whose change returns an error commits nothing.
+
+A value that is too large, a key that is taken, and a unique value that is taken are reported as errors. Damaged data is not: reading or comparing malformed bytes panics. A field of a record is checked when it is read, not when the record is looked up.
 
 ## Compatibility model
 
 Compatibility has two related parts:
 
-- the unified schema identity detects changes to stored structure and schema-recorded comparison metadata;
+- the unified schema identity detects changes to stored structure;
 - schema-independent codec and comparator algorithms are persistent format rules and cannot change for existing data without an explicit format migration.
 
-Declaration order, field and variant names, payload markers, nominal wrapper names, and non-default resolved precedence are represented by the logical schema. Explicit positions that resolve to declaration order are canonicalized away and therefore do not change identity.
+Declaration order, field names, and variant names are part of the logical schema. The names of structs, enums, and newtypes are not.
 
 Opening a typed table verifies its table kind and unified column identities before record access. Holobase does not infer migrations or silently upgrade existing tables.
 
@@ -79,7 +83,7 @@ Opening a typed table verifies its table kind and unified column identities befo
 - Encoded bytes are deterministic for a given logical input and codec version.
 - Every `Storable` root has one schema, one codec, and one comparator in every column role.
 - Comparator equality defines logical key and multimap-member identity.
-- Stored reads are validated before a logical view is exposed.
+- Stored data is validated before it is returned, one field at a time for records.
 - A table name and version identify one physical table; incompatible definitions are rejected.
 - Managed map writes update the primary row and every registered index in one transaction.
 - Uncommitted writes are not visible to later transactions.
@@ -87,11 +91,11 @@ Opening a typed table verifies its table kind and unified column identities befo
 
 ## Design documents
 
-- [schema.md](schema.md) defines the single logical schema language and `{SCHEMA_ID:...}` compatibility envelope.
-- [storable.md](storable.md) defines codecs, views, root comparison, native formats, and the redb byte adapter.
-- [orderable.md](orderable.md) defines comparator semantics, payload behavior, structural precedence, and ordered identity.
+- [schema.md](schema.md) defines the single logical schema language and its compatibility rules.
+- [storable.md](storable.md) defines codecs, views, native formats, and the redb byte adapter.
+- [orderable.md](orderable.md) defines comparator semantics, structural order, and ordered identity.
 - [rkyv.md](rkyv.md) defines archived placement admission and runtime validation.
-- [table.md](table.md) defines typed field selectors and the record-map and index-map declaration, enrollment, and query API.
+- [table.md](table.md) defines the table, index, and database declarations and how tables are read and written.
 - [map.md](map.md) defines physical tables, managed maps, indexes, validation, iteration, and migrations.
 
 ## Deferred design
