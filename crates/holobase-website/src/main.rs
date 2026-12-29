@@ -10,8 +10,7 @@
 //! cargo run -- [the folder it names at the end]/index.html
 //! ```
 //!
-//! `dx` leaves the files of earlier builds in that folder. Delete it before a build that is
-//! to be published.
+//! `tools/Publish-Website.ps1` does both and replaces the branch `gh-pages` with the result.
 
 mod benchmark;
 mod by_hand;
