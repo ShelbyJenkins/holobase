@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="A typed database for Rust, in one file. No server, no SQL.">
+<title>holobase: a typed database for Rust, in one file</title>
+<!-- What other sites show for a link to this page. -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="holobase">
+<meta property="og:title" content="holobase: a typed database for Rust, in one file">
+<meta property="og:description" content="An embedded key-value store in pure Rust, built on redb and rkyv. No server, no SQL.">
+<meta property="og:url" content="https://shelbyjenkins.github.io/holobase/">
+<meta property="og:image" content="https://shelbyjenkins.github.io/holobase/share.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="holobase. A typed database for Rust, in one file. book.view().year() decodes 2 of 58 bytes.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<!-- Without `media` the page would stay white until the fonts have answered. -->
+<link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&amp;family=Familjen+Grotesk:wght@400;500;700&amp;display=swap">
+<link rel="stylesheet" href="/holobase/assets/main-dxhe5667eb1f98d1f.css" type="text/css"><link rel="preload" as="script" href="/holobase/assets/holobase-website-dxh9fa71f17d4eeb5cb.js" crossorigin></head>
+<body>
+<div id="written"><header><div class="ends"><a href="#top">holobase</a><nav aria-label="Page"><a href="#start"><span class="short">Start</span><span class="long">Getting started</span></a><a href="#which"><span class="short">Compare</span><span class="long">Comparison</span></a><a href="https://github.com/ShelbyJenkins/holobase">GitHub</a><a href="https://crates.io/crates/holobase">crates.io</a></nav></div></header><main><section id="top" class="part first-part"><div class="stack headline"><h1>A typed database for Rust, in one file.</h1><p class="lead">holobase keeps your Rust types under keys, in order: get one by its key, or a range of them. Underneath is <a href="https://www.redb.org">redb</a>, a storage engine written in Rust. <a href="#server">No server</a>, <a href="#which">no SQL</a>.</p><p>I built this after wiring up redb for the third time in a personal project. Each time it was the same choice: add SQLite as a dependency, or figure out cross-platform file persistence myself.</p></div><div class="facts"><div><p class="small-heading">1.3 to 3 times faster</p><p>than SQLite at a lookup, and 9 to 21 times while another thread writes. <a href="#speed">Slower elsewhere</a>, and <a href="#ship">more memory if you let it</a>.</p></div><div><p class="small-heading">Pure Rust</p><p>Cargo builds all of it. <a href="#ship">No C compiler to set up, no library to bundle.</a></p></div><div><p class="small-heading"><code id="install">cargo add holobase</code></p><p>From crates.io. Rust 1.92 or newer.</p><div class="actions"><button type="button" aria-live="polite">Copy</button><a href="#start">Getting started</a></div></div></div><div class="stack headline ruled"><div class="stack closer"><h2 class="small-heading">What holobase does differently</h2><p>redb is essentially a BTreeMap persisted to a file. rkyv lets you read one field of a Rust type without decoding the rest. On top of that:</p></div><div class="features"><div class="stack closer"><p><a href="#bytes"><strong>Read the field, not the record.</strong></a></p><div class="listing"><code>book.view().year()</code></div><p>The year is 2 of the record’s 58 bytes. Only those are decoded.</p></div><div class="stack closer"><p><a href="#keys"><strong>Struct keys</strong></a></p><div class="listing"><code>{ year: 1813, .. } &#60; { year: 1815, .. }</code></div><p>A comparison decodes only what it needs. If the year decides, the title is skipped.</p></div><div class="stack closer"><p><a href="#index"><strong>Secondary indexes</strong></a></p><div class="listing"><code>indexes(unique isbn, many author)</code></div><p>An index is one line. Every write keeps both up to date. With redb, that is your job.</p></div><div class="stack closer"><p><a href="#question"><strong>Compile-time safety</strong></a></p><div class="listing"><code>read.books.isbn().get(&#34;9780141439518&#34;)?</code></div><p>An index is a function: no index, no function. The wrong type of id does not compile.</p></div><div class="stack closer double"><p><a href="#struct"><strong>Schema versioning</strong></a></p><div class="examples"><div class="stack closer"><div class="listing"><code>pub year: u32, // was u16</code></div><p>The file stores your schema. Change a struct’s fields, and the old file is refused instead of read wrong.</p></div><div class="stack closer"><div class="listing"><code>old: old::Books&#60;1&#62;, books: Books&#60;2&#62;</code></div><p>To change one on purpose, add a <a href="#versions">new version</a>. Old and new share the file. You copy, the compiler checks.</p></div></div></div></div></div></section><section id="bytes" class="part"><div class="halves"><hgroup><h2>Read the field, not the record.</h2><p>Only the bytes you ask for.</p></hgroup><p>SQL could always fetch one column. A struct stored with serde comes back whole. holobase fetches one field, and a whole Book only if you ask for one.</p></div><div class="grid"><div class="left stack"><div class="stack closer"><h3>What year is Pride and Prejudice?</h3><p>The blanket is the record: 58 bytes, one square each. The red squares get decoded.</p></div><div class="compared"><div><h4>serde + bincode</h4><div class="listing"><code>deserialize::&#60;Book&#62;<wbr/>(bytes)?.year</code><code class="answer">1813</code></div><p class="caption">58 bytes decoded.</p><div class="picture"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -2 172 209" role="img" aria-label="A bed from above. All 58 squares of the blanket are red, and the book lies open on the pillow." fill="#FFFFFF" stroke="#15181A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" font-family="'Familjen Grotesk', 'Segoe UI', system-ui, sans-serif">
+<path d="M20 12C17 4 24 3 31 5C67 10 105 10 141 5C148 3 155 4 152 12C147 28 147 42 152 60H20C25 42 25 28 20 12Z"/>
+<path d="M30 58V16H142V58Z" fill="#15181A"/>
+<path d="M86 58V19C76 13 52 12 35 15V58Z" fill="#FFFFFF" stroke-width="1.5"/><path d="M86 58V19C96 13 120 12 137 15V58Z" fill="#FFFFFF" stroke-width="1.5"/>
+<path d="M42 23h36M42 29h36M42 35h36M42 41h36M42 47h22M94 23h36M94 29h36M94 35h24M94 41h36M94 47h36" fill="none" stroke-width="1.5"/>
+<path d="M1 62V52C40 49 130 49 171 52V62Z" stroke-linejoin="miter"/>
+<path d="M0 62h172v144h-172Z" stroke="none"/>
+<path d="M0 62h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M21.5 62h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M43 62h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M64.5 62h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M86 62h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M107.5 62h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M129 62h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M150.5 62h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M0 80h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M21.5 80h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M43 80h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M64.5 80h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M86 80h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M107.5 80h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M129 80h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M150.5 80h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M0 98h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M21.5 98h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M43 98h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M64.5 98h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M86 98h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M107.5 98h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M129 98h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M150.5 98h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M0 116h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M21.5 116h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M43 116h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M64.5 116h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M86 116h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M107.5 116h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M129 116h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M150.5 116h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M0 134h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M21.5 134h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M43 134h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M64.5 134h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M86 134h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M107.5 134h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M129 134h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M150.5 134h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M0 152h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M21.5 152h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M43 152h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M64.5 152h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M86 152h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M107.5 152h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M129 152h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M150.5 152h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M0 170h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M21.5 170h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M43 170h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M64.5 170h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M86 170h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M107.5 170h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M129 170h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M150.5 170h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M0 188h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M21.5 188h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M1 62h170v144h-170Z" fill="none" stroke-linejoin="miter"/>
+
+</svg>
+</div><p>You wanted a year and got a book.</p></div><div><h4>holobase</h4><div class="listing"><code>book.view().year()</code><code class="answer">1813</code></div><p class="caption">2 bytes decoded.</p><div class="picture"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -2 172 209" role="img" aria-label="The same bed. Two of the 58 squares are red, and Pride and Prejudice is asleep, closed." fill="#FFFFFF" stroke="#15181A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" font-family="'Familjen Grotesk', 'Segoe UI', system-ui, sans-serif">
+<path d="M20 12C17 4 24 3 31 5C67 10 105 10 141 5C148 3 155 4 152 12C147 28 147 42 152 60H20C25 42 25 28 20 12Z"/>
+<path d="M43 58V13H123V58Z" fill="#15181A"/><path d="M43 58V13H49V58Z" fill="#FFFFFF"/><path d="M123 58V13L130 17V58Z" fill="#FFFFFF"/><path d="M126.5 58V15" stroke-width="1"/>
+<path d="M55 17.5H118V44H55Z" stroke="none" fill="#FFFFFF"/>
+<g fill="#15181A" stroke="none" font-size="12.5" font-weight="700" text-anchor="middle"><text x="86.5" y="29">Pride and</text><text x="86.5" y="40.5">Prejudice</text></g>
+<path d="M1 62V52C40 49 130 49 171 52V62Z" stroke-linejoin="miter"/>
+<path d="M0 62h172v144h-172Z" stroke="none"/>
+<path d="M0 62h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M21.5 62h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M43 62h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M64.5 62h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M86 62h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M107.5 62h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M129 62h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M150.5 62h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M0 80h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M21.5 80h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M43 80h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M64.5 80h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M86 80h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M107.5 80h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M129 80h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M150.5 80h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M0 98h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M21.5 98h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M43 98h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M64.5 98h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M86 98h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M107.5 98h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M129 98h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M150.5 98h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M0 116h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M21.5 116h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M43 116h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M64.5 116h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M86 116h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M107.5 116h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M129 116h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M150.5 116h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M0 134h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M21.5 134h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M43 134h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M64.5 134h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M86 134h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M107.5 134h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M129 134h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M150.5 134h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M0 152h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M21.5 152h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M43 152h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M64.5 152h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M86 152h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M107.5 152h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M129 152h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M150.5 152h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M0 170h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M21.5 170h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M43 170h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M64.5 170h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M86 170h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M107.5 170h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M129 170h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M150.5 170h21.5v18h-21.5Z" fill="none" stroke="#C3CBC7" stroke-width="1"/>
+<path d="M0 188h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M21.5 188h21.5v18h-21.5Z" fill="#C22F1C" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M1 62h170v144h-170Z" fill="none" stroke-linejoin="miter"/>
+<g fill="#15181A" stroke="none" font-weight="700"><text x="154" y="36" font-size="13">z</text><text x="161" y="25" font-size="11">z</text><text x="166" y="16" font-size="9">z</text></g>
+</svg>
+</div><p>The book sleeps on.</p></div></div></div><div class="right tall stack"><h3>Ask for another field</h3><div class="choices code"><button type="button" aria-pressed=true>year()</button><button type="button" aria-pressed=false>author()</button><button type="button" aria-pressed=false>isbn()</button><button type="button" aria-pressed=false>title()</button><button type="button" aria-pressed=false>to_owned()</button></div><div class="answered" aria-live="off"><code>book.view().year()</code><p class="value">1813</p><p class="caption">2 bytes: 0715 in hex, low byte first.</p></div><div role="img" aria-label="The 58 stored bytes. year() decodes 2 bytes: 0715 in hex, low byte first."><div class="picture"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 84" role="img" aria-label="The head end of a bed from above: the book Pride and Prejudice lies on a white pillow, tucked in under the fold of the blanket." fill="#FFFFFF" stroke="#15181A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" font-family="'Familjen Grotesk', 'Segoe UI', system-ui, sans-serif">
+  <path d="M66 12C62 3 72 2 82 4C140 9 220 9 278 4C288 2 298 3 294 12C288 32 288 52 294 76H66C72 52 72 32 66 12Z"/>
+  <path d="M98 30C92 27 88 26 82 27M98 40C93 39 89 39 85 40M262 30C268 27 272 26 278 27M262 40C267 39 271 39 275 40" fill="none" stroke-width="1.50"/>
+  <path d="M106 82V15H246V82Z" fill="#15181A"/>
+  <path d="M106 82V15H115V82Z"/>
+  <path d="M246 82V15L257 21V82Z"/>
+  <path d="M249.50 82V18M253 82V20" stroke-width="1"/>
+  <path d="M125 21H237V61H125Z" stroke="none"/>
+  <g fill="#15181A" stroke="none" font-size="19" font-weight="700" text-anchor="middle">
+    <text x="181" y="38">Pride and</text>
+    <text x="181" y="55">Prejudice</text>
+  </g>
+  <path d="M1 86V72C40 69 80 69 104 68C150 65 214 65 260 68C284 69 320 69 359 72V86Z" stroke-linejoin="miter"/>
+  <path d="M1 86V79C90 75 270 75 359 79V86Z" fill="#DCE2DF" stroke-linejoin="miter"/>
+</svg>
+</div><div class="bytes"><div><span>50</span><span>P</span></div><div><span>72</span><span>r</span></div><div><span>69</span><span>i</span></div><div><span>64</span><span>d</span></div><div><span>65</span><span>e</span></div><div><span>20</span><span> </span></div><div><span>61</span><span>a</span></div><div><span>6e</span><span>n</span></div><div><span>64</span><span>d</span></div><div><span>20</span><span> </span></div><div><span>50</span><span>P</span></div><div><span>72</span><span>r</span></div><div><span>65</span><span>e</span></div><div><span>6a</span><span>j</span></div><div><span>75</span><span>u</span></div><div><span>64</span><span>d</span></div><div><span>69</span><span>i</span></div><div><span>63</span><span>c</span></div><div><span>65</span><span>e</span></div><div><span>39</span><span>9</span></div><div><span>37</span><span>7</span></div><div><span>38</span><span>8</span></div><div><span>30</span><span>0</span></div><div><span>31</span><span>1</span></div><div><span>34</span><span>4</span></div><div><span>31</span><span>1</span></div><div><span>34</span><span>4</span></div><div><span>33</span><span>3</span></div><div><span>39</span><span>9</span></div><div><span>35</span><span>5</span></div><div><span>31</span><span>1</span></div><div><span>38</span><span>8</span></div><div><span>93</span><span> </span></div><div><span>00</span><span> </span></div><div><span>00</span><span> </span></div><div><span>00</span><span> </span></div><div><span>e0</span><span> </span></div><div><span>ff</span><span> </span></div><div><span>ff</span><span> </span></div><div><span>ff</span><span> </span></div><div><span>8d</span><span> </span></div><div><span>00</span><span> </span></div><div><span>00</span><span> </span></div><div><span>00</span><span> </span></div><div><span>eb</span><span> </span></div><div><span>ff</span><span> </span></div><div><span>ff</span><span> </span></div><div><span>ff</span><span> </span></div><div><span>07</span><span> </span></div><div><span>00</span><span> </span></div><div><span>00</span><span> </span></div><div><span>00</span><span> </span></div><div><span>00</span><span> </span></div><div><span>00</span><span> </span></div><div><span>00</span><span> </span></div><div><span>00</span><span> </span></div><div class="read"><span>15</span><span> </span></div><div class="read"><span>07</span><span> </span></div></div></div><p class="quiet">The bytes are laid out by <a href="https://rkyv.org">rkyv</a>, a Rust library for zero-copy deserialization: what is stored can be read where it lies, without being decoded first.</p></div><div class="left stack closer"><h3>Is this just rkyv?</h3><p>Half of it. rkyv lays the bytes out, and it does the checking. Its usual safe call, <code>access</code>, checks the whole record first, here 48 of the 58 bytes. It can also check one field, if you work out where that field is. holobase works it out.</p></div></div></section><section id="keys" class="part"><div class="halves"><hgroup><h2>Struct keys</h2><p>Only the fields that decide are decoded.</p></hgroup><div class="stack"><p>A key can be a struct. Every lookup, insert and range compares it with many others, so a comparison has to be cheap. holobase compares the stored bytes, field by field, and stops at the first that differs. Neither key is decoded into a struct, and the fields after that one are skipped. redb does the same for its own tuples. For a struct, its derive decodes both sides first.</p><p class="quiet">Records are decoded as needed, too. <a href="#bytes">Reading one</a> decodes only the fields you ask for. And an indexed field is the key of its index, so it is compared like any other key.</p></div></div><div class="halves"><div class="stack close"><pre>#[holobase]
+pub struct Shelf {
+    pub year: u16,
+    pub title: String,
+}</pre><p class="caption">By year, then by title, as derive(Ord) would sort it. Enums and lists work, too.</p></div><div class="stack close"><pre class="quiet-code"><mark>1813</mark> Pride and Prejudice
+<mark>1815</mark> Emma</pre><p class="caption">Only the marked part is compared. The years differ, so 1813 comes first, and nobody looks at the titles.</p><pre class="quiet-code second"><mark>1847</mark> <mark class="letter">A</mark>gnes Grey
+<mark>1847</mark> <mark class="letter">J</mark>ane Eyre</pre><p class="caption">Same year, so the titles decide. The first letter is enough.</p></div></div></section><section id="index" class="part"><div class="halves"><hgroup><h2>Secondary indexes</h2><p>Easier for a human to write, harder for an AI to get wrong.</p></hgroup><p>Why not just redb? It does the hard part: one file, transactions, crash recovery, and reads that see the file as it was when they began. But it has no indexes. You keep one more table for each, by hand.</p></div><div class="halves"><div class="stack close"><h3>redb, by hand</h3><div class="listing" style="--fit: 3.35cqi"><code>fn replace(
+    tx: &#38;WriteTransaction, id: u64, new: &#38;Book,
+) -&#62; Result&#60;(), Error&#62; {
+    let mut isbns = tx.open_table(ISBNS)?;
+    let mut authors =
+        tx.open_multimap_table(AUTHORS)?;
+
+    let old = tx.open_table(BOOKS)?
+        .insert(id, new)?
+        .ok_or(Error::Missing)?.value();
+    <strong class="marked">isbns.remove(&#38;*old.isbn)?;</strong>
+    if isbns.insert(&#38;*new.isbn, id)?.is_some() {
+        return Err(Error::Taken);
+    }
+    authors.remove(old.author.0, id)?;
+    authors.insert(new.author.0, id)?;
+    Ok(())
+}
+<span class="comment">// and one each for insert and remove</span></code></div><p class="caption">Forget the marked line, and the old isbn still finds the book. It compiles.</p></div><div class="stack close"><h3>holobase</h3><div class="listing" style="--fit: 3.35cqi"><code>record_table!(
+    u64, Book, pub Books, 1,
+    <strong class="marked">indexes(unique isbn, many author)</strong>
+);
+
+let found = tx.books.replace(&#38;2, &#38;emma)?;</code></div><p class="caption">The indexes have no line to forget.</p></div></div></section><section id="question" class="part"><div class="grid titled"><hgroup class="all"><h2>Compile-time safety</h2><p>Some questions do not compile.</p></hgroup><p class="right">A query is a Rust call. The compiler reads it before the database does.</p><pre class="left tall">#[holobase(newtype)]
+pub struct AuthorId(pub u64);
+
+#[holobase]
+pub struct Book {
+    pub title: String,
+    pub isbn: String,
+    pub author: AuthorId,
+    pub year: u16,
+}</pre><div class="right stack close"><h3>These compile.</h3><div class="listing"><code>read.books.isbn().get(&#34;9780141439518&#34;)?</code><code class="answer">1, Pride and Prejudice</code><code class="second">read.books.author().get(&#38;AuthorId(7))?</code><code class="answer">1, Pride and Prejudice
+2, Emma</code></div></div></div><div class="stack"><div class="titled-choices"><h3>These do not.</h3><div class="choices"><button type="button" aria-pressed=true>The wrong id</button><button type="button" aria-pressed=false>No index</button></div></div><div class="halves" aria-live="polite"><div class="stack close"><h4>SQLite answers.</h4><pre><code class="block">SELECT title FROM books
+WHERE author = 7 -- a reader&#39;s id</code><code class="block answer">Pride and Prejudice
+Emma</code></pre><p class="caption">Two books by author 7. You had the id of reader 7.</p></div><div class="stack close"><h4>With holobase, the compiler answers.</h4><pre><code class="block">let reader = ReaderId(7);
+read.books.author().get(&#38;reader)?</code><code class="block answer">expected `&#38;AuthorId`, found `&#38;ReaderId`</code></pre><p class="caption">In the file, both are a 7. In your program, they are not.</p></div></div></div></section><section id="struct" class="part"><div class="halves"><hgroup><h2>Schema versioning</h2><p>A schema change is caught when the file opens.</p></hgroup><p>Your structs are the schema, and the file stores it: every field, its type and its place. When the program changes and the file does not, the two no longer fit. holobase tells redb every field, and redb refuses the file before a record is read. To change a struct on purpose, give the table a <a href="#versions">new version</a>. Edit the struct, then open the old file:</p></div><div class="halves"><div class="stack snug"><div class="choices"><button type="button" aria-pressed=true>year: u32</button><button type="button" aria-pressed=false>swap two fields</button><button type="button" aria-pressed=false>index the year</button><button type="button" aria-pressed=false>author: ReaderId</button></div><pre class="lines"><code>#[holobase]
+</code><code>pub struct Book {
+</code><code>    pub title: String,
+</code><code>    pub isbn: String,
+</code><code>    pub author: AuthorId,
+</code><code class="marked">    pub year: u32,
+</code><code>}
+</code><code>
+</code><code>record_table!(
+</code><code>    u64, Book, pub Books, 1,
+</code><code>    indexes(unique isbn, many author)
+</code><code>);
+</code></pre></div><div class="stack" aria-live="polite" aria-atomic="true"><p class="badge refused">Refused</p><p class="message">a stored table differs from its declaration: &#60;Books:1&#62;record:indexed_set:[author:map,isbn:set] has key type u64 and value type &#60;(title:string),(isbn:string),(author:u64),(year:<strong>u16</strong>)&#62;, but was opened with key type u64 and value type &#60;(title:string),(isbn:string),(author:u64),(year:<strong>u32</strong>)&#62;</p><p class="caption">That is a long way to say that u16 is not u32. Without the check, the year would be 118816768: two bytes of the author, then the year.</p></div></div></section><section id="versions" class="part continued"><div class="halves ruled"><hgroup><h3>A new version</h3><p>Old and new in one file.</p></hgroup><p>To change a struct, keep the old one in a module and declare the new one as version 2. Both live in the same file, each with its own type, and an old program still finds its books. Nothing moves by itself. You write the loop.</p></div><div class="halves"><div class="stack close"><div class="listing" style="--fit: 3.6cqi"><code>mod old { /* Book, Books, version 1 */ }
+
+record_table!(
+    u64, Book, pub Books, 2,
+    indexes(unique isbn, many author)
+);
+
+database! {
+    pub Library&#60;1&#62; {
+        <strong class="marked">old: old::Books&#60;1&#62;,</strong>
+        books: Books&#60;2&#62;,
+    }
+}</code></div><p class="caption">Leave out the marked line, and the program opens with no books. They are still in the file.</p><p>Library keeps its 1. With a 2, or another name, holobase refuses the old file.</p></div><div class="stack close"><div class="listing" style="--fit: 3.6cqi"><code>library.write(|tx| {
+    for row in tx.old.range(..)? {
+        let (id, old) = row?;
+        let new = Book::from(old.to_owned());
+        tx.books.insert(&#38;id.view(), &#38;new)?;
+    }
+    Ok::&#60;_, TableErr&#62;(())
+})?;</code></div><p class="caption">The compiler checks both ends. All books are copied, or none. Run it once: the second time, the ids are taken.</p></div></div></section><section id="server" class="part"><div class="halves"><hgroup><h2>Embedded database</h2><p>There is no server.</p></hgroup><p>Like SQLite, holobase is a library. It runs inside your program and stops when it stops. A database server such as PostgreSQL is a program of its own. Somebody has to look after it, or be paid to.</p></div><div class="halves"><div class="stack snug"><h3>holobase and SQLite: inside your program</h3><p class="address"><code>library.redb</code>a file</p><p class="caption">One address, one thing that has to be right.</p></div><dl class="terms"><div><dt>In Docker</dt><dd>One container, yours. The file needs a volume.</dd></div><div><dt>Updates</dt><dd>Come with your program.</dd></div><div><dt>Backups</dt><dd>Close the program and copy the file. SQLite also has VACUUM INTO, which works while the program runs.</dd></div><div><dt>If it stops</dt><dd>So has your program. After a crash, holobase reads every record at the next start. SQLite does not have to.</dd></div></dl></div><p class="in-return">What a server gives you: several computers share the data, many can write at once, and every user has rights of their own. holobase does none of that.</p></section><section id="ship" class="part"><div class="halves"><h2>Build, size and memory</h2><p>holobase is one line in Cargo.toml, and Cargo builds all of it. SQLite is C. Your build either compiles it, and needs a C compiler for every system, or takes a ready-made library, and has to bundle it where the system has none.</p></div><div class="halves"><div class="stack snug"><h3>The build</h3><p>The same program on a Windows computer, checked for Linux:<br/><code>cargo check --target x86_64-unknown-linux-gnu</code></p><div class="stack closer"><h4>holobase</h4><div class="tried"><code>holobase = &#34;0.1&#34;</code><code>Finished</code></div></div><div class="stack closer"><h4>SQLite, compiled in</h4><div class="tried"><code>rusqlite = { version = &#34;0.44&#34;, features = [&#34;bundled&#34;] }</code><code class="failed">failed to find tool &#34;x86_64-linux-gnu-gcc&#34;: program not found</code></div></div></div><div class="stack snug"><h3>The memory</h3><p>What a database keeps in memory, it does not read from the file again. How much it keeps is a setting. holobase keeps up to 1 GB, unless you <a href="#guide">say less</a>. SQLite keeps 2 MB per connection, unless you say more, and leaves the rest to the system.</p><table aria-label="Memory after reading a million records"><thead><tr><th scope="col">After 1,000,000 records read</th><th scope="col">holobase</th><th scope="col">SQLite</th></tr></thead><tbody><tr><th scope="row">As they come: 1 GB and 2 MB</th><td>110 MB</td><td>2.4 MB</td></tr><tr><th scope="row">With 2 MB each</th><td>2.7 MB</td><td>2.4 MB</td></tr></tbody></table><p class="quiet">The speeds in the benchmark were measured with 1 GB for both.</p></div></div><div class="halves"><div class="stack snug"><h3>The file</h3><table aria-label="The stored file"><thead><tr><th scope="col">100,000 records stored</th><th scope="col">holobase</th><th scope="col">SQLite</th></tr></thead><tbody><tr><th scope="row">The file</th><td>71 MB</td><td>32 MB</td></tr><tr><th scope="row">For each record</th><td>713 B</td><td>324 B</td></tr><tr><th scope="row">Then compacted</th><td>41 MB</td><td>23 MB</td></tr></tbody></table></div><div class="stack close"><p class="quiet">From the <a href="#benchmark">benchmark</a>: records of about 170 bytes of data with three indexes, after half of them were replaced.</p><p class="quiet"><code>App::compact(path)</code> shrinks a closed file, and writing grows it again. So it is for a file that is shipped, mostly read, or has lost many records. SQLite’s was shrunk with VACUUM.</p></div></div><div class="halves"><table aria-label="What does not grow with the records"><thead><tr><th scope="col">Fixed</th><th scope="col">holobase</th><th scope="col">SQLite</th></tr></thead><tbody><tr><th scope="row">Added to the binary</th><td>1.8 MB</td><td>1.8 MB</td></tr><tr><th scope="row">Memory, just opened</th><td>0.1 MB</td><td>0.2 MB</td></tr><tr><th scope="row">Crates in the binary</th><td>20</td><td>9</td></tr><tr><th scope="row">Crates only for building</th><td>21</td><td>5</td></tr></tbody></table><div class="stack close"><p class="quiet">Measured on 64-bit Windows on 26 December 2026, each time minus the same program without a database: one table with two indexes, 68 bytes of data per record, every record read once by id. Another table adds 0.5 MB of code, or 0.1 with <code>lto = true</code>.</p><p class="quiet">Without <code>bundled</code>, SQLite is a ready-made library, and the binary grows by only 0.1 MB. Macs, iPhones and many Linux systems have one. On Windows you ship it along. To finish a program for another system, both need a linker for it.</p></div></div></section><section id="which" class="part"><div class="halves"><h2>holobase or SQLite?</h2><p>holobase is for one Rust program that knows its questions. SQLite is for everyone else. It is very good.</p></div><div id="speed" class="halves ruled"><h3>Speed by use</h3><div class="stack close"><p>Lookups are faster, 1.3 to 3 times. A commit costs more: 0.83 ms against 0.33. So it depends on how often your program commits.</p><p>In an app with one user, you will not notice the difference: a lookup takes microseconds, a commit less than a millisecond. Speed is an argument for servers.</p></div></div><div class="halves"><div class="stack close"><h4>Programs</h4><div class="speeds"><div class="scale gauge" aria-hidden="true"><div><div class="ends"><span>← slower</span><span>faster →</span></div><div class="marks"><span style="left: 18.8%">10×</span><span style="left: 40.6%">2×</span><span style="left: 50%">1×</span><span style="left: 59.4%">2×</span><span style="left: 81.2%">10×</span></div></div><span>holobase is</span></div><ul><li><strong>A catalogue</strong><div class="step"><div>Gets a book by its number</div><div class="gauge"><span class="track" aria-hidden="true"><span style="left: 50.0%; width: 4.8%"></span></span><span>1.4 times faster</span></div><div class="times">holobase 436 ns, SQLite 627 ns</div></div><div class="step"><div>Gets it by its isbn, a unique index</div><div class="gauge"><span class="track" aria-hidden="true"><span style="left: 50.0%; width: 4.0%"></span></span><span>1.3 times faster</span></div><div class="times">holobase 833 ns, SQLite 1.13 µs</div></div></li><li><strong>A chat app</strong><div class="step"><div>Opens a channel: the newest 50 messages</div><div class="gauge"><span class="track" aria-hidden="true"><span style="left: 50.0%; width: 2.2%"></span></span><span>1.2 times faster</span></div><div class="times">holobase 5.29 µs, SQLite 6.30 µs</div></div><div class="step"><div>Sends a message: a commit of its own</div><div class="gauge"><span class="track" aria-hidden="true"><span style="left: 37.6%; width: 12.4%"></span></span><span>2.5 times slower</span></div><div class="times">holobase 0.83 ms, SQLite 0.33 ms</div></div></li><li><strong>A game server</strong><div class="step"><div>Four threads get players while a fifth saves</div><div class="gauge"><span class="track" aria-hidden="true"><span style="left: 50.0%; width: 41.3%"></span></span><span>21 times faster</span></div><div class="times">holobase 123 ns, SQLite 2.60 µs</div></div><div class="step"><div>Changes 1,000 players in one commit</div><div class="gauge"><span class="track" aria-hidden="true"><span style="left: 50.0%; width: 7.1%"></span></span><span>1.7 times faster</span></div><div class="times">holobase 24.76 µs, SQLite 41.55 µs for each</div></div></li><li><strong>A command-line tool</strong><div class="step"><div>Opens the file, gets one record, quits</div><div class="gauge"><span class="track" aria-hidden="true"><span style="left: 49.0%; width: 1.0%"></span></span><span>about the same</span></div><div class="times">holobase 1.67 ms, SQLite 1.58 ms</div></div></li><li><strong>A bulk import</strong><div class="step"><div>Loads 100,000 records with 3 indexes</div><div class="gauge"><span class="track" aria-hidden="true"><span style="left: 44.8%; width: 5.2%"></span></span><span>1.5 times slower</span></div><div class="times">holobase 3.80 µs, SQLite 2.58 µs for each</div></div></li><li><strong>A report</strong><div class="step"><div>Reads every record whole</div><div class="gauge"><span class="track" aria-hidden="true"><span style="left: 50.0%; width: 9.0%"></span></span><span>1.9 times faster</span></div><div class="times">holobase 81 ns, SQLite 157 ns for each</div></div><div class="step"><div>Adds up one field of every record</div><div class="gauge"><span class="track" aria-hidden="true"><span style="left: 43.3%; width: 6.7%"></span></span><span>1.6 times slower</span></div><div class="times">holobase 53 ns, SQLite 33 ns for each</div></div><p class="quiet">SQLite can sum a column itself.</p></li></ul></div></div><div class="stack close"><h4>AI tools</h4><p class="quiet">A model call takes a second or more, the database a millisecond at most. So speed rarely decides here.</p><div class="speeds"><div class="scale gauge" aria-hidden="true"><div><div class="ends"><span>← slower</span><span>faster →</span></div><div class="marks"><span style="left: 18.8%">10×</span><span style="left: 40.6%">2×</span><span style="left: 50%">1×</span><span style="left: 59.4%">2×</span><span style="left: 81.2%">10×</span></div></div><span>holobase is</span></div><ul><li><strong>A store that many agents share</strong><div class="step"><div>Four read while a fifth writes</div><div class="gauge"><span class="track" aria-hidden="true"><span style="left: 50.0%; width: 41.3%"></span></span><span>21 times faster</span></div><div class="times">holobase 123 ns, SQLite 2.60 µs</div></div><p class="quiet">One server has to own the file, because holobase lets one program in.</p></li><li><strong>Memory, or a conversation log</strong><div class="step"><div>Reads the newest 50 entries</div><div class="gauge"><span class="track" aria-hidden="true"><span style="left: 50.0%; width: 2.2%"></span></span><span>1.2 times faster</span></div><div class="times">holobase 5.29 µs, SQLite 6.30 µs</div></div><div class="step"><div>Saves each entry in a commit of its own</div><div class="gauge"><span class="track" aria-hidden="true"><span style="left: 37.6%; width: 12.4%"></span></span><span>2.5 times slower</span></div><div class="times">holobase 0.83 ms, SQLite 0.33 ms</div></div></li><li><strong>Retrieval</strong><div class="step"><div>Gets the records that a search found</div><div class="gauge"><span class="track" aria-hidden="true"><span style="left: 50.0%; width: 4.8%"></span></span><span>1.4 times faster</span></div><div class="times">holobase 436 ns, SQLite 627 ns for each</div></div><div class="step"><div>Gets only one field of each</div><div class="gauge"><span class="track" aria-hidden="true"><span style="left: 50.0%; width: 3.9%"></span></span><span>1.3 times faster</span></div><div class="times">holobase 271 ns, SQLite 366 ns for each</div></div><p class="quiet">The search itself is not in holobase: no text search, no vectors.</p></li><li><strong>A cache keyed by a hash</strong><div class="step"><div>Fills it with small records under 32-byte keys</div><div class="gauge"><span class="track" aria-hidden="true"><span style="left: 50.0%; width: 1.3%"></span></span><span>about the same</span></div><div class="times">holobase 748 ns, SQLite 821 ns for each</div></div></li></ul></div></div></div><p class="quiet">Each line is one step from the <a href="#benchmark">benchmark</a>, on 100,000 records. It is not a whole program. SQLite ran in WAL mode with synchronous=FULL. With its file mapped into memory, the 21 times become 9.</p><div class="halves ruled"><div class="reasons ours"><h3>Take holobase for</h3><ul><li><strong>Data made of structs, enums and lists</strong>They stay what they are in Rust, as keys too.</li><li><strong>A program that is never finished</strong>A renamed field, a wrong id or a missing index does not compile. Old files need a <a href="#versions">new version</a>, though.</li><li><strong>Code that an agent writes</strong>The same errors stop its mistakes before the program runs.</li><li><strong>One program for many systems</strong>No C compiler to set up and no library to bundle for each of them.</li></ul></div><div class="reasons"><h3>Take SQLite for</h3><ul><li><strong>Advanced queries</strong>Joins, sums, and queries built at run time. holobase has no query language, only lookups and ranges.</li><li><strong>Searching text</strong>SQLite has full-text search built in. With holobase you add a search library, and then two things need love and care.</li><li><strong>A file that others open</strong>Other programs, other languages, ready-made tools, all at the same time. holobase lets one program in, so agents that run as separate programs cannot share its file.</li><li><strong>Data that has to outlive you</strong>SQLite still reads files from 2004 and plans to be here in 2050. holobase is version 0.1, and its file format can still change.</li><li><strong>Very little disk space</strong>A holobase file is <a href="#ship">about twice as large</a>: 71 MB against 32 for 100,000 records, or 41 against 23 when both are compacted. Both are small, so this rarely decides.</li></ul></div></div></section><section id="benchmark" class="part continued"><div class="halves ruled centered"><div class="stack closer"><h3>Benchmark</h3><p aria-live="polite">Against SQLite, holobase is worse in 6 cases, about the same in 4 and better in 9. Same records, same promise: a commit is on the disk when it returns.</p></div><div class="stack close"><button type="button" aria-expanded=false>Show the 19 cases</button><p class="quiet">Every case with its times, against SQLite and against redb without holobase.</p></div></div><div class="unfolded" hidden=true><div class="titled-choices"><div class="choices roomy" role="group" aria-label="Compared with"><button type="button" aria-pressed=true>SQLite</button><button type="button" aria-pressed=false>redb + rkyv</button><button type="button" aria-pressed=false>redb + bincode</button></div><p class="quiet">SQLite 3.55.0 in WAL mode, with synchronous=FULL.</p></div><div class="titled-choices"><div class="choices roomy" role="group" aria-label="Shown as"><button type="button" aria-pressed=true>Chart</button><button type="button" aria-pressed=false>Table</button></div><p class="quiet" aria-live="polite">Tap a case for its times. The scale is logarithmic, so that 1.3 times and 21 times fit into one picture.</p></div><div class="halves"><div role="group" aria-label="Get, list, scan and threads"><div class="scale" aria-hidden="true"><div class="ends"><span>← holobase is worse</span><span>holobase is better →</span></div><div class="marks"><span style="left: 18.8%">10×</span><span style="left: 40.6%">2×</span><span style="left: 50%">1×</span><span style="left: 59.4%">2×</span><span style="left: 81.2%">10×</span></div></div><button type="button" class="case" aria-expanded=false><span class="ends"><span>get: whole record by id</span><span class="result">1.4 times faster</span></span><span class="track" aria-hidden="true"><span style="left: 50.0%; width: 4.8%"></span></span></button><button type="button" class="case" aria-expanded=false><span class="ends"><span>get: one field by id</span><span class="result">1.3 times faster</span></span><span class="track" aria-hidden="true"><span style="left: 50.0%; width: 3.9%"></span></span></button><button type="button" class="case" aria-expanded=false><span class="ends"><span>get: whole record, a transaction each</span><span class="result">3.0 times faster</span></span><span class="track" aria-hidden="true"><span style="left: 50.0%; width: 14.8%"></span></span></button><button type="button" class="case" aria-expanded=false><span class="ends"><span>get: whole record by unique index</span><span class="result">1.3 times faster</span></span><span class="track" aria-hidden="true"><span style="left: 50.0%; width: 4.0%"></span></span></button><button type="button" class="case" aria-expanded=false><span class="ends"><span>list: scores of a team of 100</span><span class="result">about the same</span></span><span class="track" aria-hidden="true"><span style="left: 50.0%; width: 0.8%"></span></span></button><button type="button" class="case" aria-expanded=false><span class="ends"><span>list: newest 20 by index</span><span class="result">about the same</span></span><span class="track" aria-hidden="true"><span style="left: 50.0%; width: 0.4%"></span></span></button><button type="button" class="case" aria-expanded=false><span class="ends"><span>list: newest 50 of a channel</span><span class="result">1.2 times faster</span></span><span class="track" aria-hidden="true"><span style="left: 50.0%; width: 2.2%"></span></span></button><button type="button" class="case" aria-expanded=false><span class="ends"><span>scan: every field, per user</span><span class="result">1.9 times faster</span></span><span class="track" aria-hidden="true"><span style="left: 50.0%; width: 9.0%"></span></span></button><button type="button" class="case" aria-expanded=false><span class="ends"><span>scan: sum of one field, per user</span><span class="result">1.6 times slower</span></span><span class="track" aria-hidden="true"><span style="left: 43.3%; width: 6.7%"></span></span></button><button type="button" class="case" aria-expanded=false><span class="ends"><span>threads: get by id, 4 threads beside a writer</span><span class="result">21 times faster</span></span><span class="track" aria-hidden="true"><span style="left: 50.0%; width: 41.3%"></span></span></button></div><div role="group" aria-label="Insert, load, change, remove and file"><div class="scale" aria-hidden="true"><div class="ends"><span>← holobase is worse</span><span>holobase is better →</span></div><div class="marks"><span style="left: 18.8%">10×</span><span style="left: 40.6%">2×</span><span style="left: 50%">1×</span><span style="left: 59.4%">2×</span><span style="left: 81.2%">10×</span></div></div><button type="button" class="case" aria-expanded=false><span class="ends"><span>insert: commit of 1 record with 3 indexes</span><span class="result">2.5 times slower</span></span><span class="track" aria-hidden="true"><span style="left: 37.6%; width: 12.4%"></span></span></button><button type="button" class="case" aria-expanded=false><span class="ends"><span>insert: bytes written by such a commit</span><span class="result">2.7 times larger</span></span><span class="track" aria-hidden="true"><span style="left: 36.5%; width: 13.5%"></span></span></button><button type="button" class="case" aria-expanded=false><span class="ends"><span>load: record with 3 indexes</span><span class="result">1.5 times slower</span></span><span class="track" aria-hidden="true"><span style="left: 44.8%; width: 5.2%"></span></span></button><button type="button" class="case" aria-expanded=false><span class="ends"><span>load: small record with a random 32-byte key</span><span class="result">about the same</span></span><span class="track" aria-hidden="true"><span style="left: 50.0%; width: 1.3%"></span></span></button><button type="button" class="case" aria-expanded=false><span class="ends"><span>change: one indexed field, 1000 per commit</span><span class="result">1.7 times faster</span></span><span class="track" aria-hidden="true"><span style="left: 50.0%; width: 7.1%"></span></span></button><button type="button" class="case" aria-expanded=false><span class="ends"><span>remove: record with 3 indexes, 1000 per commit</span><span class="result">2.0 times faster</span></span><span class="track" aria-hidden="true"><span style="left: 50.0%; width: 9.6%"></span></span></button><button type="button" class="case" aria-expanded=false><span class="ends"><span>file: open, get one record, close</span><span class="result">about the same</span></span><span class="track" aria-hidden="true"><span style="left: 49.0%; width: 1.0%"></span></span></button><button type="button" class="case" aria-expanded=false><span class="ends"><span>file: open and add an index, per record</span><span class="result">3.4 times slower</span></span><span class="track" aria-hidden="true"><span style="left: 33.2%; width: 16.8%"></span></span></button><button type="button" class="case" aria-expanded=false><span class="ends"><span>file: size per record after replacing half of them</span><span class="result">2.2 times larger</span></span><span class="track" aria-hidden="true"><span style="left: 39.2%; width: 10.8%"></span></span></button></div></div><div class="halves"><h4>Where holobase loses</h4><ul class="stack close"><li>SQLite can sum a column itself. With holobase your program does the adding.</li><li>A holobase file doubles when it is full. In the benchmark it was 2.2 times as large as SQLite’s. Compacted, it is still 1.8 times as large.</li><li>Against redb by hand, a whole record in a transaction of its own takes 1.2 times as long. So does the newest 50 of a channel against bincode.</li></ul></div><div class="halves"><h4>How it was measured</h4><div class="stack close"><p>Each case ran on 100,000 records. Every set-up could keep up to 1 GB in memory, so everything fit. It was one quiet computer with Windows 11, on 27 December 2026. redb was 5.0.1, rkyv 0.8.18 and bincode 1.3.3. SQLite was 3.55.0, in WAL mode with synchronous=FULL.</p><p>redb by hand is redb without holobase: its own key types, and the indexes as tables that the program keeps up to date.</p><p>Every number is the middle of three runs. A case that you tap shows the lowest and the highest of the three, where they differ. The ratio is taken in every round, so it is not exactly one time divided by the other. Within 10% counts as about the same.</p><p>SQLite has faster settings. Locked to one program, it needs 1.74 µs for a transaction each: holobase is then 1.6 times faster, not 3.0. With its file mapped into memory, it needs 1.12 µs beside a writer: 9 times faster, not 21.</p><p>Not measured: memory use, files larger than the memory, and several threads that write at once.</p></div></div></div></section><section id="start" class="part"><div class="halves"><h2>Getting started</h2><div class="stack"><p>Paste this into your coding agent, or follow it yourself.</p><button type="button">Copy the prompt</button></div></div><pre class="prompt">Add holobase, a typed database layer over redb, to this Rust project.
+
+1. Find out what the project stores and how. If it already has a database, or saves its own data with rkyv, stop and ask me.
+2. Show me the structs, keys and indexes you plan. Wait for my yes.
+3. Run `cargo add holobase`. It needs Rust 1.92 or newer.
+4. Declare everything like this:
+
+use holobase::{
+    database, holobase, record_table,
+    logical::TableErr,
+};
+
+#[holobase(newtype)]
+pub struct AuthorId(pub u64);
+
+#[holobase]
+pub struct Book {
+    pub title: String,
+    pub isbn: String,
+    pub author: AuthorId,
+    pub year: u16,
+}
+
+record_table!(
+    u64, Book, pub Books, 1,
+    indexes(unique isbn, many author)
+);
+
+database! {
+    pub Library&#60;1&#62; {
+        books: Books&#60;1&#62;,
+    }
+}
+
+5. Open the file once, at the start:
+
+let library =
+    Library::open_or_create(path)?;
+
+6. Write and read like this:
+
+library.write(|tx| {
+    tx.books.insert(&#38;1, &#38;emma)?;
+    Ok::&#60;_, TableErr&#62;(())
+})?;
+
+let read = library.read()?;
+let found = read.books.isbn()
+    .get(&#34;9780141439587&#34;)?;
+if let Some((id, book)) = found {
+    println!(&#34;{}&#34;, id.view());
+    println!(&#34;{}&#34;, book.view().title());
+}
+
+7. Never start a write inside a write. It waits forever.
+8. There is no SQL, no join, no async and no automatic migration. Do not invent them.
+9. Finish with a test: in one write, insert two records with the same unique value. The write must fail, and neither record may be in the file.</pre></section><section id="guide" class="part"><h2>Guide</h2><div class="topics"><div class="stack topic"><h3>Open</h3><dl><div><dt><code>Library::open_or_create(path)?</code></dt><dd>The library. Threads can share it.</dd></div><div><dt><code>Library::open_existing(path)?</code></dt><dd>The same, but a missing file is an error.</dd></div><div><dt><code class="block">Library::builder()
+    .cache_size(50_000_000)
+    .open_or_create(path)?</code></dt><dd>The same, but it keeps at most 50 MB of what it has read, not 1 GB.</dd></div></dl></div><div class="stack topic"><h3>Write</h3><dl><div><dt><code>library.write(|tx| ...)?</code></dt><dd>All of it, or nothing.</dd></div><div><dt><code>tx.books.insert(&#38;1, &#38;emma)?</code></dt><dd>Refused if the key or a unique value is taken.</dd></div><div><dt><code>tx.books.replace(&#38;1, &#38;emma)?</code></dt><dd>false if there is no book 1. Refused if a unique value is taken.</dd></div><div><dt><code>tx.books.remove(&#38;1)?</code></dt><dd>false if there was none.</dd></div></dl></div><div class="stack topic"><h3>Read</h3><dl><div><dt><code>let read = library.read()?;</code></dt><dd>The file as it is now, until you drop it.</dd></div><div><dt><code>read.books.get(&#38;1)?</code></dt><dd>A book or None.</dd></div><div><dt><code>book.view().title()</code></dt><dd>One field.</dd></div><div><dt><code>book.to_owned()</code></dt><dd>The whole struct.</dd></div></dl></div><div class="stack topic"><h3>Find</h3><dl><div><dt><code>read.books.isbn().get(&#34;...&#34;)?</code></dt><dd>The key and the book, or None.</dd></div><div><dt><code>read.books.author().get(&#38;AuthorId(7))?</code></dt><dd>Every book by author 7, each with its key. Every row needs its own <code>?</code>.</dd></div><div><dt><code>read.books.range(1..10)?</code></dt><dd>Keys 1 to 9 in order, with their books. The same <code>?</code> for every row.</dd></div></dl></div></div><div class="halves limits"><h3>Limits</h3><ul class="stack close"><li>One write at a time, the next one waits. A write inside a write waits for itself, forever.</li><li>Nothing is async. A commit waits for the disk.</li><li>A new index: <code>Library::reconcile(path)?</code> adds it and fills it.</li><li>A file that has lost many records: <code>Library::compact(path)?</code> shrinks it. It needs the file for itself.</li><li>Reading damaged bytes can panic, or give you a wrong value. <code>Library::check_integrity(path)?</code> reads the whole file and finds damage. Call it before you open the library: it needs the file for itself, and a later write can hide the damage.</li></ul></div></section></main><footer><div class="part"><div class="ends"><strong>holobase</strong><nav aria-label="End"><a href="#start">Getting started</a><a href="#which">Comparison</a><a href="https://github.com/ShelbyJenkins/holobase">GitHub</a><a href="https://crates.io/crates/holobase">crates.io</a></nav></div><p class="quiet">holobase stands on <a href="https://www.redb.org">redb</a> and <a href="https://rkyv.org">rkyv</a>. MIT or Apache 2.0.</p></div></footer></div>
+<div id="main"></div>
+<script type="module" async src="/holobase/assets/holobase-website-dxh9fa71f17d4eeb5cb.js"></script>
+            </body>
+</html>
