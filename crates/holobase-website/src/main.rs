@@ -6,11 +6,9 @@
 //! before the browser has loaded the program, and by those who never run it.
 //!
 //! ```text
-//! dx build --web --release
-//! cargo run -- [the folder it names at the end]/index.html
+//! cargo run              builds the website, with `dx`
+//! cargo run -- publish   builds it and puts it on the branch `gh-pages` on GitHub
 //! ```
-//!
-//! `tools/Publish-Website.ps1` does both and replaces the branch `gh-pages` with the result.
 
 mod benchmark;
 mod by_hand;
@@ -27,35 +25,29 @@ mod question;
 mod scene;
 mod server;
 mod ship;
+#[cfg(not(target_arch = "wasm32"))]
+mod site;
 mod versions;
 mod which;
 
-use page::Page;
-
 #[cfg(target_arch = "wasm32")]
 fn main() {
-    dioxus::launch(Page);
+    dioxus::launch(page::Page);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> std::io::Result<()> {
-    const EMPTY: &str = r#"<div id="written"></div>"#;
+    let publish = match std::env::args().nth(1).as_deref() {
+        None => false,
+        Some("publish") => true,
+        Some(other) => panic!("`{other}` is not `publish`"),
+    };
 
-    let path = std::env::args()
-        .nth(1)
-        .expect("the path of the built `index.html`");
-    let html = std::fs::read_to_string(&path)?;
-    assert!(
-        html.contains(EMPTY),
-        "{path} has no empty place for the page"
-    );
-
-    let mut page = dioxus::prelude::VirtualDom::new(Page);
-    page.rebuild_in_place();
-    let page = dioxus::ssr::render(&page);
-
-    std::fs::write(
-        path,
-        html.replace(EMPTY, &format!(r#"<div id="written">{page}</div>"#)),
-    )
+    let site = site::Site::build()?;
+    println!("Built {}", site.folder.display());
+    if publish {
+        site.publish();
+        println!("Published to gh-pages");
+    }
+    Ok(())
 }
