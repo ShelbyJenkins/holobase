@@ -26,6 +26,9 @@ pub fn Opening() -> Element {
                     a { href: "#which", "no\u{a0}SQL" }
                     "."
                 }
+                p {
+                    "I built this after wiring up redb for the third time in a personal project. Each time it was the same choice: add SQLite as a dependency, or figure out cross-platform file persistence myself."
+                }
             }
             div { class: "facts",
                 div {
@@ -65,7 +68,7 @@ pub fn Opening() -> Element {
                 div { class: "stack closer",
                     h2 { class: "small-heading", "What holobase does differently" }
                     p {
-                        "redb looks after the file. rkyv lays out the bytes so that they can be read in place. On top of that:"
+                        "redb is essentially a BTreeMap persisted to a file. rkyv lets you read one field of a Rust type without decoding the rest. On top of that:"
                     }
                 }
                 div { class: "features",

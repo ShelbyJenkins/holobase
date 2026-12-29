@@ -2,6 +2,8 @@
 
 Holobase is a typed database layer over [redb](https://www.redb.org). Records and keys are ordinary Rust structs and enums. Tables, indexes, and the database are declared with macros and checked when compiling.
 
+I built this after wiring up redb for the third time in a personal project. Each time it was the same choice: add SQLite as a dependency, or figure out cross-platform file persistence myself. It's for local apps that don't need SQL or a full database.
+
 [Website](https://shelbyjenkins.github.io/holobase/) | [Documentation](https://docs.rs/holobase) | [crates.io](https://crates.io/crates/holobase)
 
 ```sh

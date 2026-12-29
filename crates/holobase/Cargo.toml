@@ -1,6 +1,6 @@
 [package]
 categories=["database-implementations"]
-description="A typed database layer over redb."
+description="A typed, embedded key-value store for local apps, in pure Rust. Built on redb and rkyv."
 edition="2024"
 homepage.workspace=true
 keywords=["database", "embedded-database", "key-value", "redb", "rkyv"]

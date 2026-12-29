@@ -5,6 +5,7 @@
 <div style="display: flex; flex-direction: column; gap: clamp(14px, 1.8cqi, 22px)">
 <h1 style="$H1">A typed database for Rust, in one file.</h1>
 <p style="margin: 0; font-size: clamp(20px, 2.2cqi, 28px); line-height: 1.3; font-weight: 500; text-wrap: balance">holobase keeps your Rust types under keys, in order: get one by its key, or a range of them. Underneath is <a href="https://www.redb.org" style="$A">redb</a>, a storage engine written in Rust. <a href="#server" style="$A">No&nbsp;server</a>, <a href="#which" style="$A">no&nbsp;SQL</a>.</p>
+<p style="$P; text-wrap: balance">I built this after wiring up redb for the third time in a personal project. Each time it was the same choice: add SQLite as a dependency, or figure out cross-platform file persistence myself.</p>
 </div>
 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 14px clamp(20px, 3cqi, 40px); border-top: 2px solid #15181A; padding-top: 14px">
 <div><p style="$H3">1.3 to 3 times faster</p><p style="$P; margin-top: 4px">than SQLite at a lookup, and 9 to 21&nbsp;times while another thread writes. <a href="#speed" style="$A">Slower elsewhere</a>, and <a href="#ship" style="$A">more memory if you let it</a>.</p></div>
@@ -17,7 +18,7 @@
 </div>
 </div>
 <div style="display: flex; flex-direction: column; gap: clamp(14px, 1.8cqi, 22px); border-top: 2px solid #15181A; padding-top: 14px">
-<div><h2 style="$H3">What holobase does differently</h2><p style="$P; margin-top: 6px">redb looks after the file. rkyv lays out the bytes so that they can be read in place. On top of that:</p></div>
+<div><h2 style="$H3">What holobase does differently</h2><p style="$P; margin-top: 6px">redb is essentially a BTreeMap persisted to a file. rkyv lets you read one field of a Rust type without decoding the rest. On top of that:</p></div>
 <div style="display: flex; flex-wrap: wrap; gap: 22px clamp(20px, 3cqi, 40px)">
 <div style="display: flex; flex-direction: column; gap: 6px; flex: 1 1 300px; min-width: 0">
 <p style="$P"><a href="#bytes" style="$A; font-weight: 700">Read the field, not the record.</a></p>
