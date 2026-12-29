@@ -26,9 +26,12 @@ database! {
 })?;";
 
     rsx! {
-        section { id: "versions", class: "part",
-            div { class: "halves",
-                h2 { "Old and new in one file." }
+        section { id: "versions", class: "part continued",
+            div { class: "halves ruled",
+                hgroup {
+                    h3 { "A new version" }
+                    p { "Old and new in one file." }
+                }
                 p {
                     "To change a struct, keep the old one in a module and declare the new one as version\u{a0}2. Both live in the same file, each with its own type, and an old program still finds its books. Nothing moves by itself. You write the loop."
                 }

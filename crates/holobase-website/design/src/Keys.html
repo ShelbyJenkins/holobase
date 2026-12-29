@@ -3,8 +3,11 @@
 <section id="keys" style="$ROOT">
 <div style="$IN">
 <div style="$ROW">
-<h2 style="$H2; $L">Keys are compared as stored.</h2>
-<p style="$P; $R; display: block">A key can be a struct. Every lookup, insert and range compares it with many others. holobase compares the stored bytes, field by field, and stops at the first that differs. redb does the same for its own tuples. For a struct, its derive decodes both sides first.</p>
+<div style="$L"><h2 style="$H2">Struct keys</h2><p style="$TAG">Only the fields that decide are decoded.</p></div>
+<div style="$R">
+<p style="$P">A key can be a struct. Every lookup, insert and range compares it with many others, so a comparison has to be cheap. holobase compares the stored bytes, field by field, and stops at the first that differs. Neither key is decoded into a struct, and the fields after that one are skipped. redb does the same for its own tuples. For a struct, its derive decodes both sides first.</p>
+<p style="$Q">Records are decoded as needed, too. <a href="#bytes" style="$A; color: #555D5B">Reading one</a> decodes only the fields you ask for. And an indexed field is the key of its index, so it is compared like any other key.</p>
+</div>
 </div>
 <div style="$ROW">
 <div style="$L; display: flex; flex-direction: column; gap: 10px">
@@ -18,7 +21,7 @@ pub struct Shelf {
 <div style="$L; display: flex; flex-direction: column; gap: 10px">
 <pre style="$PRE"><span style="background: #C22F1C; color: #FFFFFF; padding: 2px 5px">1813</span> <span style="color: #555D5B">Pride and Prejudice</span>
 <span style="background: #C22F1C; color: #FFFFFF; padding: 2px 5px">1815</span> <span style="color: #555D5B">Emma</span></pre>
-<p style="$CAP">Red decides: 1813 comes first. Nobody looked at the titles.</p>
+<p style="$CAP">Only the marked part is compared. The years differ, so 1813 comes first, and nobody looks at the titles.</p>
 <pre style="$PRE; margin-top: 12px"><span style="background: #C22F1C; color: #FFFFFF; padding: 2px 5px">1847</span> <span style="background: #C22F1C; color: #FFFFFF; padding: 2px 1px">A</span><span style="color: #555D5B">gnes Grey</span>
 <span style="background: #C22F1C; color: #FFFFFF; padding: 2px 5px">1847</span> <span style="background: #C22F1C; color: #FFFFFF; padding: 2px 1px">J</span><span style="color: #555D5B">ane Eyre</span></pre>
 <p style="$CAP">Same year, so the titles decide. The first letter is enough.</p>

@@ -11,9 +11,19 @@ pub struct Shelf {
     rsx! {
         section { id: "keys", class: "part",
             div { class: "halves",
-                h2 { "Keys are compared as stored." }
-                p {
-                    "A key can be a struct. Every lookup, insert and range compares it with many others. holobase compares the stored bytes, field by field, and stops at the first that differs. redb does the same for its own tuples. For a struct, its derive decodes both sides first."
+                hgroup {
+                    h2 { "Struct keys" }
+                    p { "Only the fields that decide are decoded." }
+                }
+                div { class: "stack",
+                    p {
+                        "A key can be a struct. Every lookup, insert and range compares it with many others, so a comparison has to be cheap. holobase compares the stored bytes, field by field, and stops at the first that differs. Neither key is decoded into a struct, and the fields after that one are skipped. redb does the same for its own tuples. For a struct, its derive decodes both sides first."
+                    }
+                    p { class: "quiet",
+                        "Records are decoded as needed, too. "
+                        a { href: "#bytes", "Reading one" }
+                        " decodes only the fields you ask for. And an indexed field is the key of its index, so it is compared like any other key."
+                    }
                 }
             }
             div { class: "halves",
@@ -31,7 +41,7 @@ pub struct Shelf {
                         " Emma"
                     }
                     p { class: "caption",
-                        "Red decides: 1813 comes first. Nobody looked at the titles."
+                        "Only the marked part is compared. The years differ, so 1813 comes first, and nobody looks at the titles."
                     }
                     pre { class: "quiet-code second",
                         mark { "1847" }

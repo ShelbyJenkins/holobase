@@ -42,11 +42,12 @@
 </div>
 </div>
 <div style="$ROW; gap: 8px clamp(20px, 6cqi, 76px); border-top: 2px solid #15181A; padding-top: 14px">
-<h3 style="$H3; $L">What the desk does not mention</h3>
+<h3 style="$H3; $L">Limits</h3>
 <ul style="margin: 0; padding: 0; list-style: none; $R; gap: 10px">
 <li>One write at a time, the next one waits. A write inside a write waits for itself, forever.</li>
 <li>Nothing is async. A commit waits for the disk.</li>
 <li>A new index: <code style="$CODE">Library::reconcile(path)?</code> adds it and fills it.</li>
+<li>A file that has lost many records: <code style="$CODE">Library::compact(path)?</code> shrinks it. It needs the file for itself.</li>
 <li>Reading damaged bytes can panic, or give you a wrong value. <code style="$CODE">Library::check_integrity(path)?</code> reads the whole file and finds damage. Call it before you open the library: it needs the file for itself, and a later write can hide the damage.</li>
 </ul>
 </div>

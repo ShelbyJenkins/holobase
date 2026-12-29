@@ -1,10 +1,10 @@
-{"title": "The struct"}
+{"title": "Schema check"}
 ===
 <section id="struct" style="$ROOT">
 <div style="$IN">
 <div style="$ROW">
-<h2 style="$H2; $L">The file remembers the struct.</h2>
-<p style="$P; $R; display: block">Your program changes. The file does not. holobase tells redb every field, and redb refuses what does not fit. Edit the struct, then open the old file:</p>
+<div style="$L"><h2 style="$H2">Schema versioning</h2><p style="$TAG">A schema change is caught when the file opens.</p></div>
+<p style="$P; $R; display: block">Your structs are the schema, and the file stores it: every field, its type and its place. When the program changes and the file does not, the two no longer fit. holobase tells redb every field, and redb refuses the file before a record is read. To change a struct on purpose, give the table a <a href="#versions" style="$A">new version</a>. Edit the struct, then open the old file:</p>
 </div>
 <div style="$ROW">
 <div style="$L; display: flex; flex-direction: column; gap: 14px">

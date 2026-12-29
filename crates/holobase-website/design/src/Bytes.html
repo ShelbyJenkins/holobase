@@ -3,11 +3,47 @@
 <section id="bytes" style="$ROOT">
 <div style="$IN">
 <div style="$ROW">
-<h2 style="$H2; $L">Only the bytes you ask for.</h2>
+<div style="$L"><h2 style="$H2">Read the field, not the record.</h2><p style="$TAG">Only the bytes you ask for.</p></div>
 <p style="$P; $R; display: block">SQL could always fetch one column. A struct stored with serde comes back whole. holobase fetches one field, and a whole Book only if you ask for one.</p>
 </div>
-<div style="$ROW">
-<div style="$L">
+<div style="$GRID; grid-template-rows: auto 1fr">
+<div style="$FIRST; display: flex; flex-direction: column; gap: 16px">
+<div><h3 style="$H3">What year is Pride and Prejudice?</h3><p style="$P; margin-top: 6px">The blanket is the record: 58&nbsp;bytes, one square each. The red squares get decoded.</p></div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(5, auto); column-gap: clamp(10px, 2.4cqi, 30px)">
+<div style="display: grid; grid-row: span 5; grid-template-rows: subgrid; row-gap: 12px">
+<h4 style="margin: 0; font-size: 20px; line-height: 26px; font-weight: 700">serde + bincode</h4>
+<div style="container-type: inline-size; background: #FFFFFF; padding: 10px clamp(6px, 1cqi, 12px)">
+<code style="$CODE; font-size: min(15px, 8.6cqi); display: block; white-space: pre-wrap">deserialize::&lt;Book&gt;<wbr>(bytes)?.year</code>
+<code style="$CODE; font-size: min(15px, 8.6cqi); display: block; font-weight: 500; margin-top: 8px">1813</code>
+</div>
+<p style="$CAP; font-size: clamp(17px, 1.6cqi, 20px); line-height: 1.3; text-wrap: balance">58 bytes decoded.</p>
+<div><dc-import name="SceneAwake"></dc-import></div>
+<p style="$P; text-wrap: balance">You wanted a year and got a book.</p>
+</div>
+<div style="display: grid; grid-row: span 5; grid-template-rows: subgrid; row-gap: 12px">
+<h4 style="margin: 0; font-size: 20px; line-height: 26px; font-weight: 700">holobase</h4>
+<div style="container-type: inline-size; background: #FFFFFF; padding: 10px clamp(6px, 1cqi, 12px); display: flex; flex-direction: column; justify-content: space-between">
+<code style="$CODE; font-size: min(15px, 8.6cqi); display: block; white-space: pre-wrap">book.view().year()</code>
+<code style="$CODE; font-size: min(15px, 8.6cqi); display: block; font-weight: 500; margin-top: 8px">1813</code>
+</div>
+<p style="$CAP; font-size: clamp(17px, 1.6cqi, 20px); line-height: 1.3; text-wrap: balance">2 bytes decoded.</p>
+<div><dc-import name="SceneAsleep"></dc-import></div>
+<p style="$P; text-wrap: balance">The book sleeps on.</p>
+</div>
+</div>
+</div>
+<div style="$LAST; $BIG">
+<h3 style="$H3">Ask for another field</h3>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<sc-for list="{{ asks }}" as="ask" hint-placeholder-count="5">
+<button type="button" onClick="{{ ask.pick }}" aria-pressed="{{ ask.on }}" style="appearance: none; border: 2px solid #15181A; border-radius: 0; min-height: 48px; padding: 9px 12px; font-family: 'DM Mono', Consolas, monospace; font-size: 16px; line-height: 22px; cursor: pointer; background: {{ ask.back }}; color: {{ ask.ink }}">{{ ask.name }}</button>
+</sc-for>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px; min-height: 118px" aria-live="{{ live }}">
+<code style="$CODE; display: block">{{ call }}</code>
+<p style="margin: 0; font-family: 'DM Mono', Consolas, monospace; font-size: clamp(22px, 2.4cqi, 30px); line-height: 1.25">{{ answer }}</p>
+<p style="$CAP">{{ line }}</p>
+</div>
 <div role="img" aria-label="{{ label }}">
 <dc-import name="ScenePillow"></dc-import>
 <div style="display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); background: #FFFFFF; border: 2px solid #15181A">
@@ -16,42 +52,40 @@
 </sc-for>
 </div>
 </div>
+<p style="$Q">The bytes are laid out by <a href="https://rkyv.org" style="$A; color: #555D5B">rkyv</a>, a Rust library for zero-copy deserialization: what is stored can be read where it lies, without being decoded first.</p>
 </div>
-<div style="$R">
-<div style="display: flex; flex-wrap: wrap; gap: 8px">
-<sc-for list="{{ asks }}" as="ask" hint-placeholder-count="5">
-<button type="button" onClick="{{ ask.pick }}" aria-pressed="{{ ask.on }}" style="appearance: none; border: 2px solid #15181A; border-radius: 0; min-height: 48px; padding: 9px 12px; font-family: 'DM Mono', Consolas, monospace; font-size: 16px; line-height: 22px; cursor: pointer; background: {{ ask.back }}; color: {{ ask.ink }}">{{ ask.name }}</button>
-</sc-for>
-</div>
-<div style="display: flex; flex-direction: column; gap: 6px; min-height: 118px" aria-live="polite">
-<code style="$CODE; display: block">{{ call }}</code>
-<p style="margin: 0; font-family: 'DM Mono', Consolas, monospace; font-size: clamp(22px, 2.4cqi, 30px); line-height: 1.25">{{ answer }}</p>
-<p style="$CAP">{{ line }}</p>
-</div>
-<div style="display: flex; flex-direction: column; gap: 6px; margin-top: 12px">
+<div style="$FIRST; display: flex; flex-direction: column; gap: 6px">
 <h3 style="$H3">Is this just rkyv?</h3>
-<p style="$P">Half of it. rkyv lays the bytes out so that they can be read in place, and it does the checking. Its usual safe call, <code style="$CODE">access</code>, checks the whole record first, here 48 of the 58&nbsp;bytes. It can also check one field, if you work out where that field is. holobase works it out.</p>
-</div>
+<p style="$P">Half of it. rkyv lays the bytes out, and it does the checking. Its usual safe call, <code style="$CODE">access</code>, checks the whole record first, here 48 of the 58&nbsp;bytes. It can also check one field, if you work out where that field is. holobase works it out.</p>
 </div>
 </div>
 </div>
 </section>
 ===
 class Component extends DCLogic {
-  state = { on: 'year()' };
-  renderVals() {
-    const bytes = '507269646520616e64205072656a75646963653937383031343134333935313893000000e0ffffff8d000000ebffffff07000000000000001507'.match(/../g);
-    const asks = [
+  state = { on: 0, turns: true };
+  // Until somebody picks a field, the fields take turns, so that the buttons are seen to do something.
+  componentDidMount() {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return this.setState({ turns: false });
+    this.timer = setInterval(() => this.setState((state) => ({ on: (state.on + 1) % this.fields().length })), 3500);
+  }
+  componentWillUnmount() { clearInterval(this.timer); }
+  fields() {
+    return [
       { name: 'year()', answer: '1813', line: '2 bytes: 0715 in hex, low byte first.', lit: [[56, 57]] },
       { name: 'author()', answer: 'AuthorId(7)', line: '8 bytes, for a 7. There is room for more authors.', lit: [[48, 55]] },
       { name: 'isbn()', answer: '"9780141439518"', line: '21 bytes: 13 of isbn, and 8 that say where it is.', lit: [[19, 31], [40, 47]] },
       { name: 'title()', answer: '"Pride and Prejudice"', line: '27 bytes: 19 of title, and 8 that say where it is.', lit: [[0, 18], [32, 39]] },
       { name: 'to_owned()', answer: 'Book { .. }', line: 'All 58. Now it is awake, and there are two.', lit: [[0, 57]] },
     ];
-    const now = asks.find((a) => a.name === this.state.on);
+  }
+  renderVals() {
+    const bytes = '507269646520616e64205072656a75646963653937383031343134333935313893000000e0ffffff8d000000ebffffff07000000000000001507'.match(/../g);
+    const asks = this.fields(), now = asks[this.state.on];
     return {
       call: now.name === 'to_owned()' ? 'book.to_owned()' : 'book.view().' + now.name, answer: now.answer, line: now.line, label: 'The 58 stored bytes. ' + now.name + ' decodes ' + now.line,
-      asks: asks.map((a) => ({ name: a.name, on: a === now ? 'true' : 'false', back: a === now ? '#15181A' : 'transparent', ink: a === now ? '#FFFFFF' : '#15181A', pick: () => this.setState({ on: a.name }) })),
+      live: this.state.turns ? 'off' : 'polite',
+      asks: asks.map((a, i) => ({ name: a.name, on: a === now ? 'true' : 'false', back: a === now ? '#15181A' : 'transparent', ink: a === now ? '#FFFFFF' : '#15181A', pick: () => { clearInterval(this.timer); this.setState({ on: i, turns: false }); } })),
       cells: bytes.map((hex, i) => {
         const lit = now.lit.some(([from, to]) => i >= from && i <= to);
         return { hex, letter: i < 32 ? String.fromCharCode(parseInt(hex, 16)).replace(' ', '\u00a0') : '\u00a0', back: lit ? '#C22F1C' : 'transparent', ink: lit ? '#FFFFFF' : '#555D5B' };

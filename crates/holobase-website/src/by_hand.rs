@@ -27,9 +27,12 @@ pub fn ByHand() -> Element {
     rsx! {
         section { id: "index", class: "part",
             div { class: "halves",
-                h2 { "Why not just redb?" }
+                hgroup {
+                    h2 { "Secondary indexes" }
+                    p { "Easier for a human to write, harder for an AI to get wrong." }
+                }
                 p {
-                    "redb does the hard part: one file, transactions, crash recovery, and reads that see the file as it was when they began. But it has no indexes. You keep one more table for each, by hand."
+                    "Why not just redb? It does the hard part: one file, transactions, crash recovery, and reads that see the file as it was when they began. But it has no indexes. You keep one more table for each, by hand."
                 }
             }
             div { class: "halves",

@@ -16,8 +16,9 @@
 mod benchmark;
 mod by_hand;
 mod bytes;
+mod case;
+mod copy;
 mod declaration;
-mod desk;
 mod guide;
 mod keys;
 mod opening;

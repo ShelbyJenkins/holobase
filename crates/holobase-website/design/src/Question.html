@@ -1,9 +1,9 @@
-{"title": "Questions"}
+{"title": "Compile-time safety"}
 ===
 <section id="question" style="$ROOT">
 <div style="$IN">
 <div style="$GRID; grid-template-rows: auto auto 1fr">
-<h2 style="$H2; $ALL">Some questions do not compile.</h2>
+<div style="$ALL"><h2 style="$H2">Compile-time safety</h2><p style="$TAG">Some questions do not compile.</p></div>
 <p style="$P; $LAST; display: block">A query is a Rust call. The compiler reads it before the database does.</p>
 <pre style="$PRE; $FIRST; $BIG">#[holobase(newtype)]
 pub struct AuthorId(pub u64);

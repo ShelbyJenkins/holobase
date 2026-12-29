@@ -1,113 +1,114 @@
-use crate::scene::*;
+use crate::copy::*;
 use dioxus::prelude::*;
 
 #[component]
 pub fn Opening() -> Element {
+    let mut button = use_signal(|| "Copy");
+    let copy = move |_| async move {
+        button.set(match Copied::text_of("#install").await {
+            Copied::Copied => "Copied",
+            Copied::Selected => "Selected",
+        });
+        _ = document::eval("await new Promise((wait) => setTimeout(wait, 2500));").await;
+        button.set("Copy");
+    };
+
     rsx! {
-        section { class: "part first-part",
-            div { class: "grid",
-                div { class: "all stack headline",
-                    h1 { "Read the field, not the record." }
-                    p { class: "lead",
-                        "holobase is a database for Rust structs. One file, "
-                        a { href: "#server", "no\u{a0}server" }
-                        ", "
-                        a { href: "#which", "no\u{a0}SQL" }
+        section { id: "top", class: "part first-part",
+            div { class: "stack headline",
+                h1 { "A typed database for Rust, in one file." }
+                p { class: "lead",
+                    "holobase keeps your Rust types under keys, in order: get one by its key, or a range of them. Underneath is "
+                    a { href: "https://www.redb.org", "redb" }
+                    ", a storage engine written in Rust. "
+                    a { href: "#server", "No\u{a0}server" }
+                    ", "
+                    a { href: "#which", "no\u{a0}SQL" }
+                    "."
+                }
+            }
+            div { class: "facts",
+                div {
+                    p { class: "small-heading", "1.3 to 3 times faster" }
+                    p {
+                        "than SQLite at a lookup, and 9 to 21\u{a0}times while another thread writes. "
+                        a { href: "#speed", "Slower elsewhere" }
+                        ", and "
+                        a { href: "#ship", "more memory if you let it" }
                         "."
                     }
                 }
-                div { class: "all facts",
-                    div {
-                        p { class: "small-heading", "1.4 to 3 times faster" }
-                        p {
-                            "than SQLite at a lookup, and 20\u{a0}times while another thread writes. "
-                            a { href: "#inspection", "Slower elsewhere." }
-                        }
-                    }
-                    div {
-                        p { class: "small-heading", "No C dependency" }
-                        p {
-                            "Cargo builds all of it. "
-                            a { href: "#ship", "More memory, if you let it." }
-                        }
-                    }
-                    div {
-                        p { class: "small-heading",
-                            code { "cargo add holobase" }
-                        }
-                        p { "From crates.io. Rust 1.92 or newer." }
+                div {
+                    p { class: "small-heading", "Pure Rust" }
+                    p {
+                        "Cargo builds all of it. "
+                        a { href: "#ship", "No C compiler to set up, no library to bundle." }
                     }
                 }
-                div { class: "left tall stack",
+                div {
+                    p { class: "small-heading",
+                        code { id: "install", "cargo add holobase" }
+                    }
+                    p { "From crates.io. Rust 1.92 or newer." }
+                    div { class: "actions",
+                        button {
+                            r#type: "button",
+                            aria_live: "polite",
+                            onclick: copy,
+                            "{button}"
+                        }
+                        a { href: "#start", "Getting started" }
+                    }
+                }
+            }
+            div { class: "stack headline ruled",
+                div { class: "stack closer",
+                    h2 { class: "small-heading", "What holobase does differently" }
+                    p {
+                        "redb looks after the file. rkyv lays out the bytes so that they can be read in place. On top of that:"
+                    }
+                }
+                div { class: "features",
                     div { class: "stack closer",
-                        h2 { class: "small-heading", "What year is Pride and Prejudice?" }
-                        p {
-                            "The blanket is the record: 58\u{a0}bytes, one square each. Red ones get decoded."
+                        FeatureLink { href: "#bytes", "Read the field, not the record." }
+                        Example { code: "book.view().year()",
+                            "The year is 2 of the record’s 58\u{a0}bytes. Only those are decoded."
                         }
                     }
-                    div { class: "compared",
-                        div {
-                            h4 { "serde + bincode" }
-                            div { class: "listing",
-                                code {
-                                    "deserialize::<Book>"
-                                    wbr {}
-                                    "(bytes)?.year"
+                    div { class: "stack closer",
+                        FeatureLink { href: "#keys", "Struct keys" }
+                        Example { code: "{{ year: 1813, .. }} < {{ year: 1815, .. }}",
+                            "A comparison decodes only what it needs. If the year decides, the title is skipped."
+                        }
+                    }
+                    div { class: "stack closer",
+                        FeatureLink { href: "#index", "Secondary indexes" }
+                        Example { code: "indexes(unique isbn, many author)",
+                            "An index is one line. Every write keeps both up to date. With redb, that is your job."
+                        }
+                    }
+                    div { class: "stack closer",
+                        FeatureLink { href: "#question", "Compile-time safety" }
+                        Example { code: r#"read.books.isbn().get("9780141439518")?"#,
+                            "An index is a function: no index, no function. The wrong type of id does not compile."
+                        }
+                    }
+                    div { class: "stack closer double",
+                        FeatureLink { href: "#struct", "Schema versioning" }
+                        div { class: "examples",
+                            div { class: "stack closer",
+                                Example { code: "pub year: u32, // was u16",
+                                    "The file stores your schema. Change a struct’s fields, and the old file is refused instead of read wrong."
                                 }
-                                code { class: "answer", "1813" }
                             }
-                            p { class: "caption", "58 bytes decoded." }
-                            Picture { scene: Scene::Awake }
-                            p { "You wanted a year and got a book." }
-                        }
-                        div {
-                            h4 { "holobase" }
-                            div { class: "listing",
-                                code { "book.view().year()" }
-                                code { class: "answer", "1813" }
+                            div { class: "stack closer",
+                                Example { code: "old: old::Books<1>, books: Books<2>",
+                                    "To change one on purpose, add a "
+                                    a { href: "#versions", "new version" }
+                                    ". Old and new share the file. You copy, the compiler checks."
+                                }
                             }
-                            p { class: "caption", "2 bytes decoded." }
-                            Picture { scene: Scene::Asleep }
-                            p { "The book sleeps on." }
                         }
-                    }
-                }
-                div { class: "right stack differences",
-                    div { class: "stack closer",
-                        h2 { class: "small-heading", "What holobase does differently" }
-                        p {
-                            "redb looks after the file. rkyv lays out the bytes so that they can be read in place. On top of that:"
-                        }
-                    }
-                    Difference {
-                        href: "#keys",
-                        title: "Keys are compared as stored.",
-                        code: "{{ year: 1813, .. }} < {{ year: 1815, .. }}",
-                        "The year decides. The title is never decoded."
-                    }
-                    Difference {
-                        href: "#index",
-                        title: "An index is one line.",
-                        code: "indexes(unique isbn, many author)",
-                        "Every write keeps both up to date. With redb, that is your job."
-                    }
-                    Difference {
-                        href: "#question",
-                        title: "An index is a function.",
-                        code: r#"read.books.isbn().get("9780141439518")?"#,
-                        "No index, no function. The wrong type of id does not compile."
-                    }
-                    Difference {
-                        href: "#struct",
-                        title: "The file knows the struct.",
-                        code: "pub year: u32, // was u16",
-                        "holobase tells redb every field, and redb refuses the old file."
-                    }
-                    Difference {
-                        href: "#versions",
-                        title: "Old and new in one file.",
-                        code: "old: old::Books<1>, books: Books<2>",
-                        "Each version has its own struct. You copy, the compiler checks."
                     }
                 }
             }
@@ -116,16 +117,22 @@ pub fn Opening() -> Element {
 }
 
 #[component]
-fn Difference(href: &'static str, title: &'static str, code: String, children: Element) -> Element {
+fn FeatureLink(href: &'static str, children: Element) -> Element {
     rsx! {
-        div { class: "stack closer",
-            p {
-                a { href, "{title}" }
+        p {
+            a { href,
+                strong { {children} }
             }
-            div { class: "listing",
-                code { "{code}" }
-            }
-            p { {children} }
         }
+    }
+}
+
+#[component]
+fn Example(code: String, children: Element) -> Element {
+    rsx! {
+        div { class: "listing",
+            code { "{code}" }
+        }
+        p { {children} }
     }
 }

@@ -2,26 +2,12 @@ use dioxus::prelude::*;
 
 #[component]
 pub fn Ship() -> Element {
-    // Measured on 2026-12-26 at `f143120`: megabytes with holobase and with SQLite.
-    const MEMORY: [(&str, f64, f64); 4] = [
-        ("10,000 records read", 1.26, 0.97),
-        ("100,000 records read", 11.12, 2.43),
-        ("1,000,000 records read", 110.01, 2.43),
-        ("The same, with a cache of 2\u{a0}MB each", 2.69, 2.43),
-    ];
-    const FIXED: [[&str; 3]; 4] = [
-        ["Added to the binary", "1.8 MB", "1.8 MB"],
-        ["Memory, just opened", "0.1 MB", "0.2 MB"],
-        ["Crates in the binary", "20", "9"],
-        ["Crates only for building", "21", "5"],
-    ];
-
     rsx! {
         section { id: "ship", class: "part",
             div { class: "halves",
-                h2 { "No C. More\u{a0}memory, if you let it." }
+                h2 { "Build, size and\u{a0}memory" }
                 p {
-                    "holobase is one line in Cargo.toml, and Cargo builds all of it. SQLite is C. Most Rust programs compile it in, and then the build needs a C compiler, too, one for every system."
+                    "holobase is one line in Cargo.toml, and Cargo builds all of it. SQLite is C. Your build either compiles it, and needs a C compiler for every system, or takes a ready-made library, and has to bundle it where the system has none."
                 }
             }
             div { class: "halves",
@@ -40,7 +26,7 @@ pub fn Ship() -> Element {
                         }
                     }
                     div { class: "stack closer",
-                        h4 { "SQLite" }
+                        h4 { "SQLite, compiled in" }
                         div { class: "tried",
                             code { "rusqlite = {{ version = \"0.44\", features = [\"bundled\"] }}" }
                             code { class: "failed",
@@ -51,40 +37,61 @@ pub fn Ship() -> Element {
                 }
                 div { class: "stack snug",
                     h3 { "The memory" }
-                    for (title, holobase, sqlite) in MEMORY {
-                        div { class: "bars",
-                            h4 { "{title}" }
-                            span { "holobase" }
-                            Bar { class: "ours", megabytes: holobase, longest: MEMORY[2].1 }
-                            span { "SQLite" }
-                            Bar { megabytes: sqlite, longest: MEMORY[2].1 }
-                        }
-                    }
-                    p { class: "caption",
-                        "holobase keeps what it has read, up to 1\u{a0}GB, unless you "
+                    p {
+                        "What a database keeps in memory, it does not read from the file again. How much it keeps is a setting. holobase keeps up to 1\u{a0}GB, unless you "
                         a { href: "#guide", "say less" }
-                        ". Then it goes back to the file more often. SQLite keeps 2\u{a0}MB per connection, unless you say more."
+                        ". SQLite keeps 2\u{a0}MB per connection, unless you say more, and leaves the rest to the system."
+                    }
+                    // Measured on 2026-12-26 at `f143120`, as the fixed sizes below.
+                    Figures {
+                        label: "Memory after reading a million records",
+                        heading: "After 1,000,000 records read",
+                        rows: &[
+                            ["As they come: 1\u{a0}GB and 2\u{a0}MB", "110 MB", "2.4 MB"],
+                            ["With 2\u{a0}MB each", "2.7 MB", "2.4 MB"],
+                        ],
+                    }
+                    p { class: "quiet",
+                        "The speeds in the benchmark were measured with 1\u{a0}GB for both."
                     }
                 }
             }
             div { class: "halves",
-                table { class: "fixed", aria_label: "What does not grow with the records",
-                    thead {
-                        tr {
-                            th { scope: "col", "Fixed" }
-                            th { scope: "col", "holobase" }
-                            th { scope: "col", "SQLite" }
-                        }
+                div { class: "stack snug",
+                    h3 { "The file" }
+                    // Measured on 2026-12-27 and 28 by `holobase-bench`.
+                    Figures {
+                        label: "The stored file",
+                        heading: "100,000 records stored",
+                        rows: &[
+                            ["The file", "71\u{a0}MB", "32\u{a0}MB"],
+                            ["For each record", "713 B", "324 B"],
+                            ["Then compacted", "41\u{a0}MB", "23\u{a0}MB"],
+                        ],
                     }
-                    tbody {
-                        for [what, holobase, sqlite] in FIXED {
-                            tr {
-                                th { scope: "row", "{what}" }
-                                td { "{holobase}" }
-                                td { "{sqlite}" }
-                            }
-                        }
+                }
+                div { class: "stack close",
+                    p { class: "quiet",
+                        "From the "
+                        a { href: "#benchmark", "benchmark" }
+                        ": records of about 170 bytes of data with three indexes, after half of them were replaced."
                     }
+                    p { class: "quiet",
+                        code { "App::compact(path)" }
+                        " shrinks a closed file, and writing grows it again. So it is for a file that is shipped, mostly read, or has lost many records. SQLite’s was shrunk with VACUUM."
+                    }
+                }
+            }
+            div { class: "halves",
+                Figures {
+                    label: "What does not grow with the records",
+                    heading: "Fixed",
+                    rows: &[
+                        ["Added to the binary", "1.8 MB", "1.8 MB"],
+                        ["Memory, just opened", "0.1 MB", "0.2 MB"],
+                        ["Crates in the binary", "20", "9"],
+                        ["Crates only for building", "21", "5"],
+                    ],
                 }
                 div { class: "stack close",
                     p { class: "quiet",
@@ -103,15 +110,31 @@ pub fn Ship() -> Element {
     }
 }
 
+/// What it is, for holobase and for SQLite.
 #[component]
-fn Bar(#[props(default)] class: &'static str, megabytes: f64, longest: f64) -> Element {
-    let share = megabytes / longest;
-    let decimals = if megabytes < 10.0 { 1 } else { 0 };
-
+fn Figures(
+    label: &'static str,
+    heading: &'static str,
+    rows: &'static [[&'static str; 3]],
+) -> Element {
     rsx! {
-        span { class: "bar {class}",
-            span { aria_hidden: "true", style: "--share: {share:.3}" }
-            "{megabytes:.decimals$} MB"
+        table { aria_label: label,
+            thead {
+                tr {
+                    th { scope: "col", "{heading}" }
+                    th { scope: "col", "holobase" }
+                    th { scope: "col", "SQLite" }
+                }
+            }
+            tbody {
+                for [what, holobase, sqlite] in rows {
+                    tr {
+                        th { scope: "row", "{what}" }
+                        td { "{holobase}" }
+                        td { "{sqlite}" }
+                    }
+                }
+            }
         }
     }
 }

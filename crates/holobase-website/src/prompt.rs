@@ -1,10 +1,11 @@
+use crate::copy::*;
 use dioxus::prelude::*;
 
 #[component]
 pub fn Prompt() -> Element {
-    const PROMPT: &str = r#"Add holobase, a typed database layer on top of redb, to this Rust project.
+    const PROMPT: &str = r#"Add holobase, a typed database layer over redb, to this Rust project.
 
-1. Find out what the project stores and how. If it already has a database, stop and ask me.
+1. Find out what the project stores and how. If it already has a database, or saves its own data with rkyv, stop and ask me.
 2. Show me the structs, keys and indexes you plan. Wait for my yes.
 3. Run `cargo add holobase`. It needs Rust 1.92 or newer.
 4. Declare everything like this:
@@ -60,25 +61,11 @@ if let Some((id, book)) = found {
 8. There is no SQL, no join, no async and no automatic migration. Do not invent them.
 9. Finish with a test: in one write, insert two records with the same unique value. The write must fail, and neither record may be in the file."#;
 
-    // Says whether the prompt is in the clipboard. If the browser does not allow that, the
-    // prompt is selected, and the visitor can copy it.
-    const COPY: &str = r##"
-    const prompt = document.querySelector("#start pre");
-    try {
-        await navigator.clipboard.writeText(prompt.innerText);
-        return true;
-    } catch {
-        getSelection().selectAllChildren(prompt);
-        return document.execCommand("copy");
-    }
-"##;
-
     let mut button = use_signal(|| "Copy the prompt");
     let copy = move |_| async move {
-        let copied = document::eval(COPY).join::<bool>().await;
-        button.set(match copied {
-            Ok(true) => "Copied. Do not go far, it will ask.",
-            Ok(false) | Err(_) => "Selected. Now copy it.",
+        button.set(match Copied::text_of("#start pre").await {
+            Copied::Copied => "Copied. Do not go far, it will ask.",
+            Copied::Selected => "Selected. Now copy it.",
         });
     };
 

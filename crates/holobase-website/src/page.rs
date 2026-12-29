@@ -1,11 +1,12 @@
 use crate::{
-    benchmark::Benchmark, by_hand::ByHand, bytes::Bytes, declaration::Declaration, desk::Desk,
-    guide::Guide, keys::Keys, opening::Opening, prompt::Prompt, question::Question, scene::*,
-    server::Server, ship::Ship, versions::Versions, which::Which,
+    benchmark::Benchmark, by_hand::ByHand, bytes::Bytes, declaration::Declaration, guide::Guide,
+    keys::Keys, opening::Opening, prompt::Prompt, question::Question, server::Server, ship::Ship,
+    versions::Versions, which::Which,
 };
 use dioxus::prelude::*;
 
 const REPOSITORY: &str = "https://github.com/ShelbyJenkins/holobase";
+const CRATE: &str = "https://crates.io/crates/holobase";
 
 // In the head of `index.html`, so that the page never shows without it.
 const _: Asset = asset!(
@@ -23,6 +24,17 @@ pub fn Page() -> Element {
     const focused = stops(written).indexOf(document.activeElement);
     written.remove();
     stops(document)[focused]?.focus({ preventScroll: true });
+
+    // The fonts come later and move everything. Where a link led here, it leads here again,
+    // unless the visitor has scrolled since.
+    const target = document.getElementById(location.hash.slice(1));
+    let place = scrollY;
+    document.fonts.addEventListener("loadingdone", () => {
+        if (scrollY === place) {
+            target?.scrollIntoView();
+            place = scrollY;
+        }
+    });
 "#;
 
     use_effect(|| {
@@ -30,12 +42,21 @@ pub fn Page() -> Element {
     });
 
     rsx! {
-        header { class: "top",
-            strong { "holobase" }
-            nav { aria_label: "Page",
-                a { href: "#guide", "Guide" }
-                a { href: "#start", "Getting started" }
-                a { href: REPOSITORY, "GitHub" }
+        header {
+            div { class: "ends",
+                a { href: "#top", "holobase" }
+                nav { aria_label: "Page",
+                    a { href: "#start",
+                        span { class: "short", "Start" }
+                        span { class: "long", "Getting started" }
+                    }
+                    a { href: "#which",
+                        span { class: "short", "Compare" }
+                        span { class: "long", "Comparison" }
+                    }
+                    a { href: REPOSITORY, "GitHub" }
+                    a { href: CRATE, "crates.io" }
+                }
             }
         }
         main {
@@ -46,34 +67,31 @@ pub fn Page() -> Element {
             Question {}
             Declaration {}
             Versions {}
-            Ship {}
             Server {}
-            Desk {}
-            Benchmark {}
+            Ship {}
             Which {}
+            Benchmark {}
             Prompt {}
             Guide {}
         }
-        Night {}
-    }
-}
-
-#[component]
-fn Night() -> Element {
-    rsx! {
-        footer { class: "night",
+        footer {
             div { class: "part",
-                Picture { scene: Scene::Night }
-                p { class: "last-words",
-                    span { "9780141439518?" }
-                    " Not here."
+                div { class: "ends",
+                    strong { "holobase" }
+                    nav { aria_label: "End",
+                        a { href: "#start", "Getting started" }
+                        a { href: "#which", "Comparison" }
+                        a { href: REPOSITORY, "GitHub" }
+                        a { href: CRATE, "crates.io" }
+                    }
                 }
-                nav { aria_label: "Page, again",
-                    a { href: "#start", "Getting started" }
-                    a { href: "#guide", "Guide" }
-                    a { href: REPOSITORY, "GitHub" }
+                p { class: "quiet",
+                    "holobase stands on "
+                    a { href: "https://www.redb.org", "redb" }
+                    " and "
+                    a { href: "https://rkyv.org", "rkyv" }
+                    ". MIT or Apache 2.0."
                 }
-                p { class: "quiet", "holobase stands on redb and rkyv. MIT or Apache 2.0." }
             }
         }
     }

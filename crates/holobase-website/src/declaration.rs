@@ -8,9 +8,14 @@ pub fn Declaration() -> Element {
     rsx! {
         section { id: "struct", class: "part",
             div { class: "halves",
-                h2 { "The file remembers the struct." }
+                hgroup {
+                    h2 { "Schema versioning" }
+                    p { "A schema change is caught when the file opens." }
+                }
                 p {
-                    "Your program changes. The file does not. holobase tells redb every field, and redb refuses what does not fit. Edit the struct, then open the old file:"
+                    "Your structs are the schema, and the file stores it: every field, its type and its place. When the program changes and the file does not, the two no longer fit. holobase tells redb every field, and redb refuses the file before a record is read. To change a struct on purpose, give the table a "
+                    a { href: "#versions", "new version" }
+                    ". Edit the struct, then open the old file:"
                 }
             }
             div { class: "halves",

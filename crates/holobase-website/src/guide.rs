@@ -47,8 +47,8 @@ pub fn Guide() -> Element {
                     }
                 }
             }
-            div { class: "halves unsaid",
-                h3 { "What the desk does not mention" }
+            div { class: "halves limits",
+                h3 { "Limits" }
                 ul { class: "stack close",
                     li {
                         "One write at a time, the next one waits. A write inside a write waits for itself, forever."
@@ -58,6 +58,11 @@ pub fn Guide() -> Element {
                         "A new index: "
                         code { "Library::reconcile(path)?" }
                         " adds it and fills it."
+                    }
+                    li {
+                        "A file that has lost many records: "
+                        code { "Library::compact(path)?" }
+                        " shrinks it. It needs the file for itself."
                     }
                     li {
                         "Reading damaged bytes can panic, or give you a wrong value. "

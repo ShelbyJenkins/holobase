@@ -5,13 +5,7 @@ use dioxus::prelude::*;
 pub enum Scene {
     Awake,
     Asleep,
-    In,
-    Refused,
-    Out,
-    Asked,
     Pillow,
-    Inspected,
-    Night,
 }
 
 impl Scene {
@@ -19,13 +13,7 @@ impl Scene {
         match self {
             Self::Awake => include_str!("../scenes/awake.svg"),
             Self::Asleep => include_str!("../scenes/asleep.svg"),
-            Self::In => include_str!("../scenes/in.svg"),
-            Self::Refused => include_str!("../scenes/refused.svg"),
-            Self::Out => include_str!("../scenes/out.svg"),
-            Self::Asked => include_str!("../scenes/asked.svg"),
             Self::Pillow => include_str!("../scenes/pillow.svg"),
-            Self::Inspected => include_str!("../scenes/inspected.svg"),
-            Self::Night => include_str!("../scenes/night.svg"),
         }
     }
 }

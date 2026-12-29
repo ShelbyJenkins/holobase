@@ -18,8 +18,11 @@ pub struct Book {
 
     rsx! {
         section { id: "question", class: "part",
-            div { class: "grid",
-                h2 { class: "all", "Some questions do not compile." }
+            div { class: "grid titled",
+                hgroup { class: "all",
+                    h2 { "Compile-time safety" }
+                    p { "Some questions do not compile." }
+                }
                 p { class: "right",
                     "A query is a Rust call. The compiler reads it before the database does."
                 }

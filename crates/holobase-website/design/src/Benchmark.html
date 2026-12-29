@@ -1,60 +1,175 @@
 {"title": "The benchmark"}
 ===
-<section id="inspection" style="$ROOT">
-<div style="$IN">
+<section id="benchmark" style="$ROOT">
+<div style="$IN; padding-top: 0">
+<div style="$ROW; align-items: center; border-top: 2px solid #15181A; padding-top: clamp(20px, 2.6cqi, 32px)">
+<div style="$L; display: flex; flex-direction: column; gap: 8px">
+<h3 style="$H3">Benchmark</h3>
+<p style="$P" aria-live="polite">{{ summary }} Same records, same promise: a commit is on the disk when it returns.</p>
+</div>
+<div style="$L; display: flex; flex-direction: column; gap: 10px">
+<button type="button" onClick="{{ toggle }}" aria-expanded="{{ open }}" style="$BTN">{{ label }}</button>
+<p style="$Q">Every case with its times, against SQLite and against redb without holobase.</p>
+</div>
+</div>
+<div style="display: {{ body }}; flex-direction: column; gap: clamp(24px, 3.2cqi, 40px)">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px">
+<div role="group" aria-label="Compared with" style="display: flex; flex-wrap: wrap; gap: 8px">
+<sc-for list="{{ others }}" as="choice" hint-placeholder-count="3">
+<button type="button" onClick="{{ choice.pick }}" aria-pressed="{{ choice.on }}" style="appearance: none; border: 2px solid #15181A; border-radius: 0; min-height: 48px; padding: 9px 14px; font-family: 'Familjen Grotesk', 'Segoe UI', system-ui, sans-serif; font-size: 16px; line-height: 22px; font-weight: 500; cursor: pointer; background: {{ choice.back }}; color: {{ choice.ink }}">{{ choice.name }}</button>
+</sc-for>
+</div>
+<p style="$Q; flex: 1 1 280px">{{ about }}</p>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px">
+<div role="group" aria-label="Shown as" style="display: flex; gap: 8px">
+<sc-for list="{{ views }}" as="view" hint-placeholder-count="2">
+<button type="button" onClick="{{ view.pick }}" aria-pressed="{{ view.on }}" style="appearance: none; border: 2px solid #15181A; border-radius: 0; min-height: 48px; padding: 9px 14px; font-family: 'Familjen Grotesk', 'Segoe UI', system-ui, sans-serif; font-size: 16px; line-height: 22px; font-weight: 500; cursor: pointer; background: {{ view.back }}; color: {{ view.ink }}">{{ view.name }}</button>
+</sc-for>
+</div>
+<p style="$Q; flex: 1 1 280px" aria-live="polite">{{ hint }}</p>
+</div>
+<div style="$ROW; display: {{ chart }}">
+<div role="group" aria-label="Get, list, scan and threads" style="$L">
+<div aria-hidden="true" style="border-bottom: 2px solid #15181A; padding-bottom: 4px">
+<div style="display: flex; justify-content: space-between; gap: 12px; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700"><span>← holobase is worse</span><span>holobase is better →</span></div>
+<div style="$MONO; position: relative; height: 16px; margin-top: 4px; font-size: 12px; line-height: 16px; color: #555D5B"><span style="position: absolute; left: 18.8%; transform: translateX(-50%)">10×</span><span style="position: absolute; left: 40.6%; transform: translateX(-50%)">2×</span><span style="position: absolute; left: 50%; transform: translateX(-50%)">1×</span><span style="position: absolute; left: 59.4%; transform: translateX(-50%)">2×</span><span style="position: absolute; left: 81.2%; transform: translateX(-50%)">10×</span></div>
+</div>
+<sc-for list="{{ reads }}" as="row" hint-placeholder-count="10">
+<button type="button" onClick="{{ row.pick }}" aria-expanded="{{ row.on }}" style="appearance: none; display: block; width: 100%; box-sizing: border-box; border: 0; border-bottom: 1px solid #C3CBC7; border-radius: 0; background: transparent; color: #15181A; font: inherit; text-align: left; padding: 7px 0 9px; cursor: pointer">
+<span style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 12px"><span style="flex: 1 1 11em; font-size: 15px; line-height: 20px">{{ row.name }}</span><span style="font-size: 14px; line-height: 20px; font-weight: 500; white-space: nowrap">{{ row.result }}</span></span>
+<span style="$TRACK"><span style="position: absolute; top: 3px; height: 10px; min-width: 2px; background: #15181A; left: {{ row.left }}; width: {{ row.width }}"></span></span>
+<span style="$MONO; display: {{ row.more }}; margin-top: 5px; font-size: 13px; line-height: 19px; color: #555D5B">{{ row.detail }}</span>
+</button>
+</sc-for>
+</div>
+<div role="group" aria-label="Insert, load, change, remove and file" style="$L">
+<div aria-hidden="true" style="border-bottom: 2px solid #15181A; padding-bottom: 4px">
+<div style="display: flex; justify-content: space-between; gap: 12px; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700"><span>← holobase is worse</span><span>holobase is better →</span></div>
+<div style="$MONO; position: relative; height: 16px; margin-top: 4px; font-size: 12px; line-height: 16px; color: #555D5B"><span style="position: absolute; left: 18.8%; transform: translateX(-50%)">10×</span><span style="position: absolute; left: 40.6%; transform: translateX(-50%)">2×</span><span style="position: absolute; left: 50%; transform: translateX(-50%)">1×</span><span style="position: absolute; left: 59.4%; transform: translateX(-50%)">2×</span><span style="position: absolute; left: 81.2%; transform: translateX(-50%)">10×</span></div>
+</div>
+<sc-for list="{{ writes }}" as="row" hint-placeholder-count="9">
+<button type="button" onClick="{{ row.pick }}" aria-expanded="{{ row.on }}" style="appearance: none; display: block; width: 100%; box-sizing: border-box; border: 0; border-bottom: 1px solid #C3CBC7; border-radius: 0; background: transparent; color: #15181A; font: inherit; text-align: left; padding: 7px 0 9px; cursor: pointer">
+<span style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 12px"><span style="flex: 1 1 11em; font-size: 15px; line-height: 20px">{{ row.name }}</span><span style="font-size: 14px; line-height: 20px; font-weight: 500; white-space: nowrap">{{ row.result }}</span></span>
+<span style="$TRACK"><span style="position: absolute; top: 3px; height: 10px; min-width: 2px; background: #15181A; left: {{ row.left }}; width: {{ row.width }}"></span></span>
+<span style="$MONO; display: {{ row.more }}; margin-top: 5px; font-size: 13px; line-height: 19px; color: #555D5B">{{ row.detail }}</span>
+</button>
+</sc-for>
+</div>
+</div>
+<div style="$ROW; display: {{ table }}">
+<div role="table" aria-label="Get, list, scan and threads" style="$L">
+<div role="row" style="display: grid; grid-template-columns: minmax(0, 31fr) minmax(0, 18fr) minmax(0, 18fr) minmax(0, 33fr)"><span role="columnheader" style="padding: 0 8px 8px 0; border-bottom: 2px solid #15181A; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700; align-self: end">case</span><span role="columnheader" style="padding: 0 8px 8px 0; border-bottom: 2px solid #15181A; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700; align-self: end">holobase</span><span role="columnheader" style="padding: 0 8px 8px 0; border-bottom: 2px solid #15181A; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700; align-self: end">{{ other }}</span><span role="columnheader" style="padding: 0 8px 8px 0; border-bottom: 2px solid #15181A; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700; align-self: end; padding-right: 0">holobase is</span></div>
+<sc-for list="{{ reads }}" as="row" hint-placeholder-count="10">
+<div role="row" style="display: grid; grid-template-columns: minmax(0, 31fr) minmax(0, 18fr) minmax(0, 18fr) minmax(0, 33fr)"><span role="rowheader" style="$CASE">{{ row.name }}</span><span role="cell" style="$TIME">{{ row.ours }}</span><span role="cell" style="$TIME">{{ row.theirs }}</span><span role="cell" style="$RESULT">{{ row.result }}<span style="display: block; color: #555D5B">{{ row.runs }}</span></span></div>
+</sc-for>
+</div>
+<div role="table" aria-label="Insert, load, change, remove and file" style="$L">
+<div role="row" style="display: grid; grid-template-columns: minmax(0, 31fr) minmax(0, 18fr) minmax(0, 18fr) minmax(0, 33fr)"><span role="columnheader" style="padding: 0 8px 8px 0; border-bottom: 2px solid #15181A; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700; align-self: end">case</span><span role="columnheader" style="padding: 0 8px 8px 0; border-bottom: 2px solid #15181A; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700; align-self: end">holobase</span><span role="columnheader" style="padding: 0 8px 8px 0; border-bottom: 2px solid #15181A; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700; align-self: end">{{ other }}</span><span role="columnheader" style="padding: 0 8px 8px 0; border-bottom: 2px solid #15181A; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700; align-self: end; padding-right: 0">holobase is</span></div>
+<sc-for list="{{ writes }}" as="row" hint-placeholder-count="9">
+<div role="row" style="display: grid; grid-template-columns: minmax(0, 31fr) minmax(0, 18fr) minmax(0, 18fr) minmax(0, 33fr)"><span role="rowheader" style="$CASE">{{ row.name }}</span><span role="cell" style="$TIME">{{ row.ours }}</span><span role="cell" style="$TIME">{{ row.theirs }}</span><span role="cell" style="$RESULT">{{ row.result }}<span style="display: block; color: #555D5B">{{ row.runs }}</span></span></div>
+</sc-for>
+</div>
+</div>
 <div style="$ROW">
-<div style="$R">
-<h2 style="$H2">The inspector has been.</h2>
-<p style="$P">Against SQLite: worse in 8, about the same in 3, better in 9. Same records, same promise: a commit is on the disk when it returns.</p>
-</div>
-<div style="$L; aspect-ratio: 360 / 200"><dc-import name="SceneInspected"></dc-import></div>
-</div>
-<div style="$ROW">
-<div style="$L">
-<table aria-label="Get, list, scan and threads" style="width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0"><thead><tr><th scope="col" style="width: 31%; padding: 0 8px 8px 0; border-bottom: 2px solid #15181A; text-align: left; vertical-align: bottom; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700">case</th><th scope="col" style="width: 18%; padding: 0 8px 8px 0; border-bottom: 2px solid #15181A; text-align: left; vertical-align: bottom; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700">holobase</th><th scope="col" style="width: 18%; padding: 0 8px 8px 0; border-bottom: 2px solid #15181A; text-align: left; vertical-align: bottom; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700">SQLite</th><th scope="col" style="width: 33%; padding: 0 8px 8px 0; border-bottom: 2px solid #15181A; text-align: left; vertical-align: bottom; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700">holobase is</th></tr></thead><tbody>
-<tr><th scope="row" style="$CASE">get: whole record by id</th><td style="$TIME">439 ns</td><td style="$TIME">652 ns</td><td style="$RESULT">1.49 times faster<br>(1.42 to 1.60)</td></tr>
-<tr><th scope="row" style="$CASE">get: one field by id</th><td style="$TIME">276 ns</td><td style="$TIME">389 ns</td><td style="$RESULT">1.44 times faster<br>(1.37 to 1.71)</td></tr>
-<tr><th scope="row" style="$CASE">get: whole record, a transaction each</th><td style="$TIME">1.10 µs</td><td style="$TIME">3.25 µs</td><td style="$RESULT">3.03 times faster<br>(2.93 to 3.10)</td></tr>
-<tr><th scope="row" style="$CASE">get: whole record by unique index</th><td style="$TIME">850 ns</td><td style="$TIME">1.23 µs</td><td style="$RESULT">1.41 times faster<br>(1.38 to 1.44)</td></tr>
-<tr><th scope="row" style="$CASE">list: scores of a team of 100</th><td style="$TIME">26.21 µs</td><td style="$TIME">28.38 µs</td><td style="$RESULT">about the same<br>(1.03 to 1.23 times faster)</td></tr>
-<tr><th scope="row" style="$CASE">list: newest 20 by index</th><td style="$TIME">6.74 µs</td><td style="$TIME">6.54 µs</td><td style="$RESULT">about the same<br>(1.02 to 1.04 times slower)</td></tr>
-<tr><th scope="row" style="$CASE">list: newest 50 of a channel</th><td style="$TIME">5.58 µs</td><td style="$TIME">6.59 µs</td><td style="$RESULT">1.19 times faster<br>(1.16 to 1.31)</td></tr>
-<tr><th scope="row" style="$CASE">scan: every field, per user</th><td style="$TIME">82 ns</td><td style="$TIME">159 ns</td><td style="$RESULT">1.94 times faster<br>(1.92 to 1.97)</td></tr>
-<tr><th scope="row" style="$CASE">scan: sum of one field, per user</th><td style="$TIME">56 ns</td><td style="$TIME">34 ns</td><td style="$RESULT">1.69 times slower<br>(1.49 to 1.76)</td></tr>
-<tr><th scope="row" style="$CASE">threads: get by id, 4 threads beside a writer</th><td style="$TIME">132 ns</td><td style="$TIME">2.70 µs</td><td style="$RESULT">20.90 times faster<br>(20.51 to 24.92)</td></tr>
-</tbody></table>
-</div>
-<div style="$L">
-<table aria-label="Insert, load, change, remove and file" style="width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0"><thead><tr><th scope="col" style="width: 31%; padding: 0 8px 8px 0; border-bottom: 2px solid #15181A; text-align: left; vertical-align: bottom; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700">case</th><th scope="col" style="width: 18%; padding: 0 8px 8px 0; border-bottom: 2px solid #15181A; text-align: left; vertical-align: bottom; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700">holobase</th><th scope="col" style="width: 18%; padding: 0 8px 8px 0; border-bottom: 2px solid #15181A; text-align: left; vertical-align: bottom; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700">SQLite</th><th scope="col" style="width: 33%; padding: 0 8px 8px 0; border-bottom: 2px solid #15181A; text-align: left; vertical-align: bottom; font-size: clamp(13px, 1.3cqi, 15px); line-height: 18px; font-weight: 700">holobase is</th></tr></thead><tbody>
-<tr><th scope="row" style="$CASE">insert: commit of 1 record with 3 indexes</th><td style="$TIME">924.53 µs</td><td style="$TIME">362.84 µs</td><td style="$RESULT">2.55 times slower<br>(2.46 to 2.58)</td></tr>
-<tr><th scope="row" style="$CASE">insert: bytes written by such a commit</th><td style="$TIME">66.6 kB</td><td style="$TIME">24.7 kB</td><td style="$RESULT">2.70 times larger<br>(2.70 to 2.70)</td></tr>
-<tr><th scope="row" style="$CASE">load: record with 3 indexes</th><td style="$TIME">4.03 µs</td><td style="$TIME">2.53 µs</td><td style="$RESULT">1.59 times slower<br>(1.55 to 1.61)</td></tr>
-<tr><th scope="row" style="$CASE">load: small record with a random <span style="white-space: nowrap">32-byte</span> key</th><td style="$TIME">816 ns</td><td style="$TIME">825 ns</td><td style="$RESULT">about the same<br>(1.00 to 1.02 times faster)</td></tr>
-<tr><th scope="row" style="$CASE">change: one indexed field, 1000 per commit</th><td style="$TIME">25.59 µs</td><td style="$TIME">42.89 µs</td><td style="$RESULT">1.68 times faster<br>(1.68 to 1.69)</td></tr>
-<tr><th scope="row" style="$CASE">remove: record with 3 indexes, 1000 per commit</th><td style="$TIME">36.78 µs</td><td style="$TIME">71.55 µs</td><td style="$RESULT">2.04 times faster<br>(1.95 to 2.21)</td></tr>
-<tr><th scope="row" style="$CASE">file: open, get one record, close</th><td style="$TIME">5.73 ms</td><td style="$TIME">1.70 ms</td><td style="$RESULT">3.61 times slower<br>(3.32 to 4.72)</td></tr>
-<tr><th scope="row" style="$CASE">file: open after a crash, get one record</th><td style="$TIME">67.35 ms</td><td style="$TIME">2.00 ms</td><td style="$RESULT">33.79 times slower<br>(27.33 to 33.92)</td></tr>
-<tr><th scope="row" style="$CASE">file: open and add an index, per record</th><td style="$TIME">1.67 µs</td><td style="$TIME">468 ns</td><td style="$RESULT">3.49 times slower<br>(3.48 to 3.58)</td></tr>
-<tr><th scope="row" style="$CASE">file: size per record after replacing half of them</th><td style="$TIME">890 B</td><td style="$TIME">322 B</td><td style="$RESULT">2.76 times larger<br>(2.76 to 2.76)</td></tr>
-</tbody></table>
-</div>
-</div>
-<div style="$ROW">
-<h3 style="$H3; $L">Known before the visit, and not in our favour</h3>
+<h4 style="$L; margin: 0; font-size: 20px; line-height: 26px; font-weight: 700">Where holobase loses</h4>
 <ul style="margin: 0; padding: 0; list-style: none; $R; gap: 10px">
 <li>SQLite can sum a column itself. With holobase your program does the adding.</li>
-<li>After a crash, or any end that does not close the file, the next open reads every record. SQLite reads only its log. redb has a setting for this that makes commits slower. holobase does not use it.</li>
-<li>A holobase file doubles when it is full, so it can be 2 to 3 times as large as SQLite’s. redb can compact a file. holobase has no function for it.</li>
+<li>A holobase file doubles when it is full. In the benchmark it was 2.2 times as large as SQLite’s. Compacted, it is still 1.8 times as large.</li>
+<li>Against redb by hand, a whole record in a transaction of its own takes 1.2 times as long. So does the newest 50 of a channel against bincode.</li>
 </ul>
 </div>
 <div style="$ROW">
-<h3 style="$H3; $L">What the inspector did</h3>
+<h4 style="$L; margin: 0; font-size: 20px; line-height: 26px; font-weight: 700">How it was measured</h4>
 <div style="$R; gap: 10px">
-<p style="$P">He took 100,000 records, for the file size 20,000. Both databases could keep up to 1&nbsp;GB in memory, so everything fit. It was one quiet computer with Windows 11, on 25 December 2026. redb was 5.0.1. SQLite was 3.55.0, in WAL mode with synchronous=FULL.</p>
-<p style="$P">Every number is the middle of three visits, and the brackets hold the lowest and the highest ratio of the three. The ratio is taken in every round, so it is not exactly one time divided by the other. Within 10% counts as about the same.</p>
-<p style="$P">SQLite has faster settings. Locked to one program, it needs 1.79 µs for a transaction each: holobase is then 1.71 times faster, not 3.03. With its file mapped into memory, it needs 1.14 µs beside a writer: 8.75 times faster, not 20.90.</p>
-<p style="$P">He did not look at memory use, at files larger than the memory, or at several threads that write at once.</p>
+<p style="$P">Each case ran on 100,000 records. Every set-up could keep up to 1&nbsp;GB in memory, so everything fit. It was one quiet computer with Windows 11, on 27 December 2026. redb was 5.0.1, rkyv 0.8.18 and bincode 1.3.3. SQLite was 3.55.0, in WAL mode with synchronous=FULL.</p>
+<p style="$P">redb by hand is redb without holobase: its own key types, and the indexes as tables that the program keeps up to date.</p>
+<p style="$P">Every number is the middle of three runs. A case that you tap shows the lowest and the highest of the three, where they differ. The ratio is taken in every round, so it is not exactly one time divided by the other. Within 10% counts as about the same.</p>
+<p style="$P">SQLite has faster settings. Locked to one program, it needs 1.74 µs for a transaction each: holobase is then 1.6 times faster, not 3.0. With its file mapped into memory, it needs 1.12 µs beside a writer: 9 times faster, not 21.</p>
+<p style="$P">Not measured: memory use, files larger than the memory, and several threads that write at once.</p>
+</div>
 </div>
 </div>
 </div>
 </section>
+===
+class Component extends DCLogic {
+  state = { view: 'Chart', on: '', other: 'SQLite', open: false };
+  // A link that leads here opens it.
+  componentDidMount() {
+    this.arrive = (event) => {
+      if (event.type === 'click' ? event.target.closest('a[href="#benchmark"]') : location.hash === '#benchmark') this.setState({ open: true });
+    };
+    addEventListener('hashchange', this.arrive);
+    document.addEventListener('click', this.arrive);
+    this.arrive({});
+  }
+  componentWillUnmount() {
+    removeEventListener('hashchange', this.arrive);
+    document.removeEventListener('click', this.arrive);
+  }
+  renderVals() {
+    // The case, whether it counts bytes, holobase, then SQLite, redb + rkyv and redb + bincode: what it took, and how many times
+    // holobase's that is in the middle, the lowest and the highest of three runs. Above 1 holobase is better.
+    const cases = [
+      ["get: whole record by id", 0, "436 ns", ["627 ns", 1.42, 1.42, 1.44], ["449 ns", 1.0, 0.99, 1.01], ["404 ns", 0.93, 0.89, 0.95]],
+      ["get: one field by id", 0, "271 ns", ["366 ns", 1.33, 1.28, 1.35], ["348 ns", 1.27, 1.27, 1.28], ["399 ns", 1.48, 1.35, 1.5]],
+      ["get: whole record, a transaction each", 0, "1.07 µs", ["3.20 µs", 2.98, 2.97, 3.0], ["922 ns", 0.86, 0.85, 0.87], ["893 ns", 0.83, 0.83, 0.85]],
+      ["get: whole record by unique index", 0, "833 ns", ["1.13 µs", 1.34, 1.32, 1.36], ["847 ns", 1.02, 1.01, 1.02], ["771 ns", 0.92, 0.91, 0.94]],
+      ["list: scores of a team of 100", 0, "26.11 µs", ["27.65 µs", 1.06, 1.06, 1.1], ["30.83 µs", 1.17, 1.17, 1.18], ["37.81 µs", 1.38, 1.27, 1.45]],
+      ["list: newest 20 by index", 0, "6.49 µs", ["6.60 µs", 1.03, 1.01, 1.04], ["6.34 µs", 0.98, 0.97, 0.99], ["6.27 µs", 0.97, 0.97, 0.99]],
+      ["list: newest 50 of a channel", 0, "5.29 µs", ["6.30 µs", 1.18, 1.18, 1.2], ["5.07 µs", 0.95, 0.94, 0.96], ["4.45 µs", 0.85, 0.85, 0.85]],
+      ["scan: every field, per user", 0, "81 ns", ["157 ns", 1.94, 1.92, 1.97], ["79 ns", 0.95, 0.95, 0.98], ["158 ns", 1.94, 1.92, 2.0]],
+      ["scan: sum of one field, per user", 0, "53 ns", ["33 ns", 0.61, 0.6, 0.63], ["80 ns", 1.48, 1.47, 1.51], ["155 ns", 2.89, 2.87, 2.93]],
+      ["threads: get by id, 4 threads beside a writer", 0, "123 ns", ["2.60 µs", 20.99, 20.35, 21.21], ["124 ns", 1.01, 1.01, 1.01], ["119 ns", 0.96, 0.95, 0.98]],
+      ["insert: commit of 1 record with 3 indexes", 0, "831.38 µs", ["332.30 µs", 0.4, 0.4, 0.4], ["812.43 µs", 0.98, 0.98, 0.98], ["813.66 µs", 0.99, 0.98, 0.99]],
+      ["insert: bytes written by such a commit", 1, "66.58 kB", ["24.70 kB", 0.37, 0.37, 0.37], ["66.58 kB", 1.0, 1.0, 1.0], ["66.58 kB", 1.0, 1.0, 1.0]],
+      ["load: record with 3 indexes", 0, "3.80 µs", ["2.58 µs", 0.68, 0.67, 0.7], ["3.75 µs", 0.99, 0.98, 0.99], ["3.62 µs", 0.95, 0.95, 0.96]],
+      ["load: small record with a random 32-byte key", 0, "748 ns", ["821 ns", 1.1, 1.09, 1.11], ["738 ns", 0.99, 0.99, 1.0], ["728 ns", 0.98, 0.98, 0.98]],
+      ["change: one indexed field, 1000 per commit", 0, "24.76 µs", ["41.55 µs", 1.69, 1.66, 1.69], ["24.97 µs", 1.02, 0.99, 1.02], ["24.66 µs", 1.0, 0.98, 1.02]],
+      ["remove: record with 3 indexes, 1000 per commit", 0, "32.80 µs", ["66.30 µs", 2.03, 2.01, 2.04], ["32.71 µs", 1.0, 1.0, 1.01], ["32.75 µs", 1.0, 1.0, 1.01]],
+      ["file: open, get one record, close", 0, "1.67 ms", ["1.58 ms", 0.93, 0.86, 0.93], ["1.52 ms", 0.92, 0.88, 0.93], null],
+      ["file: open and add an index, per record", 0, "1.51 µs", ["439 ns", 0.29, 0.29, 0.29], ["1.59 µs", 1.05, 1.05, 1.05], ["1.69 µs", 1.13, 1.11, 1.13]],
+      ["file: size per record after replacing half of them", 1, "713 B", ["324 B", 0.45, 0.45, 0.45], ["713 B", 1.0, 1.0, 1.0], ["713 B", 1.0, 1.0, 1.0]],
+    ];
+    const others = ['SQLite', 'redb + rkyv', 'redb + bincode'], other = this.state.other, column = 3 + others.indexOf(other);
+    const about = {
+      'SQLite': 'SQLite 3.55.0 in WAL mode, with synchronous=FULL.',
+      'redb + rkyv': 'redb by hand, with the same tables and indexes. rkyv reads a record in place, after a check of all of its bytes.',
+      'redb + bincode': 'redb by hand, with the same tables and indexes. bincode decodes the whole record on every read.',
+    };
+    const show = (times) => times >= 9.95 ? times.toFixed(0) : (Math.round(times * 10 + 1e-6) / 10).toFixed(1);
+    const count = { worse: 0, same: 0, better: 0, out: 0 };
+    const rows = cases.map((entry) => {
+      const [name, bytes, ours] = entry, on = this.state.on === name, pick = () => this.setState({ on: on ? '' : name });
+      const row = { name, ours, on: on ? 'true' : 'false', more: on ? 'block' : 'none', pick, left: '50%', width: '0%', runs: '' };
+      if (!entry[column]) {
+        count.out += 1;
+        return { ...row, theirs: 'uneven', result: 'left out', detail: 'The three runs of ' + other + ' were too far apart here.' };
+      }
+      const [theirs, middle, low, high] = entry[column], better = middle > 1, same = middle > 0.905 && middle < 1.105;
+      count[same ? 'same' : better ? 'better' : 'worse'] += 1;
+      const word = [['faster', 'slower'], ['smaller', 'larger']][bytes][better ? 0 : 1];
+      const [times, least, most] = (better ? [middle, low, high] : [1 / middle, 1 / high, 1 / low]).map(show);
+      // Half of the line is 40 times, and each doubling is as long as the last.
+      const share = 50 * Math.log(better ? middle : 1 / middle) / Math.log(40);
+      const runs = same || least === most ? '' : least + ' to ' + most;
+      return {
+        ...row, theirs, result: same ? 'about the same' : times + ' times ' + word, runs: runs && '(' + runs + ')',
+        detail: 'holobase ' + ours + ', ' + other + ' ' + theirs + '.' + (runs && ' In three runs: ' + runs + ' times ' + word + '.'),
+        left: (better ? 50 : 50 - share) + '%', width: share + '%',
+      };
+    });
+    const chart = this.state.view === 'Chart', pressed = (on) => ({ on: on ? 'true' : 'false', back: on ? '#15181A' : 'transparent', ink: on ? '#FFFFFF' : '#15181A' });
+    const shown = this.state.open;
+    return {
+      open: shown ? 'true' : 'false', body: shown ? 'flex' : 'none', label: shown ? 'Hide the 19 cases' : 'Show the 19 cases', toggle: () => this.setState({ open: !shown }),
+      other, about: about[other],
+      summary: 'Against ' + other + ', holobase is worse in ' + count.worse + (count.worse === 1 ? ' case' : ' cases') + ', about the same in ' + count.same + ' and better in ' + count.better + '.' + (count.out ? ' One case is left out.' : ''),
+      reads: rows.slice(0, 10), writes: rows.slice(10), chart: chart ? 'flex' : 'none', table: chart ? 'none' : 'flex',
+      hint: chart ? 'Tap a case for its times. The scale is logarithmic, so that 1.3 times and 21 times fit into one picture.' : 'The same 19 cases as numbers.',
+      others: others.map((name) => ({ name, ...pressed(name === other), pick: () => this.setState({ other: name, on: '' }) })),
+      views: ['Chart', 'Table'].map((name) => ({ name, ...pressed(name === this.state.view), pick: () => this.setState({ view: name }) })),
+    };
+  }
+}
